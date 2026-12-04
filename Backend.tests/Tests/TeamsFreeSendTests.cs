@@ -153,6 +153,26 @@ public class TeamsFreeSendTests {
         for (int batch = 0; batch < 2; ++batch) {
             request = Request();
             HttpResponseMessage[] responses = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => Post(fixture, request)));
+            if (responses.Any(response => response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.Conflict))) {
+                (LogLevel Level, Exception? Exception, IReadOnlyDictionary<string, object?> Fields)[] errors = capture.Entries
+                    .Where(entry => entry.Exception != null).ToArray();
+                int attempts = fixture.Host.Connector.Methods.Count;
+                string statuses = string.Join(",", responses.Select(response => (int)response.StatusCode));
+                string retained = string.Join(";", errors.Select(entry => entry.Level + ":" + SafeFailure(entry.Exception!)));
+                TestContext.Out.WriteLine($"unexpected-batch={batch};http={statuses};native-attempts={attempts};retained={retained}");
+                try {
+                    string sendId = Guid.Parse(request.SendId).ToString("D");
+                    long caller = database.RecipientId;
+                    List<TeamsReplyState> states = new();
+                    using CancellationTokenSource diagnosticTimeout = new(TimeSpan.FromSeconds(2));
+                    await foreach (TeamsSend saved in database.Entities.Load<TeamsSend>(row => row.State)
+                        .Where(row => row.SendId == sendId && row.CallerId == caller).ExecuteEntitiesAsync().WithCancellation(diagnosticTimeout.Token))
+                        states.Add(saved.State);
+                    TestContext.Out.WriteLine($"diagnostic-row-count={states.Count};states={string.Join(",", states)}");
+                } catch (Exception diagnosticFailure) {
+                    TestContext.Out.WriteLine("diagnostic-read-failure=" + SafeFailure(diagnosticFailure));
+                }
+            }
             Assert.That(responses.Any(response => response.StatusCode == HttpStatusCode.OK), Is.True);
             string[] outcomes = await Task.WhenAll(responses.Select(async response => {
                 Dictionary<string, object> fields = Json.Read<Dictionary<string, object>>(await response.Content.ReadAsStringAsync());
@@ -174,6 +194,20 @@ public class TeamsFreeSendTests {
         Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(2));
         Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(2));
+    }
+
+    static string SafeFailure(Exception exception) {
+        string provider = exception is Microsoft.Data.Sqlite.SqliteException sqlite
+            ? $"[sqlite={sqlite.SqliteErrorCode}/{sqlite.SqliteExtendedErrorCode}]" : "";
+        string frames = string.Join(",", new System.Diagnostics.StackTrace(exception, false).GetFrames()
+            .Select(frame => frame.GetMethod()).Where(method => method?.DeclaringType?.Namespace is string space &&
+                (space.StartsWith("Backend", StringComparison.Ordinal) || space.StartsWith("Pooshit.Ocelot", StringComparison.Ordinal) ||
+                 space.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal) || space.StartsWith("SQLitePCL", StringComparison.Ordinal)))
+            .Select(method => method!.DeclaringType!.FullName + "." + method.Name));
+        IEnumerable<Exception> children = exception is AggregateException aggregate ? aggregate.InnerExceptions :
+            exception.InnerException == null ? [] : [exception.InnerException];
+        return exception.GetType().FullName + provider + "[methods=" + frames + "]" +
+            string.Concat(children.Select(child => "->" + SafeFailure(child)));
     }
 
     /// <summary>Checks received 4xx codes permit explicit same-key retry, while ambiguous outcomes never replay.</summary>
