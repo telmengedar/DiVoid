@@ -113,6 +113,51 @@ public class TeamsReplyFormatsTests {
         Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
     }
 
+    /// <summary>Checks each meaningful payload component independently identifies an accepted logical reply.</summary>
+    /// <param name="changedField">The single payload component changed under the same saved UUID.</param>
+    /// <returns>The asynchronous test operation.</returns>
+    [TestCase("body"), TestCase("card"), TestCase("mention-id"), Parallelizable]
+    public async Task FormattedUuid_ChangedSinglePayloadFieldConflicts(string changedField) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database);
+        long id = await Receive(fixture); Guid key = Guid.NewGuid();
+        MessageReplyBody original = changedField switch {
+            "card" => new() { Format = "adaptiveCard", Card = Card("original card") },
+            "mention-id" => new() { Format = "markdown", Body = "Hello <at>Toni</at>",
+                Mentions = [new TeamsSendMention { Id = "29:one", Name = "Toni" }] },
+            _ => new() { Format = "markdown", Body = "original body" }
+        };
+        using HttpResponseMessage first = await Post(fixture, id, true, original, key);
+        Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        MessageReplyBody changed = new() { Format = original.Format, Body = original.Body,
+            Card = original.Card, Mentions = original.Mentions };
+        if (changedField == "body") changed.Body = "changed body";
+        if (changedField == "card") changed.Card = Card("changed card");
+        if (changedField == "mention-id") changed.Mentions = [new TeamsSendMention { Id = "29:two", Name = "Toni" }];
+        using HttpResponseMessage conflict = await Post(fixture, id, true, changed, key);
+        Assert.That(conflict.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        using HttpResponseMessage repeat = await Post(fixture, id, true, original, key);
+        Assert.That(repeat.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await repeat.Content.ReadAsStringAsync(), Is.EqualTo(await first.Content.ReadAsStringAsync()));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+    }
+
+    /// <summary>Checks an explicit empty mention list selects the default formatted markdown mode.</summary>
+    /// <returns>The asynchronous test operation.</returns>
+    [Test, Parallelizable]
+    public async Task EmptyMentionsWithoutFormat_SelectsNativeExtendedMarkdown() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database);
+        long id = await Receive(fixture);
+        using HttpResponseMessage accepted = await Post(fixture, id, false,
+            new() { Body = "format by empty mentions", Mentions = [] }, Guid.NewGuid());
+        Assert.That(accepted.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Dictionary<string, object> wire = Json.Read<Dictionary<string, object>>(fixture.Host.Connector.Bodies.Single());
+        Assert.That(wire.GetValueOrDefault("textFormat"), Is.EqualTo("extendedmarkdown"));
+        Assert.That(wire.GetValueOrDefault("text"), Is.EqualTo("format by empty mentions"));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+    }
+
     /// <summary>Checks null new fields retain the old wire, text limit and body hash domain.</summary>
     /// <param name="plural">Whether to use an independent UUID reply.</param>
     /// <returns>The asynchronous test operation.</returns>
