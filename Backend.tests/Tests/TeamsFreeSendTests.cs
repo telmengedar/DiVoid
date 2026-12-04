@@ -7,6 +7,9 @@ using Backend.Models.Auth;
 using Backend.Services.Auth;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.AspNetCore.Http;
+using Pooshit.Http;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Schemas;
 using Backend.tests.Fixtures;
@@ -356,6 +359,88 @@ public class TeamsFreeSendTests {
         Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
         using HttpResponseMessage unknown = await Receipt(fixture, Guid.NewGuid().ToString());
         Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+
+    static async Task<(int Id, HttpStatusCode Status, string? Code)> SubmitClaim(TeamsRoutingFixture fixture,
+        TeamsClaimRendezvous gate, TeamsSendRequest payload, int id) {
+        using HttpRequestMessage request = await fixture.Host.Http.CreateRequest(Rest.Path(TestSetup.BaseUrl, "api/teams/messages"),
+            HttpMethod.Post, new HttpOptions { TokenProvider = new NodeChangeTokenProvider(fixture.UserToken(fixture.Database.RecipientId)) });
+        request.Headers.Add(TeamsClaimRendezvous.Header, id.ToString());
+        request.Content = new StringContent(Json.WriteString(payload), Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await fixture.Host.Http.Send<HttpResponseMessage>(request, null);
+        gate.Response(id, (int)response.StatusCode, null);
+        string body = await response.Content.ReadAsStringAsync();
+        string? code = null;
+        try {
+            object? candidate = Json.Read<Dictionary<string, object>>(body)?.GetValueOrDefault("code");
+            if (candidate is string value && value.Length <= 128 && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_'))
+                code = value;
+        } catch (Exception exception) when (exception is FormatException or ArgumentException or InvalidOperationException) {
+            code = null;
+        }
+        gate.Response(id, (int)response.StatusCode, code);
+        return (id, response.StatusCode, code);
+    }
+
+    /// <summary>Forces three absent-read claims to collide while the winning native response remains blocked.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_ForcedAbsentReadCollision_OneClaimAndReceipt() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        HttpContextAccessor contexts = new();
+        IEntityManager manager = TeamsClaimRendezvous.Wrap(database.Entities, contexts, out TeamsClaimRendezvous gate);
+        using (gate)
+        using (TeamsRoutingFixture fixture = new(database, new() { ["Teams:AllowedSenderIds:0"] = database.RecipientId.ToString() },
+            configureServices: services => {
+                services.RemoveAll<IEntityManager>();
+                services.AddSingleton(manager);
+                services.RemoveAll<IHttpContextAccessor>();
+                services.AddSingleton<IHttpContextAccessor>(contexts);
+                services.AddLogging(logging => logging.AddProvider(gate));
+            })) {
+            await Seed(fixture);
+            TeamsSendRequest payload = Request();
+            TaskCompletionSource responseRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            fixture.Host.Connector.ResponseBarrier = responseRelease.Task;
+            gate.Arm();
+            Task<(int Id, HttpStatusCode Status, string? Code)>[] requests = Enumerable.Range(1, 3)
+                .Select(id => Task.Run(() => SubmitClaim(fixture, gate, payload, id))).ToArray();
+            try {
+                await gate.AllArrived.WaitAsync(TimeSpan.FromSeconds(6));
+                Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero, gate.Evidence);
+                Assert.That(fixture.Host.Connector.Methods, Is.Empty, gate.Evidence);
+                gate.Release();
+                await fixture.Host.Connector.Started.Task.WaitAsync(TimeSpan.FromSeconds(6));
+                List<Task<(int Id, HttpStatusCode Status, string? Code)>> pending = requests.ToList();
+                for (int loser = 0; loser < 2; ++loser) {
+                    Task<(int Id, HttpStatusCode Status, string? Code)> completed = await Task.WhenAny(pending).WaitAsync(TimeSpan.FromSeconds(6));
+                    pending.Remove(completed);
+                    (int Id, HttpStatusCode Status, string? Code) outcome = await completed;
+                    Assert.That(outcome.Status, Is.EqualTo(HttpStatusCode.Conflict), gate.Evidence);
+                    Assert.That(outcome.Code, Is.EqualTo("send-outcome-unknown"), gate.Evidence);
+                }
+                Assert.That(pending.Single().IsCompleted, Is.False, gate.Evidence);
+                Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1), gate.Evidence);
+                Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1), gate.Evidence);
+                TeamsSend stored = await database.Entities.Load<TeamsSend>().ExecuteEntityAsync();
+                Assert.That(stored.State, Is.EqualTo(TeamsReplyState.Sending), gate.Evidence);
+                responseRelease.TrySetResult();
+                (int Id, HttpStatusCode Status, string? Code) winner = await pending.Single().WaitAsync(TimeSpan.FromSeconds(6));
+                Assert.That(winner.Status, Is.EqualTo(HttpStatusCode.OK), gate.Evidence);
+                await Sent(await Receipt(fixture, payload.SendId));
+                Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1), gate.Evidence);
+                Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1), gate.Evidence);
+            } finally {
+                gate.Release();
+                responseRelease.TrySetResult();
+                try {
+                    await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(10));
+                } finally {
+                    TestContext.Out.WriteLine(gate.Evidence);
+                }
+            }
+        }
     }
 
 }
