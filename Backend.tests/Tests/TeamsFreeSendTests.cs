@@ -386,8 +386,26 @@ public class TeamsFreeSendTests {
     /// <summary>Forces three absent-read claims to collide while the winning native response remains blocked.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task TeamsFreeSend_ForcedAbsentReadCollision_OneClaimAndReceipt() {
+    public Task TeamsFreeSend_ForcedAbsentReadCollision_OneClaimAndReceipt() => ForcedClaimCollision(false);
+
+    /// <summary>Forces overlapping retries to compete for the same existing Failed row.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public Task TeamsFreeSend_ForcedFailedRetryCollision_OneClaimAndReceipt() => ForcedClaimCollision(true);
+
+    static async Task ForcedClaimCollision(bool retryFailed) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        TeamsSendRequest payload = Request();
+        using (TeamsRoutingFixture setup = Fixture(database)) {
+            await Seed(setup);
+            if (retryFailed) {
+                setup.Host.Connector.Status = HttpStatusCode.Forbidden;
+                setup.Host.Connector.ResponseBody = "{\"error\":{\"code\":\"BotNotInConversationRoster\"}}";
+                await Error(await Post(setup, payload), HttpStatusCode.BadGateway, "teams-rejected");
+                Assert.That(setup.Host.Connector.Methods, Has.Count.EqualTo(1));
+                Assert.That((await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(TeamsReplyState.Failed));
+            }
+        }
         HttpContextAccessor contexts = new();
         IEntityManager manager = TeamsClaimRendezvous.Wrap(database.Entities, contexts, out TeamsClaimRendezvous gate);
         using (gate)
@@ -399,8 +417,6 @@ public class TeamsFreeSendTests {
                 services.AddSingleton<IHttpContextAccessor>(contexts);
                 services.AddLogging(logging => logging.AddProvider(gate));
             })) {
-            await Seed(fixture);
-            TeamsSendRequest payload = Request();
             TaskCompletionSource responseRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
             fixture.Host.Connector.ResponseBarrier = responseRelease.Task;
             gate.Arm();
@@ -408,28 +424,35 @@ public class TeamsFreeSendTests {
                 .Select(id => Task.Run(() => SubmitClaim(fixture, gate, payload, id))).ToArray();
             try {
                 await gate.AllArrived.WaitAsync(TimeSpan.FromSeconds(6));
-                Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero, gate.Evidence);
+                Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(retryFailed ? 1 : 0), gate.Evidence);
+                if (retryFailed)
+                    Assert.That((await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(TeamsReplyState.Failed), gate.Evidence);
                 Assert.That(fixture.Host.Connector.Methods, Is.Empty, gate.Evidence);
                 gate.Release();
                 await fixture.Host.Connector.Started.Task.WaitAsync(TimeSpan.FromSeconds(6));
+                Assert.That((await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(TeamsReplyState.Sending), gate.Evidence);
+                if (retryFailed)
+                    responseRelease.TrySetResult();
                 List<Task<(int Id, HttpStatusCode Status, string? Code)>> pending = requests.ToList();
-                for (int loser = 0; loser < 2; ++loser) {
+                List<(int Id, HttpStatusCode Status, string? Code)> outcomes = new();
+                for (int index = 0; index < 2; ++index) {
                     Task<(int Id, HttpStatusCode Status, string? Code)> completed = await Task.WhenAny(pending).WaitAsync(TimeSpan.FromSeconds(6));
                     pending.Remove(completed);
                     (int Id, HttpStatusCode Status, string? Code) outcome = await completed;
-                    Assert.That(outcome.Status, Is.EqualTo(HttpStatusCode.Conflict), gate.Evidence);
-                    Assert.That(outcome.Code, Is.EqualTo("send-outcome-unknown"), gate.Evidence);
+                    outcomes.Add(outcome);
+                    if (!retryFailed) {
+                        Assert.That(outcome.Status, Is.EqualTo(HttpStatusCode.Conflict), gate.Evidence);
+                        Assert.That(outcome.Code, Is.EqualTo("send-outcome-unknown"), gate.Evidence);
+                    }
                 }
-                Assert.That(pending.Single().IsCompleted, Is.False, gate.Evidence);
-                Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1), gate.Evidence);
-                Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1), gate.Evidence);
-                TeamsSend stored = await database.Entities.Load<TeamsSend>().ExecuteEntityAsync();
-                Assert.That(stored.State, Is.EqualTo(TeamsReplyState.Sending), gate.Evidence);
+                if (!retryFailed)
+                    Assert.That(pending.Single().IsCompleted, Is.False, gate.Evidence);
                 responseRelease.TrySetResult();
-                (int Id, HttpStatusCode Status, string? Code) winner = await pending.Single().WaitAsync(TimeSpan.FromSeconds(6));
-                Assert.That(winner.Status, Is.EqualTo(HttpStatusCode.OK), gate.Evidence);
-                await Sent(await Receipt(fixture, payload.SendId));
+                outcomes.Add(await pending.Single().WaitAsync(TimeSpan.FromSeconds(6)));
                 Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1), gate.Evidence);
+                Assert.That(outcomes.Count(outcome => outcome.Status == HttpStatusCode.OK), Is.EqualTo(1), gate.Evidence);
+                Assert.That(outcomes.Count(outcome => outcome.Status == HttpStatusCode.Conflict && outcome.Code == "send-outcome-unknown"), Is.EqualTo(2), gate.Evidence);
+                await Sent(await Receipt(fixture, payload.SendId));
                 Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1), gate.Evidence);
             } finally {
                 gate.Release();
@@ -441,6 +464,56 @@ public class TeamsFreeSendTests {
                 }
             }
         }
+    }
+
+    /// <summary>Rejects a changed target for an already accepted UUID even when the exact text stays the same.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_SentUuidChangedTarget_ConflictsWithoutNativeCall() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest request = Request();
+        TeamsSendReceipt original = await Sent(await Post(fixture, request));
+        Assert.That(original.Target.ConversationId, Is.EqualTo("opaque;old-thread"));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        request.Target = new() { UserId = "sender-1" };
+        await Error(await Post(fixture, request), HttpStatusCode.Conflict, "send-conflict");
+        TeamsSendReceipt retained = await Sent(await Receipt(fixture, request.SendId));
+        Assert.That(retained.Target.ConversationId, Is.EqualTo(original.Target.ConversationId));
+        Assert.That(retained.Target.UserId, Is.Null);
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+    }
+
+    /// <summary>Requires the frozen target to remain installed and qualified before a definitive failure can retry.</summary>
+    /// <param name="removed">Whether membership was removed or the current bot route was disqualified.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase(true), TestCase(false), Parallelizable]
+    public async Task TeamsFreeSend_FailedRetryRequiresQualifiedTarget_NoAdditionalNativeCall(bool removed) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest request = Request();
+        fixture.Host.Connector.Status = HttpStatusCode.Forbidden;
+        fixture.Host.Connector.ResponseBody = "{\"error\":{\"code\":\"BotNotInConversationRoster\"}}";
+        await Error(await Post(fixture, request), HttpStatusCode.BadGateway, "teams-rejected");
+        TeamsSend failed = await database.Entities.Load<TeamsSend>().ExecuteEntityAsync();
+        Assert.That(failed.State, Is.EqualTo(TeamsReplyState.Failed));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        if (removed)
+            await database.Entities.Update<TeamsTarget>().Set(row => row.Installed == false).Where(row => row.Key == failed.TargetKey).ExecuteAsync();
+        else
+            await database.Entities.Update<TeamsTarget>().Set(row => row.BotAppId == "another-bot").Where(row => row.Key == failed.TargetKey).ExecuteAsync();
+        fixture.Host.Connector.Status = HttpStatusCode.OK;
+        fixture.Host.Connector.ResponseBody = "{\"id\":\"must-not-send\"}";
+        await Error(await Post(fixture, request), HttpStatusCode.Conflict, removed ? "bot-not-installed" : "target-unavailable");
+        TeamsSend retained = await database.Entities.Load<TeamsSend>().ExecuteEntityAsync();
+        Assert.That(retained.State, Is.EqualTo(TeamsReplyState.Failed));
+        Assert.That(retained.BodyHash, Is.EqualTo(failed.BodyHash));
+        Assert.That(retained.AttemptStartedAt, Is.EqualTo(failed.AttemptStartedAt));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
     }
 
 }
