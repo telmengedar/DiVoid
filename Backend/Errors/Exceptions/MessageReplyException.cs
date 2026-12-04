@@ -16,6 +16,12 @@ public class MessageReplyException : Exception {
     /// <summary>The public HTTP status.</summary>
     public HttpStatusCode Status { get; }
 
+    /// <summary>The selected upstream failure status.</summary>
+    public int? TeamsStatus { get; init; }
+
+    /// <summary>The selected upstream error code.</summary>
+    public string TeamsCode { get; init; }
+
     /// <summary>The stable public error category.</summary>
     public string Code { get; }
 }

@@ -69,7 +69,12 @@ public class TeamsWebhookTests {
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized), failure);
         Assert.That(fixture.Connector.Bodies, Is.Empty);
-        Assert.That(fixture.Database.Invocations, Is.Empty);
+        if (failure == "api-key") {
+            Assert.That(fixture.Database.Invocations, Has.Count.EqualTo(1));
+            Assert.That(fixture.Database.Invocations.Single().Method.Name, Is.EqualTo("Load"));
+            Assert.That(fixture.Database.Invocations.Single().Method.GetGenericArguments(), Is.EqualTo(new[] { typeof(ApiKey) }));
+        } else
+            Assert.That(fixture.Database.Invocations, Is.Empty);
     }
 
     /// <summary>Checks graph routing cannot run with graph authorization disabled.</summary>

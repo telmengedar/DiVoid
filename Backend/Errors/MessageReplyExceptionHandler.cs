@@ -16,5 +16,5 @@ public class MessageReplyExceptionHandler : ErrorHandler<MessageReplyException> 
 
     /// <inheritdoc />
     protected override Task<ErrorResponse> GenerateResponse(MessageReplyException exception, HttpContext context) =>
-        Task.FromResult(new ErrorResponse(exception.Code, exception.Message));
+        Task.FromResult<ErrorResponse>(exception.TeamsStatus.HasValue ? new Backend.Models.Teams.TeamsSendError(exception.Code, exception.Message) { TeamsStatus = exception.TeamsStatus, TeamsCode = exception.TeamsCode } : new ErrorResponse(exception.Code, exception.Message));
 }

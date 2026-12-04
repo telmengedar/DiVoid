@@ -36,4 +36,16 @@ public sealed class TeamsController(TeamsMessageService teams) : ControllerBase 
     [ProducesResponseType(404)]
     public Task<AsyncPageResponseWriter<TeamsPersonDetails>> People([FromQuery] ListFilter filter, CancellationToken ct) =>
         teams.ListPeople(User.GetDivoidUserId(), filter, ct);
+
+    /// <summary>Reads one caller-owned free-send receipt without creating an attempt.</summary>
+    /// <param name="sendId">The saved logical-send UUID.</param>
+    /// <returns>The safe durable receipt.</returns>
+    [HttpGet("messages/{sendId:guid}")]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(503)]
+    public Task<TeamsSendReceipt> SendReceipt(Guid sendId) => teams.GetSendAsync(User.GetDivoidUserId(), sendId);
+
 }

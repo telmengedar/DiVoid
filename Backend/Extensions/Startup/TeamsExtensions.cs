@@ -1,4 +1,8 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Backend.Auth;
+using Backend.Models.Teams;
 using System.Text;
 using Pooshit.Json;
 using Backend.Services.Teams;
@@ -31,6 +35,7 @@ public static class TeamsExtensions {
     /// <param name="configuration">The integration configuration.</param>
     /// <returns>The application service registrations.</returns>
     public static IServiceCollection AddTeamsWebhook(this IServiceCollection services, IConfiguration configuration) {
+        services.AddAuthorization(options => options.AddPolicy("TeamsMessages", policy => policy.RequireAssertion(_ => true)));
         if (!configuration.GetValue<bool>("Teams:Enabled"))
             return services;
 
@@ -78,7 +83,8 @@ public static class TeamsExtensions {
         BotConfig botConfig = BotConfig.Resolve(services);
         services.EnsureMsalServices(botConfig);
         services.AddBotClient<ConversationClient>(nameof(ConversationClient), botConfig);
-        services.AddHttpClient(nameof(ConversationClient)).RemoveAllLoggers();
+        services.AddTransient<TeamsSendObservationHandler>();
+        services.AddHttpClient(nameof(ConversationClient)).AddHttpMessageHandler<TeamsSendObservationHandler>().RemoveAllLoggers();
         services.AddBotHttpClient("TeamsConnectorDiagnosis", botConfig);
         services.AddHttpClient("TeamsConnectorDiagnosis", client => client.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
@@ -163,30 +169,75 @@ public static class TeamsExtensions {
     /// <param name="endpoints">The application endpoint registrations.</param>
     /// <param name="configuration">The integration configuration.</param>
     public static void MapTeamsWebhook(this IEndpointRouteBuilder endpoints, IConfiguration configuration) {
-        if (!configuration.GetValue<bool>("Teams:Enabled"))
-            return;
-        HashSet<Guid> tenants = AllowedTenants(configuration);
+        bool enabled = configuration.GetValue<bool>("Teams:Enabled");
+        HashSet<Guid> tenants = enabled ? AllowedTenants(configuration) : new();
         endpoints.MapPost("/api/teams/messages", (Func<HttpContext, Task<IResult>>)(context =>
-            ProcessAsync(context, tenants))).RequireAuthorization(Scheme);
+            DispatchAsync(context, tenants, enabled))).RequireAuthorization("TeamsMessages")
+            .Produces<TeamsSendReceipt>(200).Produces(400).Produces(401).Produces(403).Produces(404)
+            .Produces(409).Produces(413).Produces(501).Produces(502).Produces(503);
     }
 
-    static async Task<IResult> ProcessAsync(HttpContext context, HashSet<Guid> tenants) {
-        if (!context.Items.TryGetValue(endorsement, out object endorsed) || endorsed is not true)
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
+    static async Task<IResult> DispatchAsync(HttpContext context, HashSet<Guid> tenants, bool enabled) {
+        AuthenticateResult bot = enabled ? await context.AuthenticateAsync(Scheme) : AuthenticateResult.NoResult();
+        IAuthenticationSchemeProvider schemes = context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>();
+        AuthenticateResult caller = await schemes.GetSchemeAsync("DiVoidBearer") == null
+            ? AuthenticateResult.NoResult() : await context.AuthenticateAsync("DiVoidBearer");
+        if (bot.Succeeded && caller.Succeeded)
+            return Results.StatusCode(403);
+        if (bot.Succeeded) {
+            context.User = bot.Principal;
+            return await ProcessAsync(context, tenants);
+        }
+        if (!caller.Succeeded) {
+            if (!enabled)
+                return Results.NotFound();
+            await context.ChallengeAsync(Scheme);
+            return Results.Empty;
+        }
+        context.User = caller.Principal;
+        AuthorizationResult write = await context.RequestServices.GetRequiredService<IAuthorizationService>()
+            .AuthorizeAsync(caller.Principal, "write");
+        if (!write.Succeeded) {
+            await context.ForbidAsync("DiVoidBearer");
+            return Results.Empty;
+        }
+        TeamsMessageService service = context.RequestServices.GetRequiredService<TeamsMessageService>();
+        await service.AuthorizeSendAsync(context.User.GetDivoidUserId());
+        try {
+            byte[] data = await ReadBody(context);
+            if (data == null)
+                throw new ArgumentException("Body exceeds the request limit.");
+            TeamsSendRequest request = Json.Read<TeamsSendRequest>(new UTF8Encoding(false, true).GetString(data));
+            return Results.Ok(await service.SendAsync(context.User.GetDivoidUserId(), request, context.RequestAborted));
+        } catch (Exception exception) when (exception is JsonException or FormatException or ArgumentException) {
+            throw new Backend.Errors.Exceptions.MessageReplyException(System.Net.HttpStatusCode.BadRequest, "invalid-body", "The Teams send body is invalid.");
+        }
+    }
+
+    static async Task<byte[]> ReadBody(HttpContext context) {
         if (context.Request.ContentLength > MaximumBodyBytes)
-            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            return null;
         using MemoryStream body = new();
         byte[] buffer = new byte[8192];
         int read;
         while ((read = await context.Request.Body.ReadAsync(buffer, context.RequestAborted)) != 0) {
             if (body.Length + read > MaximumBodyBytes)
-                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+                return null;
             await body.WriteAsync(buffer.AsMemory(0, read), context.RequestAborted);
         }
+        return body.ToArray();
+    }
+
+    static async Task<IResult> ProcessAsync(HttpContext context, HashSet<Guid> tenants) {
+        if (!context.Items.TryGetValue(endorsement, out object endorsed) || endorsed is not true)
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        byte[] body = await ReadBody(context);
+        if (body == null)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
         TeamsActivity activity;
         CoreActivity received;
         try {
-            string json = new UTF8Encoding(false, true).GetString(body.ToArray());
+            string json = new UTF8Encoding(false, true).GetString(body);
             received = CoreActivity.FromJsonString(json);
             Dictionary<string, object> fields = Json.Read<Dictionary<string, object>>(json);
             if (fields == null || !fields.TryGetValue("type", out object type) ||

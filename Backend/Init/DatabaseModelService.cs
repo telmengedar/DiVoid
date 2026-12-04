@@ -53,6 +53,7 @@ public class DatabaseModelService : IHostedService {
         await schemaService.CreateOrUpdateSchema<TeamsMessageReply>(transaction);
         await schemaService.CreateOrUpdateSchema<TeamsTarget>(transaction);
         await schemaService.CreateOrUpdateSchema<TeamsPerson>(transaction);
+        await schemaService.CreateOrUpdateSchema<TeamsSend>(transaction);
         await schemaService.CreateOrUpdateSchema<Metadata>(transaction);
 
         await MessageChangeSchema.InstallAsync(database, transaction);
