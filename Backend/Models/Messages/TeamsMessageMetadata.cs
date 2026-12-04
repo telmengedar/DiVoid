@@ -34,4 +34,7 @@ public sealed class TeamsMessageMetadata {
 
     /// <summary>Supplied attachment labels and media types only.</summary>
     public TeamsAttachmentMetadata[] Attachments { get; set; }
+
+    /// <summary>The untrusted object submitted by a textless native message.</summary>
+    public TeamsSubmitMetadata Submit { get; set; }
 }
