@@ -34,7 +34,7 @@ public class MessageRepliesController : ControllerBase {
 
     /// <summary>Attempts one explicit logical response to the saved original conversation.</summary>
     /// <param name="messageId">The original inbox identifier.</param>
-    /// <param name="reply">The saved UUID and exact text.</param>
+    /// <param name="reply">The saved UUID and exact payload.</param>
     /// <param name="cancellationToken">The requesting caller's cancellation.</param>
     /// <returns>The confirmed or previously accepted receipt.</returns>
     [HttpPost, Authorize(Policy = "write")]
@@ -48,7 +48,7 @@ public class MessageRepliesController : ControllerBase {
     [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public Task<MessageReplyDetails> Create(long messageId, [FromBody] MessageReplyRequest reply, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(reply);
-        return transport.CreateReplyAsync(User.GetDivoidUserId(), messageId, ParseId(reply.ReplyId), reply.Body, cancellationToken);
+        return transport.CreateReplyAsync(User.GetDivoidUserId(), messageId, ParseId(reply.ReplyId), reply, cancellationToken);
     }
 
     static Guid ParseId(string value) => Guid.TryParse(value, out Guid id) && id != Guid.Empty

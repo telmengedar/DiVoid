@@ -3,6 +3,7 @@ using Backend.Models.Messages;
 using Backend.Services.Teams;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Pooshit.AspNetCore.Services.Errors;
 
 namespace Backend.Controllers.V1;
 
@@ -25,12 +26,20 @@ public class MessageReplyController : ControllerBase {
 
     /// <summary>Returns one explicit final response to the original conversation.</summary>
     /// <param name="messageId">The original inbox message identifier.</param>
-    /// <param name="reply">The explicitly requested response text.</param>
+    /// <param name="reply">The explicitly requested response payload.</param>
     /// <param name="cancellationToken">The caller request cancellation.</param>
     /// <returns>The Connector-confirmed public receipt.</returns>
     [HttpPost, Authorize(Policy = "write")]
+    [ProducesResponseType(200, Type = typeof(MessageReplyReceipt))]
+    [ProducesResponseType(400, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(401, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(403, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(404, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(409, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(500, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public Task<MessageReplyReceipt> Reply(long messageId, [FromBody] MessageReplyBody reply, CancellationToken cancellationToken) =>
-        transport.ReplyAsync(User.GetDivoidUserId(), messageId, reply.Body, cancellationToken);
+        transport.ReplyAsync(User.GetDivoidUserId(), messageId, reply, cancellationToken);
 
     /// <summary>Probes the original Connector conversation without sending an activity.</summary>
     /// <param name="messageId">The original inbox message identifier.</param>

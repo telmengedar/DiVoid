@@ -228,11 +228,18 @@ public sealed partial class TeamsMessageService {
     /// <param name="body">The explicit response text.</param>
     /// <param name="cancellationToken">The requesting caller cancellation.</param>
     /// <returns>The Connector-confirmed public receipt.</returns>
-    public async Task<MessageReplyReceipt> ReplyAsync(long callerId, long messageId, string body, CancellationToken cancellationToken) {
+    public Task<MessageReplyReceipt> ReplyAsync(long callerId, long messageId, string body, CancellationToken cancellationToken) =>
+        ReplyAsync(callerId, messageId, new MessageReplyBody { Body = body }, cancellationToken);
+
+    /// <summary>Attempts one explicit final response with optional native formatting.</summary>
+    /// <param name="callerId">The authenticated original recipient.</param>
+    /// <param name="messageId">The retained inbox identifier.</param>
+    /// <param name="reply">The immutable requested payload.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>The confirmed or previously accepted receipt.</returns>
+    public async Task<MessageReplyReceipt> ReplyAsync(long callerId, long messageId, MessageReplyBody reply, CancellationToken cancellationToken) {
         TeamsMessageOrigin origin = await AuthorizedOrigin(callerId, messageId);
-        if (string.IsNullOrWhiteSpace(body) || new UTF8Encoding(false, true).GetByteCount(body) > 16 * 1024)
-            throw new ArgumentException("A reply must contain nonblank text of at most 16 KiB UTF-8.", nameof(body));
-        string hash = Digest(body);
+        string hash = ReplyHash(reply);
         if (origin.ReplyState == TeamsReplyState.Sent) {
             if (origin.ReplyBodyHash != hash)
                 throw new MessageReplyException(HttpStatusCode.Conflict, "reply_conflict", "A different final reply has already been accepted.");
@@ -241,6 +248,7 @@ public sealed partial class TeamsMessageService {
         if (origin.ReplyState is TeamsReplyState.Sending or TeamsReplyState.Unknown)
             throw new MessageReplyException(HttpStatusCode.Conflict, "reply_outcome_unknown",
                 "A reply is in progress or its external outcome is unknown. Inspect reply status; do not resend.");
+        MessageActivityInput payload = ReplyPayload(origin, reply);
         cancellationToken.ThrowIfCancellationRequested();
         long? started = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         TeamsReplyState sending = TeamsReplyState.Sending;
@@ -251,7 +259,7 @@ public sealed partial class TeamsMessageService {
                 (route.ReplyState == TeamsReplyState.Pending || route.ReplyState == TeamsReplyState.Failed)).ExecuteAsync();
         if (claimed == 0)
             throw new MessageReplyException(HttpStatusCode.Conflict, "reply_in_progress", "Another reply attempt owns this message. Inspect reply status.");
-        string outbound = await SendReplyAsync(origin, body, cancellationToken, (state, category, activityId) =>
+        string outbound = await SendReplyAsync(origin, payload, FormattedReply(reply), cancellationToken, (state, category, activityId) =>
             database.Update<TeamsMessageOrigin>()
                 .Set(route => route.ReplyState == state, route => route.ErrorCategory == category,
                     route => route.OutboundActivityId == activityId)
@@ -283,12 +291,30 @@ public sealed partial class TeamsMessageService {
     /// <param name="body">The immutable exact text for this UUID.</param>
     /// <param name="cancellationToken">The requesting caller cancellation.</param>
     /// <returns>The confirmed or already accepted receipt.</returns>
-    public async Task<MessageReplyDetails> CreateReplyAsync(long callerId, long messageId, Guid replyId, string body, CancellationToken cancellationToken) {
-        await AuthorizedOrigin(callerId, messageId);
+    public Task<MessageReplyDetails> CreateReplyAsync(long callerId, long messageId, Guid replyId, string body, CancellationToken cancellationToken) =>
+        CreateReplyAsync(callerId, messageId, replyId, new MessageReplyBody { Body = body }, cancellationToken);
+
+    /// <summary>Claims an independently idempotent reply with optional native formatting.</summary>
+    /// <param name="callerId">The authenticated original recipient.</param>
+    /// <param name="messageId">The retained inbox identifier.</param>
+    /// <param name="replyId">The caller's saved logical-reply UUID.</param>
+    /// <param name="reply">The exact requested payload.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>The confirmed or previously accepted receipt.</returns>
+    public async Task<MessageReplyDetails> CreateReplyAsync(long callerId, long messageId, Guid replyId, MessageReplyBody reply, CancellationToken cancellationToken) {
+        TeamsMessageOrigin origin = await AuthorizedOrigin(callerId, messageId);
         string key = ReplyKey(replyId);
-        if (string.IsNullOrWhiteSpace(body) || new UTF8Encoding(false, true).GetByteCount(body) > 16 * 1024)
-            throw new ArgumentException("A reply must contain nonblank text of at most 16 KiB UTF-8.", nameof(body));
-        string hash = Digest(body);
+        string hash = ReplyHash(reply);
+        bool formatted = FormattedReply(reply);
+        if (formatted) {
+            TeamsMessageReply saved = await database.Load<TeamsMessageReply>()
+                .Where(row => row.MessageId == messageId && row.ReplyId == key).ExecuteEntityAsync();
+            if (saved != null && saved.BodyHash != hash)
+                throw new MessageReplyException(HttpStatusCode.Conflict, "reply_conflict", "This reply UUID already identifies a different payload.");
+            if (saved?.State == TeamsReplyState.Sent)
+                return Receipt(saved);
+        }
+        MessageActivityInput payload = formatted ? ReplyPayload(origin, reply) : null;
         cancellationToken.ThrowIfCancellationRequested();
         (TeamsMessageOrigin origin, TeamsMessageReply reply, bool send) claim;
         try {
@@ -299,7 +325,8 @@ public sealed partial class TeamsMessageService {
         if (!claim.send)
             return Receipt(claim.reply);
         long? started = claim.reply.AttemptStartedAt;
-        string outbound = await SendReplyAsync(claim.origin, body, cancellationToken, (state, category, activityId) =>
+        payload ??= ReplyPayload(claim.origin, reply);
+        string outbound = await SendReplyAsync(claim.origin, payload, formatted, cancellationToken, (state, category, activityId) =>
             database.Update<TeamsMessageReply>()
                 .Set(row => row.State == state, row => row.ErrorCategory == category, row => row.OutboundActivityId == activityId)
                 .Where(row => row.MessageId == messageId && row.ReplyId == key && row.BodyHash == hash &&
@@ -352,15 +379,23 @@ public sealed partial class TeamsMessageService {
     static string ReplyKey(Guid replyId) => replyId == Guid.Empty
         ? throw new ArgumentException("replyId must be a nonzero UUID.", nameof(replyId)) : replyId.ToString("D");
 
-    Task<string> SendReplyAsync(TeamsMessageOrigin origin, string body, CancellationToken cancellationToken,
+    Task<string> SendReplyAsync(TeamsMessageOrigin origin, MessageActivityInput reply, bool formatted, CancellationToken cancellationToken,
         Func<TeamsReplyState, string, string, Task<long>> persist, string replyId = null) {
-        MessageActivityInput reply = new() {
-            Text = body, ReplyToId = origin.ActivityId, Recipient = new ChannelAccount { Id = origin.SenderId }
-        };
-        reply.Properties["from"] = new ChannelAccount { Id = origin.BotId };
-        return SendNativeAsync(token => connector.SendActivityAsync(origin.ConversationId, reply, new Uri(origin.ServiceUrl),
-            requestContext: new BotRequestContext { BotAppId = options.BotAppId }, cancellationToken: token),
-            persist, cancellationToken, origin.MessageId, replyId);
+        Func<CancellationToken, Task<SendActivityResponse>> send = token => connector.SendActivityAsync(origin.ConversationId, reply, new Uri(origin.ServiceUrl),
+            requestContext: new BotRequestContext { BotAppId = options.BotAppId }, cancellationToken: token);
+        return formatted ? SendFormattedReplyAsync(send, persist, cancellationToken, origin.MessageId, replyId) :
+            SendNativeAsync(send, persist, cancellationToken, origin.MessageId, replyId);
+    }
+
+    async Task<string> SendFormattedReplyAsync(Func<CancellationToken, Task<SendActivityResponse>> send,
+        Func<TeamsReplyState, string, string, Task<long>> persist, CancellationToken cancellationToken, long messageId, string replyId) {
+        TeamsSendObservation observation = new();
+        TeamsSendObservation.Current.Value = observation;
+        try {
+            return await SendNativeAsync(send, persist, cancellationToken, messageId, replyId, observation);
+        } finally {
+            TeamsSendObservation.Current.Value = null;
+        }
     }
 
     async Task<string> SendNativeAsync(Func<CancellationToken, Task<SendActivityResponse>> send,
