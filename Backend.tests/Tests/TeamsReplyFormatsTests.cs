@@ -182,6 +182,7 @@ public class TeamsReplyFormatsTests {
         Assert.That(await database.Entities.Load<TeamsMessageReply>().ExecuteEntityAsync(), Is.Null);
         Assert.That((await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync()).ReplyState, Is.EqualTo(TeamsReplyState.Pending));
     }
+
     /// <summary>Checks persisted pre-format receipts retain the exact historical body digest.</summary>
     /// <param name="plural">Whether the stored receipt is a logical UUID reply.</param>
     /// <returns>The asynchronous test operation.</returns>
