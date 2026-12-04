@@ -352,26 +352,42 @@ public sealed partial class TeamsMessageService {
     static string ReplyKey(Guid replyId) => replyId == Guid.Empty
         ? throw new ArgumentException("replyId must be a nonzero UUID.", nameof(replyId)) : replyId.ToString("D");
 
-    async Task<string> SendReplyAsync(TeamsMessageOrigin origin, string body, CancellationToken cancellationToken,
+    Task<string> SendReplyAsync(TeamsMessageOrigin origin, string body, CancellationToken cancellationToken,
         Func<TeamsReplyState, string, string, Task<long>> persist, string replyId = null) {
+        MessageActivityInput reply = new() {
+            Text = body, ReplyToId = origin.ActivityId, Recipient = new ChannelAccount { Id = origin.SenderId }
+        };
+        reply.Properties["from"] = new ChannelAccount { Id = origin.BotId };
+        return SendNativeAsync(token => connector.SendActivityAsync(origin.ConversationId, reply, new Uri(origin.ServiceUrl),
+            requestContext: new BotRequestContext { BotAppId = options.BotAppId }, cancellationToken: token),
+            persist, cancellationToken, origin.MessageId, replyId);
+    }
+
+    async Task<string> SendNativeAsync(Func<CancellationToken, Task<SendActivityResponse>> send,
+        Func<TeamsReplyState, string, string, Task<long>> persist, CancellationToken cancellationToken,
+        long messageId, string replyId, TeamsSendObservation observation = null) {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         SendActivityResponse sent;
         try {
-            MessageActivityInput reply = new() {
-                Text = body,
-                ReplyToId = origin.ActivityId,
-                Recipient = new ChannelAccount { Id = origin.SenderId }
-            };
-            reply.Properties["from"] = new ChannelAccount { Id = origin.BotId };
-            sent = await connector.SendActivityAsync(origin.ConversationId, reply, new Uri(origin.ServiceUrl),
-                requestContext: new BotRequestContext { BotAppId = options.BotAppId }, cancellationToken: timeout.Token);
+            sent = await send(timeout.Token);
         } catch (Exception exception) {
-            LogFailure(origin.MessageId, "send", exception, replyId);
+            LogFailure(messageId, "send", exception, replyId);
             bool definitive = exception is ArgumentException ||
                 exception is HttpRequestException { StatusCode: >= HttpStatusCode.BadRequest and < HttpStatusCode.InternalServerError };
-            await persist(definitive ? TeamsReplyState.Failed : TeamsReplyState.Unknown,
-                definitive ? "connector_rejected" : "outcome_unknown", null);
+            try {
+                await persist(definitive ? TeamsReplyState.Failed : TeamsReplyState.Unknown,
+                    definitive ? "connector_rejected" : "outcome_unknown", null);
+            } catch (Exception persistenceFailure) when (observation != null) {
+                LogFailure(messageId, "receipt_persist", persistenceFailure, replyId);
+                throw SendError(HttpStatusCode.BadGateway, "send-outcome-unknown", "The send receipt could not be saved. Reconcile the saved send ID; do not resend.");
+            }
+            if (observation != null)
+                throw new MessageReplyException(HttpStatusCode.BadGateway,
+                    observation.Status.HasValue ? "teams-rejected" : "send-outcome-unknown",
+                    "The Teams send did not produce a confirmed receipt. Inspect its saved state before any explicit retry.") {
+                    TeamsStatus = observation.Status, TeamsCode = observation.Code
+                };
             throw new MessageReplyException(HttpStatusCode.BadGateway,
                 definitive ? "reply_failed" : "reply_outcome_unknown",
                 definitive ? "The Connector definitively rejected the reply; an explicit retry is permitted." :
@@ -379,14 +395,14 @@ public sealed partial class TeamsMessageService {
         }
         if (string.IsNullOrWhiteSpace(sent?.Id)) {
             await persist(TeamsReplyState.Unknown, "outcome_unknown", null);
-            throw new MessageReplyException(HttpStatusCode.BadGateway, "reply_outcome_unknown", "Connector confirmation is incomplete; do not resend.");
+            throw new MessageReplyException(HttpStatusCode.BadGateway, observation == null ? "reply_outcome_unknown" : "send-outcome-unknown", "Connector confirmation is incomplete; do not resend.");
         }
         try {
             if (await persist(TeamsReplyState.Sent, null, sent.Id) != 1)
                 throw new InvalidOperationException("The retained reply claim is no longer available.");
         } catch (Exception exception) {
-            LogFailure(origin.MessageId, "receipt_persist", exception, replyId);
-            throw new MessageReplyException(HttpStatusCode.BadGateway, "reply_outcome_unknown",
+            LogFailure(messageId, "receipt_persist", exception, replyId);
+            throw new MessageReplyException(HttpStatusCode.BadGateway, observation == null ? "reply_outcome_unknown" : "send-outcome-unknown",
                 "The Connector accepted the reply but its local receipt could not be confirmed. Do not resend.");
         }
         return sent.Id;

@@ -1,0 +1,361 @@
+using System.Net;
+using System.Text;
+using Backend.Models.Messages;
+using Backend.Models.Teams;
+using Backend.Models.Users;
+using Backend.Models.Auth;
+using Backend.Services.Auth;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Pooshit.Ocelot.Entities;
+using Pooshit.Ocelot.Schemas;
+using Backend.tests.Fixtures;
+using Pooshit.Http.Paths;
+using Pooshit.Json;
+using Pooshit.Ocelot.Clients;
+using Pooshit.Ocelot.Tokens;
+
+namespace Backend.tests.Tests;
+
+/// <summary>Exercises native proactive send authority, routes, payloads and durable outcomes.</summary>
+[TestFixture, Parallelizable]
+public class TeamsFreeSendTests {
+    static TeamsRoutingFixture Fixture(TeamsRoutingDatabase database) => new(database,
+        new() { ["Teams:AllowedSenderIds:0"] = database.RecipientId.ToString() });
+
+    static async Task Seed(TeamsRoutingFixture fixture, string type = "channel") {
+        Dictionary<string, object?> activity = TeamsWebhookFixture.Activity();
+        activity["conversation"] = new Dictionary<string, object> { ["id"] = "opaque;old-thread", ["conversationType"] = type };
+        ((Dictionary<string, object>)activity["channelData"]!)["channel"] = new Dictionary<string, object> { ["id"] = "containing-channel" };
+        using HttpResponseMessage response = await fixture.Host.Post(fixture.Host.Token(), activity);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        Assert.That(await fixture.Database.Entities.Load<TeamsTarget>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+    }
+
+    static TeamsSendRequest Request(string? id = null) => new() {
+        SendId = id ?? Guid.NewGuid().ToString("D"), Target = new() { ConversationId = "opaque;old-thread" },
+        Format = "markdown", Text = "**Report**\n- item\n```csharp\nvalue\n```"
+    };
+
+    static Task<HttpResponseMessage> Post(TeamsRoutingFixture fixture, TeamsSendRequest request, long? caller = null, string? token = null) =>
+        fixture.Host.Send(HttpMethod.Post, Rest.Path("api/teams/messages"), token ?? fixture.UserToken(caller ?? fixture.Database.RecipientId),
+            new StringContent(Json.WriteString(request), Encoding.UTF8, "application/json"));
+
+    static Task<HttpResponseMessage> Receipt(TeamsRoutingFixture fixture, string id, long? caller = null) =>
+        fixture.Host.Send(HttpMethod.Get, Rest.Path("api/teams/messages", id), fixture.UserToken(caller ?? fixture.Database.RecipientId));
+
+    static async Task<TeamsSendReceipt> Sent(HttpResponseMessage response) {
+        using (response) {
+            string wire = await response.Content.ReadAsStringAsync();
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), wire);
+            TeamsSendReceipt receipt = Json.Read<TeamsSendReceipt>(wire);
+            Assert.That(receipt.State, Is.EqualTo("sent"));
+            return receipt;
+        }
+    }
+
+    static async Task Error(HttpResponseMessage response, HttpStatusCode status, string code) {
+        using (response) {
+            string wire = await response.Content.ReadAsStringAsync();
+            Assert.That(response.StatusCode, Is.EqualTo(status), wire);
+            Assert.That(Json.Read<Dictionary<string, object>>(wire)["code"], Is.EqualTo(code));
+        }
+    }
+
+    /// <summary>Checks verified caller credentials select free send while verified Connector credentials remain ingress-only.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_SharedPostKeepsAuthenticationDomainsSeparate() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest request = Request();
+        await Sent(await Post(fixture, request));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        using HttpResponseMessage bot = await Post(fixture, Request(), token: fixture.Host.Token());
+        Assert.That(bot.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        using HttpResponseMessage userIngress = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/teams/messages"), fixture.UserToken(database.RecipientId),
+            new StringContent(Json.WriteString(TeamsWebhookFixture.Activity()), Encoding.UTF8, "application/json"));
+        Assert.That(userIngress.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        using HttpResponseMessage other = await Post(fixture, Request(), database.OtherId);
+        Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+    }
+
+    /// <summary>Checks channel top-level and explicit thread addresses use the native containing channel routes.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_ChannelTopLevelAndExplicitThreadUseNativeRoutes() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest top = Request();
+        TeamsSendReceipt first = await Sent(await Post(fixture, top));
+        Assert.That(fixture.Host.Connector.Destinations.Single().AbsolutePath.TrimEnd('/'), Is.EqualTo("/emea/v3/conversations/containing-channel/activities"));
+        Dictionary<string, object> wire = Json.Read<Dictionary<string, object>>(fixture.Host.Connector.Bodies.Single());
+        Assert.That(wire["textFormat"], Is.EqualTo("extendedmarkdown"));
+        Assert.That(wire["text"], Is.EqualTo(top.Text));
+        Assert.That(wire.ContainsKey("replyToId"), Is.False);
+        TeamsSendRequest thread = Request();
+        thread.ThreadRootActivityId = first.OutboundActivityId;
+        await Sent(await Post(fixture, thread));
+        Assert.That(fixture.Host.Connector.Destinations.Last().AbsolutePath.TrimEnd('/'), Is.EqualTo("/emea/v3/conversations/containing-channel/replyChains/setup-reply"));
+        Assert.That(first.Target.ConversationId, Is.EqualTo("opaque;old-thread"));
+        Assert.That(first.ResolvedConversationId, Is.EqualTo("containing-channel"));
+    }
+
+    /// <summary>Checks all local preflight errors occur after a valid setup and before any Connector call or send row.</summary>
+    /// <param name="scenario">The invalid input or target observation.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase("unknown"), TestCase("removed"), TestCase("unknown-install"), TestCase("missing-channel"), TestCase("body"), TestCase("mention"), TestCase("uuid"), Parallelizable]
+    public async Task TeamsFreeSend_PreflightHasNoNativeCalls(string scenario) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest request = Request();
+        HttpStatusCode status = HttpStatusCode.BadRequest;
+        string code = "invalid-body";
+        if (scenario == "unknown") { request.Target.ConversationId = "unknown"; status = HttpStatusCode.NotFound; code = "target-unknown"; }
+        if (scenario == "removed") {
+            await database.Entities.Update<TeamsTarget>().Set(row => row.Installed == false).ExecuteAsync();
+            status = HttpStatusCode.Conflict; code = "bot-not-installed";
+        }
+        if (scenario == "unknown-install") {
+            await database.Entities.Update<TeamsTarget>().Set(row => row.Installed == null).ExecuteAsync();
+            status = HttpStatusCode.Conflict; code = "target-unavailable";
+        }
+        if (scenario == "missing-channel") {
+            await database.Entities.Update<TeamsTarget>().Set(row => row.ChannelId == null).ExecuteAsync();
+            status = HttpStatusCode.Conflict; code = "target-unavailable";
+        }
+        if (scenario == "body") request.Text = " ";
+        if (scenario == "uuid") request.SendId = Guid.Empty.ToString();
+        if (scenario == "mention") { request.Text = "<at>Toni</at>"; code = "mention-mismatch"; }
+        await Error(await Post(fixture, request), status, code);
+        Assert.That(fixture.Host.Connector.Methods, Is.Empty);
+        Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+    }
+
+    /// <summary>Checks saved UUIDs own one attempt and immutable request across concurrent submissions.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_IdempotencyConcurrencyAndReceiptOwnership() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        TeamsLogCapture capture = new();
+        using TeamsRoutingFixture fixture = new(database, new() { ["Teams:AllowedSenderIds:0"] = database.RecipientId.ToString() },
+            configureServices: services => services.AddLogging(logging => logging.AddProvider(capture)));
+        await Seed(fixture);
+        TeamsSendRequest request = Request();
+        for (int batch = 0; batch < 2; ++batch) {
+            request = Request();
+            HttpResponseMessage[] responses = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => Post(fixture, request)));
+            Assert.That(responses.Any(response => response.StatusCode == HttpStatusCode.OK), Is.True);
+            string[] outcomes = await Task.WhenAll(responses.Select(async response => {
+                Dictionary<string, object> fields = Json.Read<Dictionary<string, object>>(await response.Content.ReadAsStringAsync());
+                return $"{(int)response.StatusCode}:{fields.GetValueOrDefault("code")}";
+            }));
+            string causes = string.Join(";", capture.Entries.Where(entry => entry.Exception != null).Select(entry =>
+                $"{entry.Exception!.GetType().Name}/{entry.Exception.InnerException?.GetType().Name}"));
+            Assert.That(responses.All(response => response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Conflict), Is.True,
+                string.Join(",", outcomes) + causes);
+            foreach (HttpResponseMessage response in responses) response.Dispose();
+            Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(batch + 1));
+        }
+        await database.Entities.Update<TeamsTarget>().Set(row => row.Installed == false).ExecuteAsync();
+        await Sent(await Post(fixture, request));
+        await Sent(await Receipt(fixture, request.SendId));
+        request.Text += " changed";
+        await Error(await Post(fixture, request), HttpStatusCode.Conflict, "send-conflict");
+        using HttpResponseMessage other = await Receipt(fixture, request.SendId, database.OtherId);
+        Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(2));
+        Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(2));
+    }
+
+    /// <summary>Checks received 4xx codes permit explicit same-key retry, while ambiguous outcomes never replay.</summary>
+    /// <param name="scenario">The upstream rejection or uncertain transport result.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase("403"), TestCase("413"), TestCase("500"), TestCase("timeout"), TestCase("missing-id"), Parallelizable]
+    public async Task TeamsFreeSend_UpstreamCodesAndAmbiguousReceipt(string scenario) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest request = Request();
+        bool responseFailure = int.TryParse(scenario, out int upstream);
+        if (responseFailure) {
+            fixture.Host.Connector.Status = (HttpStatusCode)upstream;
+            fixture.Host.Connector.ResponseBody = "{\"error\":{\"code\":\"BotNotInConversationRoster\",\"message\":\"private-body-canary\"}}";
+        } else if (scenario == "timeout") fixture.Host.Connector.CancelSend = true;
+        else fixture.Host.Connector.ResponseBody = "{}";
+        using HttpResponseMessage rejected = await Post(fixture, request);
+        string failure = await rejected.Content.ReadAsStringAsync();
+        Assert.That(rejected.StatusCode, Is.EqualTo(HttpStatusCode.BadGateway));
+        Dictionary<string, object> error = Json.Read<Dictionary<string, object>>(failure);
+        Assert.That(error["code"], Is.EqualTo(responseFailure ? "teams-rejected" : "send-outcome-unknown"));
+        if (responseFailure) {
+            Assert.That(Convert.ToInt32(error["teamsStatus"]), Is.EqualTo(upstream));
+            Assert.That(error["teamsCode"], Is.EqualTo("BotNotInConversationRoster"));
+        }
+        Assert.That(failure, Does.Not.Contain("private-body-canary").And.Not.Contain(TeamsWebhookFixture.ServiceUrl));
+        using HttpResponseMessage inspected = await Receipt(fixture, request.SendId);
+        TeamsSendReceipt receipt = Json.Read<TeamsSendReceipt>(await inspected.Content.ReadAsStringAsync());
+        Assert.That(receipt.State, Is.EqualTo(responseFailure && upstream < 500 ? "failed" : "unknown"));
+        fixture.Host.Connector.Status = HttpStatusCode.OK;
+        fixture.Host.Connector.CancelSend = false;
+        fixture.Host.Connector.ResponseBody = "{\"id\":\"confirmed\"}";
+        if (receipt.State == "failed") {
+            await Sent(await Post(fixture, request));
+            Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(2));
+        } else {
+            await Error(await Post(fixture, request), HttpStatusCode.Conflict, "send-outcome-unknown");
+            Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        }
+    }
+
+    /// <summary>Checks personal conversations are reused or explicitly created without an initial message.</summary>
+    /// <param name="existing">Whether personal ingress already established the route.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task TeamsFreeSend_PersonalReuseOrNativeCreateOnce(bool existing) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture, existing ? "personal" : "channel");
+        TeamsSendRequest request = Request();
+        request.Target = new() { UserId = "sender-1" };
+        TeamsSendReceipt receipt = await Sent(await Post(fixture, request));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(existing ? 1 : 2));
+        if (!existing) {
+            Dictionary<string, object> create = Json.Read<Dictionary<string, object>>(fixture.Host.Connector.Bodies.First());
+            Assert.That(create.ContainsKey("activity"), Is.False);
+            Assert.That(fixture.Host.Connector.Destinations.First().AbsolutePath.TrimEnd('/'), Is.EqualTo("/emea/v3/conversations"));
+            Assert.That(receipt.ResolvedConversationId, Is.EqualTo("setup-reply"));
+        }
+        TeamsSendRequest second = Request(); second.Target = new() { UserId = "sender-1" };
+        await Sent(await Post(fixture, second));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(existing ? 2 : 3));
+        Assert.That(await database.Entities.Load<TeamsTarget>(DB.Count()).Where(row => row.Type == "personal").ExecuteScalarAsync<long>(), Is.EqualTo(1));
+    }
+
+    /// <summary>Checks markdown and card mentions are built at their native consuming locations.</summary>
+    /// <param name="card">Whether to send an Adaptive Card.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task TeamsFreeSend_MarkdownCardAndMentionWire(bool card) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest request = Request(); request.Text = "Hello <at>Toni</at> <at>Toni</at>";
+        request.Mentions = [new() { Id = "29:toni", Name = "Toni" }];
+        if (card) {
+            request.Format = "adaptiveCard"; request.Text = null!;
+            request.Card = new() { ["type"] = "AdaptiveCard", ["version"] = "1.6", ["body"] = new[] {
+                new Dictionary<string, object> { ["type"] = "TextBlock", ["text"] = "Hello <at>Toni</at>" } },
+                ["msteams"] = new Dictionary<string, object> { ["entities"] = new[] { new Dictionary<string, object> { ["type"] = "hidden" } } } };
+        }
+        await Sent(await Post(fixture, request));
+        string body = fixture.Host.Connector.Bodies.Single();
+        Dictionary<string, object> wire = Json.Read<Dictionary<string, object>>(body);
+        Assert.That(body, Does.Contain("29:toni").And.Not.Contain("hidden"));
+        Assert.That(wire.ContainsKey("entities"), Is.EqualTo(!card));
+        Assert.That(wire.ContainsKey("attachments"), Is.EqualTo(card));
+        if (card) Assert.That(body, Does.Contain("application/vnd.microsoft.card.adaptive"));
+        else Assert.That(wire["textFormat"], Is.EqualTo("extendedmarkdown"));
+    }
+
+    /// <summary>Checks the measured final native representation enforces the exact 80000-byte ceiling.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_FinalSerializedSizeIncludesTransportFields() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest initial = Request(); initial.Text = "x";
+        await Sent(await Post(fixture, initial));
+        int overhead = Encoding.UTF8.GetByteCount(fixture.Host.Connector.Bodies.Single()) - 1;
+        TeamsSendRequest boundary = Request(); boundary.Text = new string('x', 80000 - overhead);
+        await Sent(await Post(fixture, boundary));
+        Assert.That(Encoding.UTF8.GetByteCount(fixture.Host.Connector.Bodies.Last()), Is.EqualTo(80000));
+        TeamsSendRequest oversized = Request(); oversized.Text = boundary.Text + "x";
+        await Error(await Post(fixture, oversized), HttpStatusCode.BadRequest, "invalid-body");
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(2));
+    }
+
+    /// <summary>Checks the default user2 allow-list, API key identity and current read/write authority.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_DefaultUserTwoAndApiKeyRequireCurrentAuthority() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        Assert.That(database.BridgeId, Is.EqualTo(2));
+        await database.Entities.Update<User>().Set(row => row.Enabled == true, row => row.Permissions == "[\"read\",\"write\"]")
+            .Where(row => row.Id == database.BridgeId).ExecuteAsync();
+        await database.SetBindingAsync(database.BindingId, database.RecipientId, database.BridgeId, "teams");
+        using TeamsRoutingFixture fixture = new(database);
+        await Seed(fixture);
+        ApiKeyDetails key = await fixture.Host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters {
+            UserId = database.BridgeId, Permissions = ["read", "write"]
+        });
+        TeamsSendRequest request = Request();
+        await Sent(await Post(fixture, request, token: key.PlaintextKey));
+        await Sent(await Receipt(fixture, request.SendId, database.BridgeId));
+        using HttpResponseMessage outside = await Post(fixture, Request());
+        Assert.That(outside.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        await database.Entities.Update<User>().Set(row => row.Permissions == "[\"read\"]").Where(row => row.Id == database.BridgeId).ExecuteAsync();
+        using HttpResponseMessage readOnly = await Post(fixture, Request(), database.BridgeId);
+        Assert.That(readOnly.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        await Sent(await Receipt(fixture, request.SendId, database.BridgeId));
+        await database.Entities.Update<User>().Set(row => row.Enabled == false).Where(row => row.Id == database.BridgeId).ExecuteAsync();
+        using HttpResponseMessage disabled = await Receipt(fixture, request.SendId, database.BridgeId);
+        Assert.That(disabled.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+    }
+
+    /// <summary>Checks invalid card versions and unmatched mention entries never reach the native client.</summary>
+    /// <param name="scenario">The invalid payload shape.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase("card-version"), TestCase("card-type"), TestCase("unused-mention"), TestCase("malformed-mention"), Parallelizable]
+    public async Task TeamsFreeSend_InvalidCardAndMentionShapesRejectBeforeNativeCall(string scenario) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest request = Request();
+        if (scenario.StartsWith("card", StringComparison.Ordinal)) {
+            request.Format = "adaptiveCard"; request.Text = null!;
+            request.Card = new() { ["type"] = scenario == "card-type" ? "Other" : "AdaptiveCard", ["version"] = scenario == "card-version" ? "1.7" : "1.6" };
+        } else {
+            request.Mentions = [new() { Id = "29:toni", Name = "Toni" }];
+            if (scenario == "malformed-mention") request.Text = "<at>Toni</at";
+        }
+        await Error(await Post(fixture, request), HttpStatusCode.BadRequest, scenario.StartsWith("card", StringComparison.Ordinal) ? "invalid-body" : "mention-mismatch");
+        Assert.That(fixture.Host.Connector.Methods, Is.Empty);
+    }
+
+    /// <summary>Checks equivalent card object key order is idempotent and repeated additive schema preserves audit/U1 state.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_CanonicalCardAndSchemaPreserveSingleAudit() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest request = Request(); request.Format = "adaptiveCard"; request.Text = null!;
+        request.Card = new() { ["type"] = "AdaptiveCard", ["version"] = "1.6" };
+        await Sent(await Post(fixture, request));
+        request.Card = new() { ["version"] = "1.6", ["type"] = "AdaptiveCard" };
+        await Sent(await Post(fixture, request));
+        TeamsSend before = await database.Entities.Load<TeamsSend>().ExecuteEntityAsync();
+        string message = Json.WriteString(await database.Entities.Load<Message>().ExecuteEntityAsync());
+        SchemaService schemas = new(database.Entities.DBClient);
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            using Transaction transaction = database.Entities.Transaction();
+            await schemas.CreateOrUpdateSchema<TeamsSend>(transaction);
+            transaction.Commit();
+        }
+        Assert.That(Json.WriteString(await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()), Is.EqualTo(Json.WriteString(before)));
+        Assert.That(Json.WriteString(await database.Entities.Load<Message>().ExecuteEntityAsync()), Is.EqualTo(message));
+        Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        using HttpResponseMessage unknown = await Receipt(fixture, Guid.NewGuid().ToString());
+        Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+}

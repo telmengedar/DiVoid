@@ -284,7 +284,7 @@ public class Startup
 
         if (AuthEnabled)
             app.UseWhen(context => context.GetEndpoint()?.Metadata.GetOrderedMetadata<IAuthorizeData>()
-                .Any(data => data.Policy == "TeamsBot") != true, branch => branch.UseAuthentication());
+                .Any(data => data.Policy is "TeamsBot" or "TeamsMessages") != true, branch => branch.UseAuthentication());
         app.UseAuthorization();
 
         app.UseEndpoints(endpoints =>

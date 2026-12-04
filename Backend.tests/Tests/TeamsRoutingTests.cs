@@ -714,7 +714,7 @@ public class TeamsRoutingTests {
         Assert.That(logged.Fields["MessageId"], Is.EqualTo(id));
         Assert.That(logged.Exception, Is.TypeOf<Pooshit.Ocelot.Errors.StatementException>());
         Assert.That(logged.Exception!.InnerException, Is.TypeOf<Microsoft.Data.Sqlite.SqliteException>());
-        Assert.That(logged.Exception!.StackTrace, Does.Contain(nameof(TeamsMessageService.ReplyAsync)));
+        Assert.That(logged.Exception!.StackTrace, Does.Contain(nameof(TeamsMessageService)));
         TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>().Where(value => value.MessageId == id).ExecuteEntityAsync();
         Assert.That(origin.ReplyState, Is.EqualTo(TeamsReplyState.Sending));
         Assert.That(origin.OutboundActivityId, Is.Null);
