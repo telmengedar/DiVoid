@@ -29,7 +29,7 @@ public sealed partial class TeamsMessageService {
             parsed.Major != 1 || parsed.Minor < 0 || parsed > new Version(1, 6)))
             throw SendError(HttpStatusCode.BadRequest, "invalid-body", "The card must be an AdaptiveCard object with a supported version through 1.6.");
         Dictionary<string, object> fields = Json.Read<Dictionary<string, object>>(Json.WriteString(request));
-        fields.Remove("sendId");
+        fields.Remove(nameof(TeamsSendRequest.SendId));
         return Digest(Json.WriteString(Canonical(fields)));
     }
 

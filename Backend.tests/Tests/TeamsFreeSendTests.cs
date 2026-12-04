@@ -516,4 +516,30 @@ public class TeamsFreeSendTests {
         Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
     }
 
+
+    /// <summary>Reuses one canonical UUID receipt when only its hexadecimal letter case changes.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_SameUuidUppercaseReplay_ReusesReceiptWithoutNativeCall() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest request = Request("a0b1c2d3-e4f5-4678-9012-a0b1c2d3e4f5");
+        TeamsSendReceipt first = await Sent(await Post(fixture, request));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        string saved = Json.WriteString(await database.Entities.Load<TeamsSend>().ExecuteEntityAsync());
+        request.SendId = request.SendId.ToUpperInvariant();
+        TeamsSendReceipt replay = await Sent(await Post(fixture, request));
+        Assert.That(replay.SendId, Is.EqualTo(first.SendId));
+        Assert.That(replay.OutboundActivityId, Is.EqualTo(first.OutboundActivityId));
+        Assert.That(Json.WriteString(await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()), Is.EqualTo(saved));
+        TeamsSendReceipt inspected = await Sent(await Receipt(fixture, request.SendId));
+        Assert.That(inspected.SendId, Is.EqualTo(first.SendId));
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        request.Text += " changed";
+        await Error(await Post(fixture, request), HttpStatusCode.Conflict, "send-conflict");
+        Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
+        Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+    }
+
 }
