@@ -235,7 +235,7 @@ async def test_production_schema_keeps_reply_selectors_and_adds_teams_readers():
     replies = {tool.name: tool for tool in tools if "reply" in tool.name}
     assert set(replies) == {"divoid_reply_message", "divoid_get_message_reply"}
     for name, tool in replies.items():
-        assert set(tool.inputSchema["required"]) == ({"message_id", "body"} if name == "divoid_reply_message" else {"message_id"})
+        assert set(tool.inputSchema["required"]) == {"message_id"}
         assert tool.inputSchema["properties"]["reply_id"] == {
             "anyOf": [{"type": "string"}, {"type": "null"}], "default": None, "title": "Reply Id",
         }
@@ -266,3 +266,59 @@ async def test_inbox_preserves_external_label_separately_from_quoted_body(server
     assert result["result"] == [message]
     if "externalAuthorDisplayName" not in metadata:
         assert "externalAuthorDisplayName" not in result["result"][0]
+
+
+@pytest.mark.parametrize("reply_id", [None, _REPLY_ID])
+@respx.mock
+async def test_card_only_send_is_post_with_saved_key_and_never_status_get(server, reply_id):
+    suffix = "reply" if reply_id is None else "replies"
+    route = respx.post(f"http://divoid.test/messages/7/{suffix}").mock(
+        return_value=httpx.Response(200, json={"messageId": 7, "state": "sent"})
+    )
+    card = {"type": "AdaptiveCard", "version": "1.6", "body": [{"type": "TextBlock", "text": "card"}]}
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "reply_id": reply_id, "format": "adaptiveCard", "card": card, "mentions": [],
+    })
+    assert result["state"] == "sent"
+    expected = {"format": "adaptiveCard", "card": card, "mentions": []}
+    if reply_id is not None:
+        expected["replyId"] = reply_id
+    assert json.loads(route.calls[0].request.content) == expected
+    assert len(respx.calls) == 1
+
+
+@pytest.mark.parametrize("payload", [{}, {"format": "markdown"}, {"format": "adaptiveCard"},
+    {"format": ""}, {"format": "html", "body": "x"},
+    {"format": "adaptiveCard", "card": {}, "body": "wrong"}])
+@respx.mock
+async def test_invalid_send_intent_never_falls_through_to_get(server, payload):
+    result = await server._tool_manager.call_tool("divoid_reply_message", {"message_id": 7, **payload})
+    assert result["isError"]
+    assert not respx.calls
+
+
+@respx.mock
+async def test_formatted_markdown_preserves_fenced_code_and_exceeds_legacy_limit(server):
+    route = respx.post("http://divoid.test/messages/7/reply").mock(return_value=httpx.Response(200, json={"state": "sent"}))
+    body = "```python\n" + "x" * 17000 + "\n```"
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "body": body, "format": "markdown", "mentions": [],
+    })
+    assert result["state"] == "sent"
+    assert json.loads(route.calls[0].request.content) == {"body": body, "format": "markdown", "mentions": []}
+
+
+@respx.mock
+async def test_formatted_error_keeps_only_safe_selected_native_failure_fields(server):
+    route = respx.post("http://divoid.test/messages/7/reply").mock(return_value=httpx.Response(502, json={
+        "code": "teams-rejected", "text": "rejected", "teamsStatus": 413, "teamsCode": "MessageSizeTooBig",
+        "serviceUrl": "private", "credential": "private",
+    }))
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "format": "markdown", "body": "text",
+    })
+    assert result["teamsStatus"] == 413
+    assert result["teamsCode"] == "MessageSizeTooBig"
+    assert "teams-rejected" in str(result["content"])
+    assert "private" not in str(result)
+    assert route.call_count == 1

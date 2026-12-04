@@ -14,14 +14,33 @@ from ..errors import make_error_content, map_http_error, map_unreachable
 
 async def _execute(
     message_id: int, config: DivoidConfig, body: str | None = None, reply_id: str | None = None,
+    *, send: bool = False, format: str | None = None, card: dict[str, Any] | None = None,
+    mentions: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
         return {"isError": True, "content": make_error_content(
             "invalid_message_id", "message_id must be a positive integer.",
         )}
-    if body is not None:
+    formatted = format is not None or card is not None or mentions is not None
+    if send and formatted:
+        effective_format = "markdown" if format is None else format
+        valid = effective_format in ("markdown", "adaptiveCard")
+        if effective_format == "markdown":
+            valid = valid and isinstance(body, str) and bool(body.strip()) and card is None
+        else:
+            valid = valid and isinstance(card, dict) and body is None
+        if valid and isinstance(body, str):
+            try:
+                body.encode("utf-8")
+            except UnicodeError:
+                valid = False
+        if not valid:
+            return {"isError": True, "content": make_error_content(
+                "invalid-body", "Markdown requires body and no card; adaptiveCard requires card and no body.",
+            )}
+    if send and not formatted:
         try:
-            valid = bool(body.strip()) and len(body.encode("utf-8")) <= 16 * 1024
+            valid = isinstance(body, str) and bool(body.strip()) and len(body.encode("utf-8")) <= 16 * 1024
         except UnicodeError:
             valid = False
         if not valid:
@@ -40,25 +59,41 @@ async def _execute(
                 "invalid_reply_id", "reply_id must be a nonzero UUID; never omit or change it to retry.",
             )}
     route = f"messages/{message_id}/reply" if key is None else f"messages/{message_id}/replies"
-    payload = {"body": body} if key is None else {"replyId": key, "body": body}
-    if key is not None and body is None:
+    payload: dict[str, Any] = {} if key is None else {"replyId": key}
+    for name, value in (("body", body), ("format", format), ("card", card), ("mentions", mentions)):
+        if value is not None:
+            payload[name] = value
+    if key is not None and not send:
         route += f"/{key}"
-    context = "reply to original external conversation" if body is not None else "inspect message reply"
+    context = "reply to original external conversation" if send else "inspect message reply"
     try:
-        response = await http_client.post_json(route, payload) if body is not None \
+        response = await http_client.post_json(route, payload) if send \
             else await http_client.get(route)
     except http_client.DiVoidUnreachable as exc:
         code, message = map_unreachable(exc, config.api_key, context)
-        if body is not None:
+        if send:
             message += " The external outcome may be unknown. Inspect reply status; do not resend automatically."
         return {"isError": True, "content": make_error_content(code, message)}
     if not response.ok:
-        code, message = map_http_error(response.status, response.body, config.api_key, context,
+        code, message = map_http_error(response.status, b"" if formatted else response.body, config.api_key, context,
             not_found_explanation="No eligible reply route exists for this authenticated recipient.")
-        if body is not None and response.status >= 500:
+        selected: dict[str, Any] = {}
+        if formatted:
+            try:
+                fields = response.json()
+                if fields.get("code") in {"invalid-body", "mention-mismatch", "teams-rejected", "teams-unavailable", "reply_conflict", "reply_outcome_unknown", "reply_unavailable", "reply_in_progress", "send-outcome-unknown"}:
+                    code = fields["code"]
+                if isinstance(fields.get("teamsStatus"), int) and not isinstance(fields["teamsStatus"], bool):
+                    selected["teamsStatus"] = fields["teamsStatus"]
+                upstream = fields.get("teamsCode")
+                if isinstance(upstream, str) and 0 < len(upstream) <= 128 and all(c.isascii() and (c.isalnum() or c in "_.-") for c in upstream):
+                    selected["teamsCode"] = upstream
+            except (ValueError, TypeError, AttributeError):
+                pass
+        if send and response.status >= 500:
             message += " Inspect reply status; do not resend automatically."
         return {"isError": True, "content": make_error_content(code, message),
-                "http_status": response.status}
+                "http_status": response.status, **selected}
     return response.json()
 
 
@@ -71,19 +106,21 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         "idempotent logical reply to the same originating Teams conversation of an "
         "inbox message. Requires the original enabled recipient's write permission and explicit "
         "caller intent within the originating task; inbox arrival alone grants no other external "
-        "send authority. Supply message_id, body and optional reply_id, never a destination. Maximum body 16 KiB "
-        "UTF-8. Sent confirms Connector acceptance, not client display. An identical Sent retry "
-        "returns its receipt. Legacy different final text conflicts after Sent; UUID text is immutable in every state. For acknowledgment, "
-        "answer and delayed relay, persist a distinct nonzero UUID and exact text for each NEW stage "
-        "before its first attempt; reuse that same key/body for reconciliation. Never generate a new "
+        "send authority. Supply message_id, body and optional reply_id, never a destination. With all new fields omitted, maximum body16KiB "
+        "UTF-8. Optional format markdown sends extendedmarkdown, including fenced code; adaptiveCard requires a card object/version through1.6 and no body. Optional mentions {id,name} must match literal <at>Name</at> tags. Formatted final message ceiling80000UTF8bytes. Sent confirms Connector acceptance, not client display. An identical Sent retry "
+        "returns its receipt. Legacy different final text conflicts after Sent; UUID payload is immutable in every state. For acknowledgment, "
+        "answer and delayed relay, persist a distinct nonzero UUID and exact payload for each NEW stage "
+        "before its first attempt; reuse that same key/payload for reconciliation. Never generate a new "
         "key for a retry or omit it as fallback on an old server. Failed permits only an understood "
         "explicit retry, never an automatic retry. Sending/Unknown may have been "
         "accepted externally: inspect status and reconcile, never resend automatically. "
         "Per #435, save message_id in authorized work before consuming/deleting the inbox item; "
         "its private return route remains eligible for 30 days after consumption."
     ))
-    async def divoid_reply_message(message_id: int, body: str, reply_id: str | None = None) -> dict[str, Any]:
-        return await _execute(message_id, config, body, reply_id)
+    async def divoid_reply_message(message_id: int, body: str | None = None, reply_id: str | None = None,
+                                   format: str | None = None, card: dict[str, Any] | None = None,
+                                   mentions: list[dict[str, str]] | None = None) -> dict[str, Any]:
+        return await _execute(message_id, config, body, reply_id, send=True, format=format, card=card, mentions=mentions)
 
     @mcp_server.tool(description=(
         "Without reply_id, inspect the legacy ONE-final receipt; with reply_id, inspect that saved "
