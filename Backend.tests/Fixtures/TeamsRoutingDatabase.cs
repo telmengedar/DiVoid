@@ -46,8 +46,9 @@ public sealed class TeamsRoutingDatabase : IDisposable {
 
     /// <summary>Creates a fresh schema and actor identities.</summary>
     /// <param name="postgres">Whether to use the explicitly supplied disposable PostgreSQL server.</param>
+    /// <param name="observeSqliteConnection">Optional observer for SQLite connections created by this fixture.</param>
     /// <returns>The initialized isolated database.</returns>
-    public static async Task<TeamsRoutingDatabase> CreateAsync(bool postgres) {
+    public static async Task<TeamsRoutingDatabase> CreateAsync(bool postgres, Action<SqliteConnection>? observeSqliteConnection = null) {
         string connectionString;
         string? schema = null;
         string? sqlitePath = null;
@@ -69,25 +70,33 @@ public sealed class TeamsRoutingDatabase : IDisposable {
             Directory.CreateDirectory(directory);
             sqlitePath = Path.Combine(directory, "messages-" + Guid.NewGuid().ToString("N") + ".db3");
             connectionString = new SqliteConnectionStringBuilder { DataSource = sqlitePath }.ConnectionString;
-            entities = new EntityManager(ClientFactory.Create(() => new SqliteConnection(connectionString), new SQLiteInfo(), false, true));
+            entities = new EntityManager(ClientFactory.Create(() => {
+                SqliteConnection connection = new(connectionString);
+                observeSqliteConnection?.Invoke(connection);
+                return connection;
+            }, new SQLiteInfo(), false, true));
         }
         TeamsRoutingDatabase database = new(connectionString, schema, sqlitePath, entities);
         try {
-            SchemaService schemas = new(entities.DBClient);
-            await schemas.CreateOrUpdateSchema<User>();
-            await schemas.CreateOrUpdateSchema<ApiKey>();
-            await schemas.CreateOrUpdateSchema<Message>();
-            await schemas.CreateOrUpdateSchema<TeamsMessageOrigin>();
-            await schemas.CreateOrUpdateSchema<TeamsMessageReply>();
-            await schemas.CreateOrUpdateSchema<TeamsTarget>();
-            await schemas.CreateOrUpdateSchema<TeamsPerson>();
-            await schemas.CreateOrUpdateSchema<TeamsSend>();
-            await schemas.CreateOrUpdateSchema<NodeType>();
-            await schemas.CreateOrUpdateSchema<NodeHook>();
-            if (postgres)
-                entities.DBClient.NonQuery("CREATE TABLE node (id BIGSERIAL PRIMARY KEY, typeid BIGINT NOT NULL, name TEXT, contenttype TEXT, content BYTEA, substance TEXT, skipembedding BOOLEAN NOT NULL DEFAULT TRUE, status TEXT, severity INTEGER, refinement TEXT, x DOUBLE PRECISION NOT NULL DEFAULT 0, y DOUBLE PRECISION NOT NULL DEFAULT 0, ownerid BIGINT NOT NULL DEFAULT 0, access INTEGER NOT NULL DEFAULT 3, organizationid BIGINT, rootnodeid BIGINT, created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, lastupdate TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
-            else
-                await schemas.CreateOrUpdateSchema<Node>();
+            // Create the SQLite schema in one transaction, as DatabaseModelService does, so readers cannot cache a partial schema.
+            using (Transaction? migration = postgres ? null : entities.Transaction()) {
+                SchemaService schemas = new(entities.DBClient);
+                await schemas.CreateOrUpdateSchema<User>(migration);
+                await schemas.CreateOrUpdateSchema<ApiKey>(migration);
+                await schemas.CreateOrUpdateSchema<Message>(migration);
+                await schemas.CreateOrUpdateSchema<TeamsMessageOrigin>(migration);
+                await schemas.CreateOrUpdateSchema<TeamsMessageReply>(migration);
+                await schemas.CreateOrUpdateSchema<TeamsTarget>(migration);
+                await schemas.CreateOrUpdateSchema<TeamsPerson>(migration);
+                await schemas.CreateOrUpdateSchema<TeamsSend>(migration);
+                await schemas.CreateOrUpdateSchema<NodeType>(migration);
+                await schemas.CreateOrUpdateSchema<NodeHook>(migration);
+                if (postgres)
+                    entities.DBClient.NonQuery("CREATE TABLE node (id BIGSERIAL PRIMARY KEY, typeid BIGINT NOT NULL, name TEXT, contenttype TEXT, content BYTEA, substance TEXT, skipembedding BOOLEAN NOT NULL DEFAULT TRUE, status TEXT, severity INTEGER, refinement TEXT, x DOUBLE PRECISION NOT NULL DEFAULT 0, y DOUBLE PRECISION NOT NULL DEFAULT 0, ownerid BIGINT NOT NULL DEFAULT 0, access INTEGER NOT NULL DEFAULT 3, organizationid BIGINT, rootnodeid BIGINT, created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, lastupdate TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+                else
+                    await schemas.CreateOrUpdateSchema<Node>(migration);
+                migration?.Commit();
+            }
             database.RecipientId = await database.AddUserAsync(true, ["read", "write"]);
             database.BridgeId = await database.AddUserAsync(false, []);
             database.OtherId = await database.AddUserAsync(true, ["admin"]);

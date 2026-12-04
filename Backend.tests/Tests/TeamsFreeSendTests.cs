@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text;
+using Microsoft.Data.Sqlite;
+using SQLitePCL;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
 using Backend.Models.Users;
@@ -138,6 +140,50 @@ public class TeamsFreeSendTests {
         await Error(await Post(fixture, request), status, code);
         Assert.That(fixture.Host.Connector.Methods, Is.Empty);
         Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+    }
+
+    /// <summary>Checks that pooled fixture connections can prepare the receipt lookup during a concurrent commit lock.</summary>
+    /// <returns>The asynchronous fixture setup and check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_BootstrapReadersKnowReceiptTableDuringWriteLock() {
+        List<SqliteConnection> opened = new();
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false, opened.Add);
+        string connectionString = opened[0].ConnectionString;
+        // Return the initialization handles to the same pool from which requests will borrow.
+        foreach (SqliteConnection connection in opened)
+            connection.Dispose();
+        using SqliteConnection writer = new(new SqliteConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString);
+        writer.Open();
+        using SqliteCommand exclusive = writer.CreateCommand();
+        exclusive.CommandText = "BEGIN EXCLUSIVE";
+        exclusive.ExecuteNonQuery();
+        List<SqliteConnection> readers = new();
+        try {
+            int prepared = 0;
+            int missing = 0;
+            for (int i = 0; i < opened.Count; ++i) {
+                SqliteConnection reader = new(connectionString);
+                readers.Add(reader);
+                reader.Open();
+                // Inspect preparation alone. Stepping a valid read would wait for the writer.
+                int rc = raw.sqlite3_prepare_v2(reader.Handle, "SELECT key FROM teamssend", out sqlite3_stmt statement);
+                using (statement) {
+                    if (rc == raw.SQLITE_ERROR && raw.sqlite3_errmsg(reader.Handle).utf8_to_string() == "no such table: teamssend")
+                        ++missing;
+                    else if (rc == raw.SQLITE_OK)
+                        ++prepared;
+                    else
+                        Assert.That(rc, Is.EqualTo(raw.SQLITE_BUSY));
+                }
+            }
+            Assert.That(missing, Is.Zero, "A pooled bootstrap reader retained a schema without the Teams receipt table.");
+            Assert.That(prepared, Is.Positive);
+        } finally {
+            exclusive.CommandText = "ROLLBACK";
+            exclusive.ExecuteNonQuery();
+            foreach (SqliteConnection reader in readers)
+                reader.Dispose();
+        }
     }
 
     /// <summary>Checks saved UUIDs own one attempt and immutable request across concurrent submissions.</summary>
