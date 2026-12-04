@@ -16,6 +16,11 @@ public sealed class TeamsController(TeamsMessageService teams) : ControllerBase 
     /// <param name="ct">Request cancellation.</param>
     /// <returns>The standard scoped target page.</returns>
     [HttpGet("targets")]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
     public Task<AsyncPageResponseWriter<TeamsTargetDetails>> Targets([FromQuery] ListFilter filter, CancellationToken ct) =>
         teams.ListTargets(User.GetDivoidUserId(), filter, ct);
 
@@ -24,6 +29,11 @@ public sealed class TeamsController(TeamsMessageService teams) : ControllerBase 
     /// <param name="ct">Request cancellation.</param>
     /// <returns>The standard scoped people page.</returns>
     [HttpGet("people")]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
     public Task<AsyncPageResponseWriter<TeamsPersonDetails>> People([FromQuery] ListFilter filter, CancellationToken ct) =>
         teams.ListPeople(User.GetDivoidUserId(), filter, ct);
 }

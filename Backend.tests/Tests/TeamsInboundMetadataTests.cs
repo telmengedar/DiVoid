@@ -53,6 +53,7 @@ public class TeamsInboundMetadataTests {
     /// <param name="postgres">The test scenario.</param>
     /// <returns>The asynchronous check.</returns>
     [TestCase(false), TestCase(true)]
+    [Parallelizable]
     public async Task TeamsMetadata_ChannelActivity_RoundTripsExactOptionalFields(bool postgres) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(postgres);
         using TeamsRoutingFixture fixture = new(database);
@@ -103,6 +104,7 @@ public class TeamsInboundMetadataTests {
     /// <param name="replyChain">The test scenario.</param>
     /// <returns>The asynchronous check.</returns>
     [TestCase("channel", false), TestCase("channel", true), TestCase("personal", true), TestCase("groupChat", true)]
+    [Parallelizable]
     public async Task TeamsMetadata_ThreadRoot_UsesOnlySuppliedChannelReference(string type, bool replyChain) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
@@ -124,6 +126,7 @@ public class TeamsInboundMetadataTests {
     /// <summary>Checks ordinary message POST cannot forge the trusted metadata argument.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test]
+    [Parallelizable]
     public async Task TeamsMetadata_IsServerOwned_AndOrdinaryMessagesRemainNull() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
@@ -140,6 +143,7 @@ public class TeamsInboundMetadataTests {
     /// <summary>Checks replay cannot rewrite snapshots or revive later removed installations.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test]
+    [Parallelizable]
     public async Task TeamsMetadata_ReplayPreservesFirstSnapshot() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
@@ -164,6 +168,7 @@ public class TeamsInboundMetadataTests {
     /// <summary>Checks no-text observations survive host recreation and inbox deletion without fabricating a message.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test]
+    [Parallelizable]
     public async Task TeamsRegistries_ObserveFromMentionsAndAttachmentOnlyMessage() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using (TeamsRoutingFixture fixture = new(database)) {
@@ -195,6 +200,7 @@ public class TeamsInboundMetadataTests {
     /// <summary>Checks scoped label updates, team-wide removals and timestamp ordering.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test]
+    [Parallelizable]
     public async Task TeamsRegistries_BotLifecycleAndRename_UpdateOnlyQualifiedScope() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
@@ -242,6 +248,7 @@ public class TeamsInboundMetadataTests {
     /// <summary>Checks events without bot membership do not guess installation or invent unnamed references.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test]
+    [Parallelizable]
     public async Task TeamsRegistries_LifecycleWithoutMembership_LeavesInstallationUnknown() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
@@ -260,6 +267,7 @@ public class TeamsInboundMetadataTests {
     /// <summary>Checks pages remain scoped, deterministic and privately projected across a changed binding.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test]
+    [Parallelizable]
     public async Task TeamsRegistries_PagesHaveScopedTotalsAndNoDuplicateRows() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
@@ -302,6 +310,7 @@ public class TeamsInboundMetadataTests {
     [TestCase("targets", "fields=serviceurl"), TestCase("targets", "sort=botappid")]
     [TestCase("people", "fields=sourcetargetkey"), TestCase("people", "sort=recipientid")]
     [TestCase("targets", "count=0"), TestCase("people", "continue=-1"), TestCase("targets", "continue=bad")]
+    [Parallelizable]
     public async Task TeamsRegistries_InvalidProjectionAndPaging_ReturnBadRequest(string resource, string query) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
@@ -314,6 +323,7 @@ public class TeamsInboundMetadataTests {
     /// <param name="scenario">The test scenario.</param>
     /// <returns>The asynchronous check.</returns>
     [TestCase("disabled"), TestCase("bot"), TestCase("tenant"), TestCase("integration-off")]
+    [Parallelizable]
     public async Task TeamsRegistries_ReadsEnforceRecipientBotTenantAndPrivateProjection(string scenario) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
@@ -344,6 +354,7 @@ public class TeamsInboundMetadataTests {
     /// <param name="postgres">The test scenario.</param>
     /// <returns>The asynchronous check.</returns>
     [TestCase(false), TestCase(true)]
+    [Parallelizable]
     public async Task TeamsRegistries_ConcurrentFirstObservation_Converges(bool postgres) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(postgres);
         using TeamsRoutingFixture fixture = new(database);
@@ -357,6 +368,7 @@ public class TeamsInboundMetadataTests {
     /// <summary>Checks repeated additive schema startup preserves populated messages and private reply receipts.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test]
+    [Parallelizable]
     public async Task TeamsSchema_UpgradeAndRepeatPreserveExistingMessagesAndReceipts() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
