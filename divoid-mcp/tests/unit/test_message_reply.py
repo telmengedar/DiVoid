@@ -151,7 +151,7 @@ async def test_inbox_requests_body_and_transport_for_external_reply(server):
     assert route.call_count == 1
     assert set(route.calls[0].request.url.params.get_list("fields")) == {
         "id", "authorid", "recipientid", "subject", "body", "createdat", "replytransport",
-        "externalauthordisplayname",
+        "externalauthordisplayname", "teams",
     }
     assert result["result"] == [message]
 
@@ -226,11 +226,12 @@ async def test_plural_timeout_reports_uncertainty_without_second_attempt(server)
     assert len(respx.calls) == 1
 
 
-async def test_production_schema_keeps_27_names_and_optional_nullable_selector():
+async def test_production_schema_keeps_reply_selectors_and_adds_teams_readers():
     from divoid_mcp.server import _create_server
     production = _create_server(DivoidConfig(base_url="http://divoid.test", api_key="dummy", source="env"))
     tools = await production.list_tools()
-    assert len(tools) == 27
+    assert len(tools) == 29
+    assert {"divoid_teams_targets", "divoid_teams_people"} <= {tool.name for tool in tools}
     replies = {tool.name: tool for tool in tools if "reply" in tool.name}
     assert set(replies) == {"divoid_reply_message", "divoid_get_message_reply"}
     for name, tool in replies.items():

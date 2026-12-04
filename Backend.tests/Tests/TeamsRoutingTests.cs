@@ -229,7 +229,8 @@ public class TeamsRoutingTests {
         string json = await listed.Content.ReadAsStringAsync();
         Assert.That(listed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(json, Does.Contain("replyTransport").And.Contain("teams"));
-        Assert.That(json.Contains(TeamsWebhookFixture.ServiceUrl) || json.Contains("external-sender"), Is.False);
+        Assert.That(json, Does.Not.Contain(TeamsWebhookFixture.ServiceUrl).And.Not.Contain("serviceUrl").And.Not.Contain("botAppId"));
+        Assert.That(Json.Read<TeamsRegistryPage<MessageDetails>>(json).Result.Single().Teams.From.Id, Is.EqualTo("external-sender"));
     }
 
     /// <summary>Checks unique-index deduplication and transaction rollback under concurrent retries.</summary>

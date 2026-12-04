@@ -3,6 +3,7 @@ using Backend.Models.Organizations;
 using Backend.Services.MessageChanges;
 using Backend.Models.Auth;
 using Backend.Models.Messages;
+using Backend.Models.Teams;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Microsoft.Extensions.Logging;
@@ -50,6 +51,8 @@ public class DatabaseModelService : IHostedService {
         await schemaService.CreateOrUpdateSchema<Message>(transaction);
         await schemaService.CreateOrUpdateSchema<TeamsMessageOrigin>(transaction);
         await schemaService.CreateOrUpdateSchema<TeamsMessageReply>(transaction);
+        await schemaService.CreateOrUpdateSchema<TeamsTarget>(transaction);
+        await schemaService.CreateOrUpdateSchema<TeamsPerson>(transaction);
         await schemaService.CreateOrUpdateSchema<Metadata>(transaction);
 
         await MessageChangeSchema.InstallAsync(database, transaction);

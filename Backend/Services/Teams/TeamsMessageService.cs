@@ -25,7 +25,7 @@ using Pooshit.Ocelot.Tokens;
 namespace Backend.Services.Teams;
 
 /// <summary>Persists graph-target Teams ingress and performs explicitly authorized replies.</summary>
-public sealed class TeamsMessageService {
+public sealed partial class TeamsMessageService {
     readonly IEntityManager database;
     readonly MessageService messages;
     readonly TeamsRoutingOptions options;
@@ -64,15 +64,24 @@ public sealed class TeamsMessageService {
         await CleanupAsync();
         string tenantId = Guid.Parse(activity.ChannelData.Tenant.Id).ToString("D");
         string dedup = Digest(options.BotAppId, tenantId, activity.Conversation.Id, activity.Id);
-        string inboundBody = InboundBody(activity);
-        try {
-            return await MessageService.Transact(database, async transaction => {
-                (long recipientId, string tag) = await binding.ResolveAsync(transaction, cancellationToken);
-                long messageId = await messages.Insert(0, new MessageDetails {
+        TeamsMessageMetadata metadata = Metadata(activity);
+        return await ObserveTransaction(async transaction => {
+            TeamsMessageOrigin original = await database.Load<TeamsMessageOrigin>()
+                .Where(origin => origin.DedupKey == dedup).ExecuteEntityAsync(transaction);
+            if (original != null) {
+                if (original.BotAppId != options.BotAppId || original.TenantId != tenantId ||
+                    original.ConversationId != activity.Conversation.Id || original.ActivityId != activity.Id)
+                    throw new InvalidOperationException("Teams origin identity collision.");
+                return original.MessageId;
+            }
+            (long recipientId, string tag) = await binding.ResolveAsync(transaction, cancellationToken);
+            long messageId = 0;
+            if (!string.IsNullOrWhiteSpace(activity.Text)) {
+                messageId = await messages.Insert(0, new MessageDetails {
                     RecipientId = recipientId,
                     Subject = $"[{tag}] Teams message",
-                    Body = inboundBody
-                }, transaction, "teams", NormalizeDisplayName(activity.From.Name));
+                    Body = InboundBody(activity)
+                }, transaction, "teams", NormalizeDisplayName(activity.From.Name), metadata);
                 await database.Insert<TeamsMessageOrigin>()
                     .Columns(origin => origin.MessageId, origin => origin.DedupKey, origin => origin.BotAppId,
                         origin => origin.TenantId, origin => origin.RecipientId, origin => origin.ServiceUrl,
@@ -81,16 +90,10 @@ public sealed class TeamsMessageService {
                     .Values(messageId, dedup, options.BotAppId, tenantId, recipientId,
                         activity.ServiceUrl.OriginalString, activity.Conversation.Id, activity.Id,
                         activity.Recipient.Id, activity.From.Id, TeamsReplyState.Pending).ExecuteAsync(transaction);
-                return messageId;
-            });
-        } catch (Exception exception) when (IsUniqueViolation(exception)) {
-            TeamsMessageOrigin original = await database.Load<TeamsMessageOrigin>()
-                .Where(origin => origin.DedupKey == dedup).ExecuteEntityAsync();
-            if (original == null || original.BotAppId != options.BotAppId || original.TenantId != tenantId ||
-                original.ConversationId != activity.Conversation.Id || original.ActivityId != activity.Id)
-                throw;
-            return original.MessageId;
-        }
+            }
+            await ObserveTarget(activity, metadata, recipientId, tenantId, true, transaction);
+            return messageId;
+        }, cancellationToken);
     }
 
     static string InboundBody(MessageActivity activity) {

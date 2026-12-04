@@ -1,0 +1,29 @@
+using Backend.Auth;
+using Backend.Models.Teams;
+using Backend.Services.Teams;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Pooshit.AspNetCore.Services.Data;
+using Pooshit.AspNetCore.Services.Formatters.DataStream;
+
+namespace Backend.Controllers.V1;
+
+/// <summary>Recipient-scoped supplied Teams observations; these do not grant send authority.</summary>
+[ApiController, Route("api/teams"), Authorize(Policy = "read")]
+public sealed class TeamsController(TeamsMessageService teams) : ControllerBase {
+    /// <summary>Lists the caller's known targets, with nullable supplied labels and observed membership.</summary>
+    /// <param name="filter">Public fields, sort and paging controls.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>The standard scoped target page.</returns>
+    [HttpGet("targets")]
+    public Task<AsyncPageResponseWriter<TeamsTargetDetails>> Targets([FromQuery] ListFilter filter, CancellationToken ct) =>
+        teams.ListTargets(User.GetDivoidUserId(), filter, ct);
+
+    /// <summary>Lists the caller's known account IDs and nullable supplied display labels.</summary>
+    /// <param name="filter">Public fields, sort and paging controls.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>The standard scoped people page.</returns>
+    [HttpGet("people")]
+    public Task<AsyncPageResponseWriter<TeamsPersonDetails>> People([FromQuery] ListFilter filter, CancellationToken ct) =>
+        teams.ListPeople(User.GetDivoidUserId(), filter, ct);
+}
