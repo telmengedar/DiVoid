@@ -149,7 +149,6 @@ public class TeamsFreeSendTests {
         List<SqliteConnection> opened = new();
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false, opened.Add);
         string connectionString = opened[0].ConnectionString;
-        // Return the initialization handles to the same pool from which requests will borrow.
         foreach (SqliteConnection connection in opened)
             connection.Dispose();
         using SqliteConnection writer = new(new SqliteConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString);
@@ -165,7 +164,6 @@ public class TeamsFreeSendTests {
                 SqliteConnection reader = new(connectionString);
                 readers.Add(reader);
                 reader.Open();
-                // Inspect preparation alone. Stepping a valid read would wait for the writer.
                 int rc = raw.sqlite3_prepare_v2(reader.Handle, "SELECT key FROM teamssend", out sqlite3_stmt statement);
                 using (statement) {
                     if (rc == raw.SQLITE_ERROR && raw.sqlite3_errmsg(reader.Handle).utf8_to_string() == "no such table: teamssend")

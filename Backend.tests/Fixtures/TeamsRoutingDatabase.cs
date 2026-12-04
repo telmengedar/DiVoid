@@ -78,7 +78,6 @@ public sealed class TeamsRoutingDatabase : IDisposable {
         }
         TeamsRoutingDatabase database = new(connectionString, schema, sqlitePath, entities);
         try {
-            // Create the SQLite schema in one transaction, as DatabaseModelService does, so readers cannot cache a partial schema.
             using (Transaction? migration = postgres ? null : entities.Transaction()) {
                 SchemaService schemas = new(entities.DBClient);
                 await schemas.CreateOrUpdateSchema<User>(migration);
