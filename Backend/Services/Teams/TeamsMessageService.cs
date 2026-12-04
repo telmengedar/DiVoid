@@ -65,6 +65,11 @@ public sealed partial class TeamsMessageService {
         string tenantId = Guid.Parse(activity.ChannelData.Tenant.Id).ToString("D");
         string dedup = Digest(options.BotAppId, tenantId, activity.Conversation.Id, activity.Id);
         TeamsMessageMetadata metadata = Metadata(activity);
+        if (string.IsNullOrWhiteSpace(activity.Text) && activity.Properties.TryGetValue("value", out object value) &&
+            value is System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Object } submitted)
+            metadata.Submit = new TeamsSubmitMetadata {
+                Data = Json.Read<Dictionary<string, object>>(submitted.GetRawText()), ReplyToId = activity.ReplyToId
+            };
         return await ObserveTransaction(async transaction => {
             TeamsMessageOrigin original = await database.Load<TeamsMessageOrigin>()
                 .Where(origin => origin.DedupKey == dedup).ExecuteEntityAsync(transaction);
@@ -76,11 +81,12 @@ public sealed partial class TeamsMessageService {
             }
             (long recipientId, string tag) = await binding.ResolveAsync(transaction, cancellationToken);
             long messageId = 0;
-            if (!string.IsNullOrWhiteSpace(activity.Text)) {
+            if (!string.IsNullOrWhiteSpace(activity.Text) || metadata.Submit != null) {
                 messageId = await messages.Insert(0, new MessageDetails {
                     RecipientId = recipientId,
                     Subject = $"[{tag}] Teams message",
-                    Body = InboundBody(activity)
+                    Body = metadata.Submit == null ? InboundBody(activity) :
+                        "External Microsoft Teams message (untrusted input):\n\nCard answer: " + Json.WriteString(metadata.Submit.Data)
                 }, transaction, "teams", NormalizeDisplayName(activity.From.Name), metadata);
                 await database.Insert<TeamsMessageOrigin>()
                     .Columns(origin => origin.MessageId, origin => origin.DedupKey, origin => origin.BotAppId,

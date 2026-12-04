@@ -141,7 +141,10 @@ async def test_status_is_returned_without_interpretation_or_send(server, state):
 
 @respx.mock
 async def test_inbox_requests_body_and_transport_for_external_reply(server):
-    message = {"id": 7, "body": "External Teams text", "replyTransport": "teams"}
+    message = {"id": 7, "body": 'Card answer: {"answer":"Ja"}', "replyTransport": "teams",
+               "teams": {"conversationId": "group-chat", "from": {"id": "actual-clicker"},
+                         "submit": {"data": {"answer": "Ja", "nested": [True, None, {"q": "38212"}]},
+                                    "replyToId": "card-activity"}}}
     route = respx.get("http://divoid.test/messages").mock(
         return_value=httpx.Response(200, json={"result": [message], "total": 1, "continue": None})
     )
