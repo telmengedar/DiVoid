@@ -239,7 +239,7 @@ public class TeamsWebhookTests {
     [TestCase("conversationUpdate", 200), TestCase("invoke", 501), TestCase("attachment", 200)]
     [Parallelizable]
     public async Task ProcessAsync_NontextOrUnsupportedActivity_AcknowledgesWithoutReply(string type, int status) {
-        using TeamsWebhookFixture fixture = new();
+        using TeamsWebhookFixture fixture = new(graphBinding: true);
         Dictionary<string, object?> activity = TeamsWebhookFixture.Activity();
         activity["type"] = type == "attachment" ? "message" : type;
         activity.Remove("text");

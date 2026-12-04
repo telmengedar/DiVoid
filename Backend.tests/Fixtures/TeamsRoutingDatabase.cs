@@ -1,5 +1,6 @@
 using Backend.Models.Auth;
 using Backend.Models.Messages;
+using Backend.Models.Teams;
 using Backend.Models.Nodes;
 using System.Security.Cryptography;
 using System.Text;
@@ -78,6 +79,8 @@ public sealed class TeamsRoutingDatabase : IDisposable {
             await schemas.CreateOrUpdateSchema<Message>();
             await schemas.CreateOrUpdateSchema<TeamsMessageOrigin>();
             await schemas.CreateOrUpdateSchema<TeamsMessageReply>();
+            await schemas.CreateOrUpdateSchema<TeamsTarget>();
+            await schemas.CreateOrUpdateSchema<TeamsPerson>();
             await schemas.CreateOrUpdateSchema<NodeType>();
             await schemas.CreateOrUpdateSchema<NodeHook>();
             if (postgres)

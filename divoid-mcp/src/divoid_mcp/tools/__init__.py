@@ -18,6 +18,7 @@ def register_tools(mcp_server: fastmcp.FastMCP) -> None:
     """Register all tools with the MCP server."""
     from .node_hooks import register as register_node_hooks
     from .message_reply import register as register_message_reply
+    from .teams import register as register_teams
     from .search import register as register_search
     from .get_node import register as register_get_node
     from .get_content import register as register_get_content
@@ -43,6 +44,7 @@ def register_tools(mcp_server: fastmcp.FastMCP) -> None:
 
     register_node_hooks(mcp_server)
     register_message_reply(mcp_server)
+    register_teams(mcp_server)
     register_search(mcp_server)
     register_get_node(mcp_server)
     register_get_content(mcp_server)

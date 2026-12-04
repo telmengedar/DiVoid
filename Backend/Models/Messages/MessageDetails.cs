@@ -42,6 +42,9 @@ public class MessageDetails {
     /// <summary>The optional server-observed external display label, not verified identity or authority.</summary>
     public string ExternalAuthorDisplayName { get; set; }
 
+    /// <summary>The optional server-observed native Teams snapshot.</summary>
+    public TeamsMessageMetadata Teams { get; set; }
+
     /// <summary>The internally assigned external reply transport.</summary>
     public string ReplyTransport { get; set; }
 }

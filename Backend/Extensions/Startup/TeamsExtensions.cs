@@ -214,12 +214,19 @@ public static class TeamsExtensions {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         if (activity.Type == "invoke")
             return Results.StatusCode(StatusCodes.Status501NotImplemented);
-        if (activity is not MessageActivity message || string.IsNullOrWhiteSpace(message.Text))
+        TeamsMessageService service = context.RequestServices.GetRequiredService<TeamsMessageService>();
+        if (activity is ConversationUpdateActivity lifecycle) {
+            if (string.IsNullOrWhiteSpace(activity.Recipient?.Id))
+                return Results.BadRequest();
+            await service.ObserveLifecycleAsync(lifecycle, context.RequestAborted);
+            return Results.Ok();
+        }
+        if (activity is not MessageActivity message)
             return Results.Ok();
         if (string.IsNullOrWhiteSpace(activity.Conversation?.Id) || string.IsNullOrWhiteSpace(activity.From?.Id) ||
             string.IsNullOrWhiteSpace(activity.Recipient?.Id))
             return Results.BadRequest();
-        await context.RequestServices.GetRequiredService<TeamsMessageService>().ReceiveAsync(message, context.RequestAborted);
+        await service.ReceiveAsync(message, context.RequestAborted);
         return Results.Ok();
     }
 }

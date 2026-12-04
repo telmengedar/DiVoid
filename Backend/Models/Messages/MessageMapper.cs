@@ -1,4 +1,6 @@
 using Pooshit.Ocelot.Fields;
+using Pooshit.Json;
+using Pooshit.Ocelot.Tokens;
 
 namespace Backend.Models.Messages;
 
@@ -18,10 +20,12 @@ public class MessageMapper : FieldMapper<MessageDetails, Message> {
 
 
     /// <inheritdoc />
-    public override string[] DefaultListFields => ["id", "authorid", "recipientid", "subject", "createdat", "replytransport", "externalauthordisplayname"];
+    public override string[] DefaultListFields => ["id", "authorid", "recipientid", "subject", "createdat", "replytransport", "externalauthordisplayname", "teams"];
 
 
     static IEnumerable<FieldMapping<MessageDetails>> Mappings() {
+        yield return new FieldMapping<MessageDetails, string>("teams", DB.Property<Message>(m => m.TeamsMetadata, "message"),
+            (m, value) => m.Teams = value == null ? null : Json.Read<TeamsMessageMetadata>(value));
         yield return new FieldMapping<MessageDetails, long>("id",
                                                             m => m.Id,
                                                             (m, v) => m.Id = v);

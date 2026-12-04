@@ -164,7 +164,13 @@ public class TeamsAuthorDisplayNameTests {
             Assert.That(page.Result.Single().ExternalAuthorDisplayName, Is.EqualTo(label));
             if (explicitFields)
                 Assert.That(page.Result.Single().Body, Does.Contain("Paul hat geschrieben"));
-            Assert.That(json, Does.Not.Contain("private-sender-canary").And.Not.Contain(TeamsWebhookFixture.ServiceUrl).And.Not.Contain("conversation-1"));
+            Assert.That(json, Does.Not.Contain(TeamsWebhookFixture.ServiceUrl).And.Not.Contain("serviceUrl").And.Not.Contain("botAppId"));
+            if (explicitFields)
+                Assert.That(page.Result.Single().Teams, Is.Null);
+            else {
+                Assert.That(page.Result.Single().Teams.From.Id, Is.EqualTo("private-sender-canary"));
+                Assert.That(page.Result.Single().Teams.ConversationId, Is.EqualTo("conversation-1"));
+            }
         }
         long unrelated = await database.AddUserAsync(true, ["read"]);
         using HttpResponseMessage invisible = await Get(fixture, id, unrelated);
