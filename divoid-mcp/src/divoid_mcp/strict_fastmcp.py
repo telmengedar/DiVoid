@@ -1,4 +1,4 @@
-"""FastMCP subclass that rejects tool calls carrying parameters the tool does not declare."""
+"""FastMCP dispatch that rejects unknown parameters and preserves nullable text."""
 
 from __future__ import annotations
 
@@ -9,9 +9,11 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ContentBlock
 
+from .string_preserving_metadata import StringPreservingMetadata
+
 
 class StrictFastMCP(FastMCP):
-    """FastMCP whose call_tool fails on unknown parameters, naming them and the accepted ones."""
+    """Validates tool parameter names and keeps nullable string arguments verbatim."""
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any]
@@ -24,6 +26,11 @@ class StrictFastMCP(FastMCP):
                     raise ToolError(
                         f"Unknown parameter(s) for {name}: {', '.join(unknown)}. "
                         f"Accepted parameters: {', '.join(sorted(accepted)) or '(none)'}."
+                    )
+                registered = self._tool_manager.get_tool(name)
+                if not isinstance(registered.fn_metadata, StringPreservingMetadata):
+                    registered.fn_metadata = StringPreservingMetadata(
+                        **registered.fn_metadata.model_dump()
                     )
                 break
         return await super().call_tool(name, arguments)
