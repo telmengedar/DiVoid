@@ -11,8 +11,9 @@ class StringPreservingMetadata(FuncMetadata):
     """Preserves declared nullable strings while retaining native parsing for other fields."""
 
     def pre_parse_json(self, data: dict[str, Any]) -> dict[str, Any]:
-        parsed = super().pre_parse_json(data)
-        for name, field in self.arg_model.model_fields.items():
-            if name in data and field.annotation == str | None:
-                parsed[name] = data[name]
-        return parsed
+        literal = {
+            name: data[name] for name, field in self.arg_model.model_fields.items()
+            if name in data and field.annotation == str | None
+        }
+        native = {name: value for name, value in data.items() if name not in literal}
+        return super().pre_parse_json(native) | literal

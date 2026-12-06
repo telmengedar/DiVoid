@@ -29,6 +29,8 @@ class StrictFastMCP(FastMCP):
                     )
                 registered = self._tool_manager.get_tool(name)
                 if not isinstance(registered.fn_metadata, StringPreservingMetadata):
-                    registered.fn_metadata = StringPreservingMetadata(**registered.fn_metadata.model_dump())
+                    registered.fn_metadata = StringPreservingMetadata(
+                        **registered.fn_metadata.model_dump()
+                    )
                 break
         return await super().call_tool(name, arguments)

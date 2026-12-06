@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 import httpx
 import pytest
 import respx
@@ -11,6 +14,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from divoid_mcp import http_client, paths
 from divoid_mcp.config import DivoidConfig
 from divoid_mcp.server import _create_server
+from divoid_mcp.strict_fastmcp import StrictFastMCP
 
 _BASE = "http://divoid.test"
 _CONTENT = f"{_BASE}/nodes/71/content"
@@ -18,27 +22,32 @@ _TOOLS = ["divoid_create_documentation", "divoid_set_content"]
 
 
 @pytest.fixture
-def server():
+def server() -> StrictFastMCP:
     http_client.init(_BASE, "dummy-key")
     return _create_server(DivoidConfig(base_url=_BASE, api_key="dummy-key", source="env"))
 
 
-def arguments(tool, content):
+def arguments(tool: str, content: Any) -> dict[str, Any]:
     return {"content": content} | ({"name": "Synthetic", "docs_group_id": 7}
                                   if tool == "divoid_create_documentation" else {"id": 71})
 
 
 @pytest.mark.parametrize("tool", _TOOLS)
-@pytest.mark.parametrize("body", ['[{"x":1}]', '{"x":[true,null]}', 'null', 'true', '[]', '  [{"Ü":"✓"}]\n'])
+@pytest.mark.parametrize("body", [
+    '[{"x":1}]', '{"x":[true,null]}', 'null', 'true', '[]', '  [{"Ü":"✓"}]\n',
+    pytest.param("[" + "1" * 5000 + "]", id="5000-digit-array"),
+])
 @pytest.mark.parametrize("wire", [False, True])
-async def test_call_tool_nullable_json_text_preserves_exact_utf8_and_readback(server, tool, body, wire):
-    captured = []
+async def test_call_tool_nullable_json_text_preserves_exact_utf8_and_readback(
+    server: StrictFastMCP, tool: str, body: str, wire: bool,
+) -> None:
+    captured: list[bytes] = []
     with respx.mock(assert_all_called=True) as mock:
         if tool == "divoid_create_documentation":
             mock.post(f"{_BASE}/nodes").respond(200, json={"id": 71})
             mock.post(f"{_BASE}/nodes/71/links").respond(200, json={})
 
-        def capture(request):
+        def capture(request: httpx.Request) -> httpx.Response:
             captured.append(request.content)
             return httpx.Response(200, json={})
 
@@ -65,7 +74,9 @@ async def test_call_tool_nullable_json_text_preserves_exact_utf8_and_readback(se
 
 @pytest.mark.parametrize("tool", _TOOLS)
 @pytest.mark.parametrize("content", [[{"x": 1}], {"x": 1}])
-async def test_call_tool_actual_containers_are_rejected_before_http(server, tool, content):
+async def test_call_tool_actual_containers_are_rejected_before_http(
+    server: StrictFastMCP, tool: str, content: list[dict[str, int]] | dict[str, int],
+) -> None:
     with respx.mock(assert_all_called=False) as mock:
         async with create_connected_server_and_client_session(server) as session:
             result = await session.call_tool(tool, arguments(tool, content))
@@ -76,17 +87,23 @@ async def test_call_tool_actual_containers_are_rejected_before_http(server, tool
 
 
 @pytest.mark.parametrize("tool", _TOOLS)
-@pytest.mark.parametrize("mode", ["missing", "null", "whitespace", "conflict", "outside", "sensitive", "unknown"])
-async def test_call_tool_content_invariants_and_path_boundaries_remain_enforced(server, tool, mode, tmp_path):
+@pytest.mark.parametrize("mode", [
+    "missing", "null", "whitespace", "conflict", "outside", "sensitive", "unknown",
+])
+async def test_call_tool_content_invariants_and_path_boundaries_remain_enforced(
+    server: StrictFastMCP, tool: str, mode: str, tmp_path: Path,
+) -> None:
     paths.init(env={"DIVOID_MCP_FILE_ROOT": str(tmp_path)})
     args = arguments(tool, '[{"x":1}]')
     expected = ""
     if mode == "missing":
         args.pop("content")
-        expected = "content_whitespace_only" if tool.endswith("documentation") else "content_path_required"
+        expected = ("content_whitespace_only" if tool.endswith("documentation")
+                    else "content_path_required")
     elif mode == "null":
         args["content"] = None
-        expected = "content_whitespace_only" if tool.endswith("documentation") else "content_path_required"
+        expected = ("content_whitespace_only" if tool.endswith("documentation")
+                    else "content_path_required")
     elif mode == "whitespace":
         args["content"] = " \n "
         expected = "content_whitespace_only" if tool.endswith("documentation") else "content_empty"
@@ -117,7 +134,9 @@ async def test_call_tool_content_invariants_and_path_boundaries_remain_enforced(
         assert not mock.calls
 
 
-async def test_call_tool_list_query_json_normalization_remains_native(server):
+async def test_call_tool_list_query_json_normalization_remains_native(
+    server: StrictFastMCP,
+) -> None:
     with respx.mock(assert_all_called=True) as mock:
         route = mock.get(f"{_BASE}/nodes").respond(200, json={"result": [], "total": 0})
         async with create_connected_server_and_client_session(server) as session:
@@ -128,14 +147,20 @@ async def test_call_tool_list_query_json_normalization_remains_native(server):
 
 
 @pytest.mark.parametrize("tool", _TOOLS)
-async def test_list_tools_nullable_content_schema_is_unchanged(server, tool):
+async def test_list_tools_nullable_content_schema_is_unchanged(
+    server: StrictFastMCP, tool: str,
+) -> None:
     declared = next(item for item in await server.list_tools() if item.name == tool)
-    assert declared.inputSchema["properties"]["content"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
+    assert declared.inputSchema["properties"]["content"]["anyOf"] == [
+        {"type": "string"}, {"type": "null"},
+    ]
 
 
 @pytest.mark.parametrize("tool", _TOOLS)
 @pytest.mark.parametrize("body", [b'[{"x":1}]', b' \n ', b''])
-async def test_call_tool_null_content_with_file_preserves_file_semantics(server, tool, body, tmp_path):
+async def test_call_tool_null_content_with_file_preserves_file_semantics(
+    server: StrictFastMCP, tool: str, body: bytes, tmp_path: Path,
+) -> None:
     paths.init(env={"DIVOID_MCP_FILE_ROOT": str(tmp_path)})
     source = tmp_path / "body.json"
     source.write_bytes(body)
