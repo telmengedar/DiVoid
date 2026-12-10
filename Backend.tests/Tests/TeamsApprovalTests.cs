@@ -47,13 +47,36 @@ public sealed class TeamsApprovalTests {
         Assert.That(view.Registration.PresentationHash, Is.EqualTo(r.PresentationHash));
         Assert.That(view.CardHash, Is.EqualTo(TeamsApprovalCodec.TextHash(view.FinalCardJson)));
         Dictionary<string, object> card = Json.Read<Dictionary<string, object>>(view.FinalCardJson);
+        Assert.That(card["type"], Is.EqualTo("AdaptiveCard"));
+        Assert.That(card["version"], Is.EqualTo("1.6"));
+        foreach (Dictionary<string, object> block in ((object[])card["body"]).Cast<Dictionary<string, object>>()) {
+            Assert.That(block.Keys, Is.EquivalentTo(new[] { "type", "inlines" }));
+            Assert.That(block["type"], Is.EqualTo("RichTextBlock"));
+            object[] inlines = (object[])block["inlines"];
+            Assert.That(inlines, Has.Length.EqualTo(1));
+            Dictionary<string, object> run = (Dictionary<string, object>)inlines.Single();
+            Assert.That(run.Keys, Is.EquivalentTo(new[] { "type", "text" }));
+            Assert.That(run["type"], Is.EqualTo("TextRun"));
+            Assert.That(run["text"], Is.TypeOf<string>());
+        }
         string literal = string.Join("\n", ((object[])card["body"]).Cast<Dictionary<string, object>>()
             .Select(block => ((Dictionary<string, object>)((object[])block["inlines"])[0])["text"]));
         foreach (string value in new[] { r.RealTarget.Url, r.RealTarget.Purpose, r.TestTarget.Url, r.TestTarget.IsolationLabel,
                      r.RecordJson, r.Test.ReceiptJson, r.CodeHash, r.ProfileHash, r.AdapterRevision, r.IntentHash,
                      r.TargetBindingHash, r.TestBindingHash, r.ExpiresAt.ToString() })
             Assert.That(literal, Does.Contain(value));
-        Assert.That((object[])card["actions"], Has.Length.EqualTo(2));
+        object[] actions = (object[])card["actions"];
+        Assert.That(actions, Has.Length.EqualTo(2));
+        foreach ((int index, string title, string answer) in new[] { (0, "Ja, ausführen", "yes"), (1, "Nein", "no") }) {
+            Dictionary<string, object> action = (Dictionary<string, object>)actions[index];
+            Assert.That(action.Keys, Is.EquivalentTo(new[] { "type", "title", "data" }));
+            Assert.That(action["type"], Is.EqualTo("Action.Submit"));
+            Assert.That(action["title"], Is.EqualTo(title));
+            Dictionary<string, object> data = (Dictionary<string, object>)action["data"];
+            Assert.That(data.Keys, Is.EquivalentTo(new[] { "q", "answer" }));
+            Assert.That(data["q"], Is.EqualTo(r.ApprovalId));
+            Assert.That(data["answer"], Is.EqualTo(answer));
+        }
         TeamsApprovalView repeated = await Register(fixture, r);
         Assert.That(repeated.RegistrationHash, Is.EqualTo(view.RegistrationHash));
         Assert.That(repeated.FinalCardJson, Is.EqualTo(view.FinalCardJson));
