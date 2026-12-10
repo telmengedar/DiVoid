@@ -10,4 +10,7 @@ public sealed class TeamsSubmitMetadata {
 
     /// <summary>The supplied native card activity identifier, when present.</summary>
     public string ReplyToId { get; set; }
+
+    /// <summary>The optional server-issued protected decision lookup reference.</summary>
+    public string DecisionRef { get; set; }
 }

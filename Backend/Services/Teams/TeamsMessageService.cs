@@ -33,6 +33,8 @@ public sealed partial class TeamsMessageService {
     readonly ITeamsGraphBindingService binding;
     readonly ILogger<TeamsMessageService> logger;
     readonly IHttpClientFactory httpClients;
+    readonly TeamsApprovalOptions approvalOptions;
+    readonly TimeProvider approvalTime;
 
     /// <summary>Creates the concrete Teams inbox transport.</summary>
     /// <param name="database">The application database.</param>
@@ -42,8 +44,11 @@ public sealed partial class TeamsMessageService {
     /// <param name="logger">The application failure logger.</param>
     /// <param name="connector">The authenticated native Connector client.</param>
     /// <param name="httpClients">The separately bounded diagnostic HTTP client factory.</param>
+    /// <param name="approvalOptions">The optional protected approval bindings.</param>
+    /// <param name="approvalTime">The native approval clock.</param>
     public TeamsMessageService(IEntityManager database, MessageService messages, TeamsRoutingOptions options, ITeamsGraphBindingService binding, ILogger<TeamsMessageService> logger,
-        ConversationClient connector = null, IHttpClientFactory httpClients = null) {
+        ConversationClient connector = null, IHttpClientFactory httpClients = null,
+        TeamsApprovalOptions approvalOptions = null, TimeProvider approvalTime = null) {
         this.database = database;
         this.messages = messages;
         this.options = options;
@@ -51,6 +56,8 @@ public sealed partial class TeamsMessageService {
         this.binding = binding;
         this.logger = logger;
         this.httpClients = httpClients;
+        this.approvalOptions = approvalOptions;
+        this.approvalTime = approvalTime ?? TimeProvider.System;
     }
 
     /// <summary>Queues one authenticated native message using the current protected graph binding.</summary>
@@ -80,6 +87,8 @@ public sealed partial class TeamsMessageService {
                 return original.MessageId;
             }
             (long recipientId, string tag) = await binding.ResolveAsync(transaction, cancellationToken);
+            if (metadata.Submit != null && approvalOptions?.Enabled == true)
+                metadata.Submit.DecisionRef = await MatchApproval(activity, metadata, transaction);
             long messageId = 0;
             if (!string.IsNullOrWhiteSpace(activity.Text) || metadata.Submit != null) {
                 messageId = await messages.Insert(0, new MessageDetails {
