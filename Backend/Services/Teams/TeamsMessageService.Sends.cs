@@ -178,7 +178,10 @@ public sealed partial class TeamsMessageService {
         Available(target);
     }
 
-    Task ClaimSend(TeamsSend row, string hash) => MessageService.Transact(database, async transaction => {
+    Task ClaimSend(TeamsSend row, string hash) => MessageService.Transact(database,
+        transaction => ClaimSend(row, hash, transaction));
+
+    async Task<bool> ClaimSend(TeamsSend row, string hash, Transaction transaction) {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (row.State == TeamsReplyState.Pending) {
             await database.Insert<TeamsSend>().Columns(saved => saved.Key, saved => saved.CallerId, saved => saved.SendId,
@@ -201,7 +204,7 @@ public sealed partial class TeamsMessageService {
         row.TeamsStatus = null;
         row.TeamsCode = null;
         return true;
-    });
+    }
 
     Task<long> PersistSend(TeamsSend row, TeamsReplyState state, string activityId, TeamsSendObservation observation) {
         row.TeamsStatus = state == TeamsReplyState.Sent ? null : observation.Status;

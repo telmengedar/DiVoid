@@ -240,6 +240,8 @@ public class Startup
         }
 
         services.AddSingleton(new TeamsRoutingOptions(Configuration));
+        services.AddSingleton<TeamsApprovalOptions>();
+        services.AddSingleton(TimeProvider.System);
         services.AddTransient<ITeamsGraphBindingService, TeamsGraphBindingService>();
         services.AddTransient<TeamsMessageService>();
         services.AddTeamsWebhook(Configuration);
@@ -291,6 +293,7 @@ public class Startup
         {
             endpoints.MapControllers();
             endpoints.MapTeamsWebhook(Configuration);
+            endpoints.MapTeamsApprovals();
         });
     }
 }

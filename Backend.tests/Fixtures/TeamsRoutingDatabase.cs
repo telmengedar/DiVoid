@@ -88,6 +88,7 @@ public sealed class TeamsRoutingDatabase : IDisposable {
                 await schemas.CreateOrUpdateSchema<TeamsTarget>(migration);
                 await schemas.CreateOrUpdateSchema<TeamsPerson>(migration);
                 await schemas.CreateOrUpdateSchema<TeamsSend>(migration);
+                await schemas.CreateOrUpdateSchema<TeamsApprovalRequest>(migration);
                 await schemas.CreateOrUpdateSchema<NodeType>(migration);
                 await schemas.CreateOrUpdateSchema<NodeHook>(migration);
                 if (postgres)
