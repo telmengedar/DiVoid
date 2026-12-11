@@ -11,6 +11,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Http;
 using Microsoft.Identity.Abstractions;
 using Moq;
+using Pooshit.Http;
 using Pooshit.Json;
 using Pooshit.Ocelot.Tokens;
 
@@ -28,12 +29,14 @@ public sealed class TeamsAttachmentCaptureTests {
         ["contentType"] = mime, ["name"] = name, ["contentUrl"] = $"data:{mime};base64,{Convert.ToBase64String(bytes)}"
     };
     static TeamsRoutingFixture Fixture(TeamsRoutingDatabase database, TeamsAttachmentSourceHandler? source = null,
-        bool worker = false, Mock<IAuthorizationHeaderProvider>? auth = null) => new(database,
+        bool worker = false, Mock<IAuthorizationHeaderProvider>? auth = null,
+        Action<IServiceCollection>? configure = null) => new(database,
         configureServices: services => {
             foreach (string name in new[] { "TeamsAttachmentInline", "TeamsAttachmentFile" })
                 services.Configure<HttpClientFactoryOptions>(name, options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = source ?? new TeamsAttachmentSourceHandler()));
             if (auth != null) { services.RemoveAll<IAuthorizationHeaderProvider>(); services.AddSingleton(auth.Object); }
             if (worker) services.AddHostedService<TeamsAttachmentCaptureWorker>();
+            configure?.Invoke(services);
         }, preserveOutboundAuthentication: auth != null);
 
     static async Task<long> Post(TeamsRoutingFixture fixture, params object[] attachments) {
@@ -130,6 +133,61 @@ public sealed class TeamsAttachmentCaptureTests {
         Assert.That((await Row(fixture)).State, Is.EqualTo("captured"));
         Assert.That(source.Requests.Single(), Is.EqualTo((DocumentUrl, false)));
         auth.VerifyNoOtherCalls();
+    }
+
+    /// <summary>Each capture authority sends through its qualified streaming HTTP service.</summary>
+    /// <param name="inline">Whether the source uses native inline authentication.</param>
+    /// <returns>The asynchronous qualification.</returns>
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task CaptureUsesQualifiedHttpServiceWithExplicitHeaderBudget(bool inline) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        Mock<IHttpService> http = new(MockBehavior.Strict);
+        string url = inline ? TeamsWebhookFixture.ServiceUrl + "v3/attachments/image1/views/original" : DocumentUrl;
+        http.Setup(service => service.Send<HttpResponseMessage>(It.IsAny<HttpRequestMessage>(), It.IsAny<HttpOptions>()))
+            .Returns((HttpRequestMessage request, HttpOptions settings) => {
+                Assert.Multiple(() => {
+                    Assert.That(request.Method, Is.EqualTo(HttpMethod.Get));
+                    Assert.That(request.RequestUri!.OriginalString, Is.EqualTo(url));
+                    Assert.That(settings.CompletionOption, Is.EqualTo(HttpCompletionOption.ResponseHeadersRead));
+                    Assert.That(settings.FollowRedirects, Is.False);
+                    Assert.That(request.Options.TryGetValue(new HttpRequestOptionsKey<CancellationToken>("TeamsRequestBudget"), out CancellationToken token) && token.CanBeCanceled, Is.True);
+                });
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0, 255, 7]) });
+            });
+        using TeamsRoutingFixture fixture = Fixture(database, configure: services =>
+            services.AddKeyedSingleton(inline ? "TeamsAttachmentInline" : "TeamsAttachmentFile", http.Object));
+        await Post(fixture, inline ? new Dictionary<string, object> { ["contentType"] = "image/png", ["contentUrl"] = url } : Document());
+        await Service(fixture).CaptureNextAsync(default);
+        Assert.That((await Row(fixture)).State, Is.EqualTo("captured"));
+        http.Verify(service => service.Send<HttpResponseMessage>(It.IsAny<HttpRequestMessage>(), It.IsAny<HttpOptions>()), Times.Once);
+    }
+
+    /// <summary>Header cancellation reaches native token acquisition before the source handler.</summary>
+    /// <returns>The asynchronous qualification.</returns>
+    [Test, Parallelizable]
+    public async Task InlineHeaderBudgetCancelsTokenAcquisitionBeforeProviderRead() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Mock<IAuthorizationHeaderProvider> auth = new(MockBehavior.Strict);
+        auth.Setup(provider => provider.CreateAuthorizationHeaderForAppAsync("https://api.botframework.com/.default", It.IsAny<AuthorizationHeaderProviderOptions>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, AuthorizationHeaderProviderOptions _, CancellationToken token) => {
+                entered.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return "Bearer must-not-reach-source";
+            });
+        using TeamsRoutingFixture fixture = Fixture(database, source, auth: auth);
+        await Post(fixture, new Dictionary<string, object> { ["contentType"] = "image/png", ["contentUrl"] = TeamsWebhookFixture.ServiceUrl + "v3/attachments/image1/views/original" });
+        using CancellationTokenSource budget = new();
+        Task capture = Service(fixture).CaptureNextAsync(budget.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        budget.Cancel();
+        await capture.WaitAsync(TimeSpan.FromSeconds(1));
+        TeamsAttachmentCapture row = await Row(fixture);
+        Assert.Multiple(() => {
+            Assert.That(source.Requests, Is.Empty);
+            Assert.That(row.Reason, Is.EqualTo("timeout"));
+        });
     }
 
     /// <summary>Native bot credentials apply to qualified canonical inline paths, and an unsafe redirect is refused before send.</summary>
