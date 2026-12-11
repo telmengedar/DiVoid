@@ -2,7 +2,6 @@ using static Backend.Services.Teams.TeamsPublicText;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using Backend.Models.Messages;
 using Backend.Models.Users;
 using Backend.Services.Messages;
@@ -24,20 +23,6 @@ public sealed partial class TeamsMessageService {
         Dictionary<string, object> fields = ActivityFields(raw);
         string conversationId = (fields.GetValueOrDefault("conversation") as Dictionary<string, object>)?.GetValueOrDefault("id") as string;
         return Digest(options.BotAppId, Guid.Parse(activity.ChannelData.Tenant.Id).ToString("D"), conversationId ?? "", Convert.ToHexString(SHA256.HashData(raw)));
-    }
-
-    static string ReadableHtml(string html) {
-        string images = Regex.Replace(html, @"<img\b(?:[^>""']|""[^""]*""|'[^']*')*>", match => {
-            Dictionary<string, string> attributes = new(StringComparer.OrdinalIgnoreCase);
-            foreach (Match attribute in Regex.Matches(match.Value,
-                @"(?<name>[^\s=/'""<>]+)\s*=\s*(?:""(?<value>[^""]*)""|'(?<value>[^']*)'|(?<value>[^\s>]+))", RegexOptions.CultureInvariant))
-                attributes.TryAdd(attribute.Groups["name"].Value, attribute.Groups["value"].Value);
-            foreach (string name in new[] { "alt", "title", "name" })
-                if (attributes.TryGetValue(name, out string value) && !string.IsNullOrWhiteSpace(value))
-                    return value;
-            return "[image: meaning not supplied]";
-        }, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        return WebUtility.HtmlDecode(Regex.Replace(images, @"<[^>]*>", "", RegexOptions.CultureInvariant));
     }
 
     static string Pointer(string path, string field) => path + "/" + field.Replace("~", "~0").Replace("/", "~1");
@@ -92,15 +77,15 @@ public sealed partial class TeamsMessageService {
         }).ToArray() : [];
 
     static bool IsRichText(Dictionary<string, object> content, string text) =>
-        content.GetValueOrDefault("textFormat") as string is "xml" or "html" || Regex.IsMatch(text, @"<img\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        content.GetValueOrDefault("textFormat") as string is "xml" or "html" || TeamsHtmlImages.ContainsImage(text);
 
     static string ReadableContent(Dictionary<string, object> content) {
         string text = content.GetValueOrDefault("text") as string ?? "";
-        StringBuilder readable = new(IsRichText(content, text) ? ReadableHtml(text) : text);
+        StringBuilder readable = new(IsRichText(content, text) ? TeamsHtmlImages.Readable(text) : text);
         if (content.GetValueOrDefault("attachments") is IEnumerable<object> attachments)
             foreach (object attachment in attachments)
                 if (attachment is Dictionary<string, object> fields && fields.GetValueOrDefault("contentType") as string == "text/html" && fields.GetValueOrDefault("content") is string html)
-                    readable.Append("\n\nSupplied HTML representation:\n").Append(ReadableHtml(html));
+                    readable.Append("\n\nSupplied HTML representation:\n").Append(TeamsHtmlImages.Readable(html));
         return readable.ToString();
     }
 
