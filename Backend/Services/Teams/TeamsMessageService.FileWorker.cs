@@ -43,6 +43,9 @@ public sealed partial class TeamsMessageService {
         row.LeaseUntil = now + 115;
         try { await SaveFileOutcome(row, data, claimed, previous); }
         catch (Backend.Errors.Exceptions.MessageReplyException) { return true; }
+        TeamsSendObservation observation = new();
+        TeamsSendObservation ambient = TeamsSendObservation.Current.Value;
+        if (claimed != "upload-sending") TeamsSendObservation.Current.Value = observation;
         try {
             if (claimed == "upload-sending") {
                 await UploadFile(row, data, ct);
@@ -84,10 +87,14 @@ public sealed partial class TeamsMessageService {
                 }
             }
         } catch (Exception exception) {
-            if (FailureCauses(exception).Any(QuotesInput))
-                logger.LogWarning("Teams file native stage failed operation={Operation} stage={Stage} details={Details}", row.OperationId, claimed,
-                    string.Join("\n", FailureCauses(exception).Select(MessageFreeStack)));
-            else logger.LogWarning(exception, "Teams file native stage failed operation={Operation} stage={Stage}", row.OperationId, claimed);
+            Exception[] causes = FailureCauses(exception).ToArray();
+            int? status = causes.OfType<HttpRequestException>().Where(cause => cause.StatusCode.HasValue)
+                .Select(cause => (int?)cause.StatusCode.Value).FirstOrDefault();
+            if (causes.Any(QuotesInput))
+                logger.LogWarning("Teams file native stage failed operation={Operation} stage={Stage} httpStatus={HttpStatus} teamsStatus={TeamsStatus} teamsCode={TeamsCode} details={Details}",
+                    row.OperationId, claimed, status, observation.Status, observation.Code, string.Join("\n", causes.Select(MessageFreeStack)));
+            else logger.LogWarning(exception, "Teams file native stage failed operation={Operation} stage={Stage} httpStatus={HttpStatus} teamsStatus={TeamsStatus} teamsCode={TeamsCode}",
+                row.OperationId, claimed, status, observation.Status, observation.Code);
             TeamsFileTransfer latest = await LoadFile(row.CallerId, row.MessageId, Guid.Parse(row.OperationId));
             if (latest?.Stage == claimed) {
                 TeamsFileData saved = FileState(latest);
@@ -95,6 +102,8 @@ public sealed partial class TeamsMessageService {
                 saved.ErrorCode = "write-outcome-unknown";
                 await SaveFileOutcome(latest, saved, "unknown", claimed);
             }
+        } finally {
+            TeamsSendObservation.Current.Value = ambient;
         }
         return true;
     }
