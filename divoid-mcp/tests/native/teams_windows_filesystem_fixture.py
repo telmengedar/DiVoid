@@ -29,6 +29,17 @@ _ARTIFACT_FILES = (
 _SCRATCH: Path
 paths: ModuleType
 filesystem: ModuleType
+_WRITER_PROBE = (
+    "import ctypes as c,json,sys\n"
+    "k=c.WinDLL('kernel32',use_last_error=True)\n"
+    "create=k.CreateFileW;create.argtypes=[c.c_wchar_p,c.c_uint32,c.c_uint32,c.c_void_p,c.c_uint32,c.c_uint32,c.c_void_p];create.restype=c.c_void_p\n"
+    "close=k.CloseHandle;close.argtypes=[c.c_void_p];close.restype=c.c_int\n"
+    "handle=create(sys.argv[1],0x40000000,7,None,3,0,None)\n"
+    "if handle in (None,c.c_void_p(-1).value):\n"
+    " print(json.dumps({'succeeded':False,'winerror':c.get_last_error()}))\n"
+    "else:\n"
+    " result=close(handle);print(json.dumps({'succeeded':True,'winerror':None,'closed':bool(result)}))\n"
+)
 
 
 def load_pinned_sources() -> dict[str, ModuleType]:
@@ -140,26 +151,53 @@ class PrimitiveCases(unittest.TestCase):
             "'errno':error.errno,'winerror':getattr(error,'winerror',None)}\n"
             "print(json.dumps(results))\n"
         )
+        def native_writer():
+            result = subprocess.run([sys.executable, "-I", "-c", _WRITER_PROBE, str(source)],
+                                    capture_output=True, timeout=15, check=True)
+            return json.loads(result.stdout)
+
+        before = native_writer()
+        print(json.dumps({"native_writer_before": before}), flush=True)
+        self.assertEqual(before, {"succeeded": True, "winerror": None, "closed": True})
         with self.parent() as parent:
             handle = parent.api.child(parent.handle, "source.bin", False)
             try:
+                held = native_writer()
+                print(json.dumps({"native_writer_held": held}), flush=True)
+                self.assertEqual(held, {"succeeded": False, "winerror": 32})
                 result = subprocess.run([sys.executable, "-I", "-c", probe,
                     str(parent_path), str(source)], capture_output=True, timeout=15, check=True)
                 observed = json.loads(result.stdout)
                 print(json.dumps({"lock_probe": observed}), flush=True)
                 self.assertEqual(set(observed), {"rename", "write", "delete"})
-                self.assertTrue(all(operation["blocked"] for operation in observed.values()))
+                self.assertTrue(all(observed[name]["blocked"] for name in ("rename", "delete")))
+                self.assertFalse(observed["write"]["succeeded"])
             finally:
                 parent.api.close(handle)
+        after = native_writer()
+        print(json.dumps({"native_writer_after": after}), flush=True)
+        self.assertEqual(after, {"succeeded": True, "winerror": None, "closed": True})
         self.assertEqual(source.read_bytes(), b"unchanged")
         parent_path.rename(self.root / "moved")
         (self.root / "moved").rename(parent_path)
-        with source.open("r+b") as writer:
+        api = filesystem._WindowsApi()
+        writer = api.create(str(source), 0x40000000, 7, None, 3, 0, None)
+        if writer in (None, ct.c_void_p(-1).value):
+            api.check(0, "CreateFileW.reverse_writer")
+        try:
             with self.parent() as parent:
-                with self.assertRaises(OSError):
+                with self.assertRaises(OSError) as refused:
                     handle = parent.api.child(parent.handle, "source.bin", False)
                     parent.api.close(handle)
-            writer.write(b"unchanged")
+                self.assertEqual(refused.exception.errno, 32)
+                print(json.dumps({"reverse_writer_boundary": {"succeeded": False,
+                                  "translated_error": refused.exception.errno}}), flush=True)
+        finally:
+            api.close(writer)
+        with self.parent() as parent:
+            handle = parent.api.child(parent.handle, "source.bin", False)
+            parent.api.close(handle)
+        self.assertEqual(source.read_bytes(), b"unchanged")
 
     def test_junction_refusal_and_outside_sentinel(self):
         (self.root / "parent").mkdir()
@@ -239,7 +277,8 @@ class SafeResult(unittest.TestResult):
             "winerror": getattr(exception, "winerror", None),
             "function": trace.tb_frame.f_code.co_name if trace else None,
             "line": trace.tb_lineno if trace else None,
-            "operation": getattr(exception, "operation", None), "frames": frames}), flush=True)
+            "operation": getattr(exception, "operation", None),
+            "ntstatus": getattr(exception, "ntstatus", None), "frames": frames}), flush=True)
 
 
 def main() -> int:

@@ -103,10 +103,13 @@ class _WindowsApi:
         self.set_information = self._bind(self.kernel, "SetFileInformationByHandle",
             [_HANDLE, ct.c_int, ct.c_void_p, _DWORD], ct.c_int)
         self.flush = self._bind(self.kernel, "FlushFileBuffers", [_HANDLE], ct.c_int)
+        self.wait = self._bind(self.kernel, "WaitForSingleObject", [_HANDLE, _DWORD], _DWORD)
         self.nt_create = self._bind(self.native, "NtCreateFile", [ct.POINTER(_HANDLE),
             _DWORD, ct.POINTER(_ObjectAttributes), ct.POINTER(_IoStatusBlock),
             ct.c_void_p, _DWORD, _DWORD, _DWORD, _DWORD, ct.c_void_p, _DWORD], ct.c_int32)
         self.nt_error = self._bind(self.native, "RtlNtStatusToDosError", [ct.c_int32], _DWORD)
+        self.nt_set = self._bind(self.native, "NtSetInformationFile", [_HANDLE,
+            ct.POINTER(_IoStatusBlock), ct.c_void_p, _DWORD, ct.c_int], ct.c_int32)
         self.get_process = self._bind(self.kernel, "GetCurrentProcess", [], _HANDLE)
         self.open_token = self._bind(self.security, "OpenProcessToken",
             [_HANDLE, _DWORD, ct.POINTER(_HANDLE)], ct.c_int)
@@ -243,15 +246,24 @@ class _WindowsApi:
             self.close(handle)
             raise
 
-    def rename(self, handle: int, parent: int, name: str) -> None:
+    def rename(self, handle: int, name: str) -> None:
         encoded = _component(name).encode("utf-16-le")
-        size = max(ct.sizeof(_RenameInformation), _RenameInformation.FileName.offset + len(encoded))
+        size = ct.sizeof(_RenameInformation) + len(encoded) + 2
         buffer = ct.create_string_buffer(size)
         info = ct.cast(buffer, ct.POINTER(_RenameInformation)).contents
-        info.ReplaceIfExists, info.RootDirectory, info.FileNameLength = 1, parent, len(encoded)
+        info.ReplaceIfExists, info.RootDirectory, info.FileNameLength = 1, None, len(encoded)
         ct.memmove(ct.addressof(buffer) + _RenameInformation.FileName.offset, encoded, len(encoded))
-        self.check(self.set_information(handle, 3, buffer, size),
-                   "SetFileInformationByHandle.FileRenameInfo")
+        status = _IoStatusBlock()
+        result = self.nt_set(handle, ct.byref(status), buffer, size, 10)
+        if result == 0x103:
+            self.check(self.wait(handle, 0xFFFFFFFF) == 0,
+                       "WaitForSingleObject.NtSetInformationFile")
+            result = ct.c_int32(status.Status or 0).value
+        if result != 0:
+            failure = OSError(self.nt_error(result), "Windows same-directory rename failed.")
+            failure.operation = "NtSetInformationFile.FileRenameInformation"
+            failure.ntstatus = result & 0xFFFFFFFF
+            raise failure
 
     def discard(self, handle: int) -> None:
         disposition = ct.c_ubyte(1)
@@ -391,7 +403,7 @@ class WindowsDestination:
                 self.parent.gate(self.parent.api.name(existing))
             finally:
                 self.parent.api.close(existing)
-        self.parent.api.rename(self.handle, self.parent.handle, self.parent.leaf)
+        self.parent.api.rename(self.handle, self.parent.leaf)
         self.committed = True
 
     def __enter__(self) -> WindowsDestination:
