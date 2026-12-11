@@ -7,7 +7,9 @@ import ntpath
 import os
 import re
 import secrets
-from collections.abc import Callable
+import stat
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import BinaryIO
 
 _DWORD = ct.c_uint32
@@ -20,6 +22,10 @@ _SYNCHRONIZE = 0x100000
 _DIRECTORY = 0x10
 _REPARSE = 0x400
 _FULL_ACCESS = 0x1F01FF
+
+
+class UnsupportedFilesystem(OSError):
+    """The runtime or volume cannot supply the required contained byte operations."""
 
 
 class _UnicodeString(ct.Structure):
@@ -42,6 +48,11 @@ class _FileInformation(ct.Structure):
                 ("Access", _DWORD * 2), ("Write", _DWORD * 2), ("Volume", _DWORD),
                 ("SizeHigh", _DWORD), ("SizeLow", _DWORD), ("Links", _DWORD),
                 ("IndexHigh", _DWORD), ("IndexLow", _DWORD)]
+
+
+class _BasicInformation(ct.Structure):
+    _fields_ = [("Creation", ct.c_int64), ("Access", ct.c_int64),
+                ("Write", ct.c_int64), ("Change", ct.c_int64), ("Attributes", _DWORD)]
 
 
 class _RenameInformation(ct.Structure):
@@ -74,7 +85,7 @@ def _local_path(path: str) -> tuple[str, list[str]]:
     path = path.replace("/", "\\")
     drive, tail = ntpath.splitdrive(path)
     if not re.fullmatch(r"[A-Za-z]:", drive) or not tail.startswith("\\"):
-        raise ValueError("A local Windows drive path is required.")
+        raise UnsupportedFilesystem("A local Windows drive path is required.")
     return drive + "\\", [_component(part) for part in tail[1:].split("\\") if part]
 
 
@@ -83,7 +94,7 @@ class _WindowsApi:
 
     def __init__(self) -> None:
         if os.name != "nt":
-            raise OSError("Native Windows filesystem is unavailable.")
+            raise UnsupportedFilesystem("Native Windows filesystem is unavailable.")
         self.kernel = ct.WinDLL("kernel32", use_last_error=True)
         self.security = ct.WinDLL("advapi32", use_last_error=True)
         self.native = ct.WinDLL("ntdll", use_last_error=True)
@@ -93,6 +104,8 @@ class _WindowsApi:
             _DWORD, ct.c_void_p, _DWORD, _DWORD, _HANDLE], _HANDLE)
         self.information = self._bind(self.kernel, "GetFileInformationByHandle",
             [_HANDLE, ct.POINTER(_FileInformation)], ct.c_int)
+        self.information_ex = self._bind(self.kernel, "GetFileInformationByHandleEx",
+            [_HANDLE, ct.c_int, ct.c_void_p, _DWORD], ct.c_int)
         self.file_type = self._bind(self.kernel, "GetFileType", [_HANDLE], _DWORD)
         self.final_name = self._bind(self.kernel, "GetFinalPathNameByHandleW",
             [_HANDLE, ct.c_wchar_p, _DWORD, _DWORD], _DWORD)
@@ -131,7 +144,10 @@ class _WindowsApi:
 
     @staticmethod
     def _bind(library, name, arguments, result):
-        function = getattr(library, name)
+        try:
+            function = getattr(library, name)
+        except AttributeError as exc:
+            raise UnsupportedFilesystem("A required native filesystem API is unavailable.") from exc
         function.argtypes = arguments
         function.restype = result
         return function
@@ -170,7 +186,7 @@ class _WindowsApi:
         self.check(self.volume(handle, None, 0, None, None, ct.byref(flags),
                                filesystem, len(filesystem)), "GetVolumeInformationByHandleW")
         if filesystem.value != "NTFS" or not flags.value & 8:
-            raise ValueError("A local NTFS volume with persistent ACLs is required.")
+            raise UnsupportedFilesystem("A local NTFS volume with persistent ACLs is required.")
         return filesystem.value
 
     def private_descriptor(self) -> tuple[int, ct.Array]:
@@ -275,23 +291,32 @@ class WindowsParent:
     """Retain verified non-reparse ancestors through a local NTFS parent directory."""
 
     def __init__(self, path: str, roots: tuple[str, ...], gate: Callable[[str], str],
-                 create: bool = False) -> None:
+                 create: bool = False, missing_ok: bool = False) -> None:
+        absolute = ntpath.abspath(path)
+        gated = gate(absolute)
         self.api = _WindowsApi()
         self.gate = gate
-        self.path = gate(path)
+        self.destination = gated
+        self.path = absolute
         self.handles: list[int] = []
+        self.pending: list[str] = []
         drive, components = _local_path(self.path)
-        _local_path(path)
+        raw_drive, raw_tail = ntpath.splitdrive(path.replace("/", "\\"))
+        if raw_drive and not raw_tail.startswith("\\"):
+            raise UnsupportedFilesystem("Drive-relative Windows paths are unsupported.")
+        for component in raw_tail.split("\\"):
+            if component:
+                _component(component)
         matches = [root for root in roots
                    if ntpath.splitdrive(root)[0].casefold() == drive[:2].casefold()
-                   and ntpath.commonpath((root, self.path)).casefold()
+                   and ntpath.commonpath((root, gated)).casefold()
                    == ntpath.normpath(root).casefold()]
         if not matches or not components:
             raise ValueError("No authorized Windows file parent.")
         root = max(matches, key=len)
         root_drive, root_parts = _local_path(root)
         if root_drive.casefold() != drive.casefold() or self.api.drive_type(drive) != 3:
-            raise ValueError("A local fixed drive is required.")
+            raise UnsupportedFilesystem("A local fixed drive is required.")
         self.leaf = components[-1]
         self.descriptor, self.user = self.api.private_descriptor()
         try:
@@ -308,6 +333,9 @@ class WindowsParent:
                 try:
                     child = self.api.child(self.handles[-1], part, True)
                 except OSError as exc:
+                    if missing_ok and index >= len(root_parts) and exc.errno in (2, 3):
+                        self.pending = components[index:-1]
+                        break
                     if not create or index < len(root_parts) or exc.errno not in (2, 3):
                         raise
                     child = self.api.child(self.handles[-1], part, True, True, self.descriptor)
@@ -343,6 +371,25 @@ class WindowsParent:
         if self.descriptor:
             self.api.free(self.descriptor)
             self.descriptor = None
+
+    def writer(self) -> WindowsDestination:
+        """Create missing private parents and one owned atomic destination attempt."""
+        while self.pending:
+            name = self.pending[0]
+            created = True
+            try:
+                child = self.api.child(self.handle, name, True, True, self.descriptor)
+            except OSError as exc:
+                if exc.errno != 183:
+                    raise
+                child = self.api.child(self.handle, name, True)
+                created = False
+            self.handles.append(child)
+            if created and not self.api.private_dacl(child, self.user):
+                raise ValueError("Private directory DACL was not established.")
+            self.gate(self.api.name(child))
+            self.pending.pop(0)
+        return WindowsDestination(self)
 
     def __enter__(self) -> WindowsParent:
         return self
@@ -415,3 +462,166 @@ class WindowsDestination:
                 self.parent.api.discard(self.handle)
         finally:
             self.stream.close()
+
+
+def _posix_supported() -> bool:
+    return (
+        all(getattr(os, flag, 0) != 0 for flag in ("O_DIRECTORY", "O_NOFOLLOW"))
+        and {os.open, os.mkdir, os.unlink, os.rename} <= getattr(os, "supports_dir_fd", set())
+    )
+
+
+def _posix_parent(destination: str, roots: tuple[str, ...], create: bool) -> int:
+    root = max((root for root in roots if os.path.commonpath((root, destination)) == root), key=len)
+    relative = os.path.relpath(os.path.dirname(destination), root)
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in (() if relative == "." else relative.split(os.sep)):
+            if create:
+                try:
+                    os.mkdir(part, dir_fd=directory)
+                except FileExistsError:
+                    pass
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        return directory
+    except BaseException:
+        os.close(directory)
+        raise
+
+
+class PosixDestination:
+    """One exclusive POSIX sibling temporary file and atomic publication."""
+
+    def __init__(self, target: PosixParent) -> None:
+        self.target = target
+        self.directory = _posix_parent(target.destination, target.roots, True)
+        self.temporary: str | None = None
+        try:
+            name = ".divoid-attachment-" + secrets.token_hex(16)
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=self.directory)
+            self.temporary = name
+            try:
+                self.stream = os.fdopen(fd, "wb")
+            except BaseException:
+                os.close(fd)
+                raise
+        except BaseException:
+            self.close()
+            raise
+
+    def commit(self) -> None:
+        """Flush verified bytes and atomically replace the destination entry."""
+        self.stream.flush()
+        os.fsync(self.stream.fileno())
+        self.stream.close()
+        os.replace(self.temporary, os.path.basename(self.target.destination),
+                   src_dir_fd=self.directory, dst_dir_fd=self.directory)
+        self.temporary = None
+
+    def close(self) -> None:
+        """Remove only this attempt's unpublished temporary entry and release its parent."""
+        try:
+            if self.temporary is not None:
+                try:
+                    os.unlink(self.temporary, dir_fd=self.directory)
+                except FileNotFoundError:
+                    pass
+        finally:
+            os.close(self.directory)
+
+    def __enter__(self) -> PosixDestination:
+        return self
+
+    def __exit__(self, *exception) -> None:
+        try:
+            self.stream.close()
+        finally:
+            self.close()
+
+
+class PosixParent:
+    """A gated POSIX destination whose parent is acquired only when writing starts."""
+
+    def __init__(self, destination: str, roots: tuple[str, ...]) -> None:
+        self.destination, self.roots = destination, roots
+
+    def writer(self) -> PosixDestination:
+        """Create the descriptor-relative atomic output attempt."""
+        return PosixDestination(self)
+
+    def __enter__(self) -> PosixParent:
+        return self
+
+    def __exit__(self, *exception) -> None:
+        pass
+
+
+def prepare_destination(path: str, roots: tuple[str, ...], gate: Callable[[str], str]) -> WindowsParent | PosixParent:
+    """Validate the destination and runtime before network or private filesystem mutation."""
+    if os.name == "nt":
+        return WindowsParent(path, roots, gate, missing_ok=True)
+    destination = gate(path)
+    if not _posix_supported():
+        raise UnsupportedFilesystem("No-follow flags and directory descriptors are required.")
+    return PosixParent(destination, roots)
+
+
+@contextmanager
+def open_source(path: str, roots: tuple[str, ...], gate: Callable[[str], str]) -> Iterator[BinaryIO]:
+    """Yield one verified regular binary source while retaining its parent boundary."""
+    if os.name == "nt":
+        import msvcrt
+
+        with WindowsParent(path, roots, gate) as parent:
+            handle = parent.api.child(parent.handle, parent.leaf, False)
+            try:
+                gate(parent.api.name(handle))
+                fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+            except BaseException:
+                parent.api.close(handle)
+                raise
+            try:
+                stream = os.fdopen(fd, "rb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with stream:
+                yield stream
+    else:
+        destination = gate(path)
+        if not _posix_supported() or not hasattr(os, "O_NONBLOCK"):
+            raise UnsupportedFilesystem("No-follow flags and directory descriptors are required.")
+        directory = _posix_parent(destination, roots, False)
+        try:
+            fd = os.open(os.path.basename(destination), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                         dir_fd=directory)
+        finally:
+            os.close(directory)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("Source is not a regular file.")
+            stream = os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            yield stream
+
+
+def fingerprint(stream: BinaryIO) -> tuple[int, ...]:
+    """Return identity, size and mutation metadata for the retained source handle."""
+    if os.name == "nt":
+        import msvcrt
+
+        api = _WindowsApi()
+        handle = msvcrt.get_osfhandle(stream.fileno())
+        info, basic = api.metadata(handle, False), _BasicInformation()
+        api.check(api.information_ex(handle, 0, ct.byref(basic), ct.sizeof(basic)),
+                  "GetFileInformationByHandleEx.FileBasicInfo")
+        return (info.Volume, info.IndexHigh, info.IndexLow, info.SizeHigh, info.SizeLow,
+                basic.Write, basic.Change)
+    info = os.fstat(stream.fileno())
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns

@@ -19,10 +19,15 @@ _FILES = (
     "src/divoid_mcp/errors.py",
     "src/divoid_mcp/paths.py",
     "src/divoid_mcp/teams_filesystem.py",
+    "src/divoid_mcp/config.py",
+    "src/divoid_mcp/inbox_event_error.py",
+    "src/divoid_mcp/inbox_sse.py",
+    "src/divoid_mcp/http_client.py",
+    "src/divoid_mcp/tools/teams_download_attachment.py",
 )
 
 
-def sparse_fixture(tmp_path, missing=None):
+def sparse_fixture(tmp_path, missing=None, portable=False):
     artifact = tmp_path / "artifact/divoid-mcp"
     for relative in _FILES:
         if relative == missing:
@@ -42,7 +47,11 @@ def sparse_fixture(tmp_path, missing=None):
         "sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')"
     )
     command = [sys.executable, "-I", "-c", bootstrap, str(shadow.parent),
-               str(artifact / _FILES[0]), "--check-artifact"]
+               str(artifact / _FILES[0])]
+    if portable:
+        command.extend(["--portable-download-check", "--scratch", str(tmp_path / "scratch")])
+    else:
+        command.append("--check-artifact")
     return artifact, subprocess.run(command, capture_output=True, text=True, timeout=5)
 
 
@@ -56,6 +65,15 @@ def test_sparse_fixture_uses_only_complete_pinned_sources(tmp_path):
         for relative in _FILES
     }
     assert not (artifact / "src/divoid_mcp/__init__.py").exists()
+    assert not (tmp_path / "scratch").exists()
+
+
+def test_sparse_fixture_registered_download_uses_real_dependencies_and_pinned_sources(tmp_path):
+    _, result = sparse_fixture(tmp_path, portable=True)
+    assert result.returncode == 0, result.stderr
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    assert rows[-1] == {"executed": 3, "failures": 0, "errors": 0, "skips": 0,
+                        "scope": "portable-download"}
     assert not (tmp_path / "scratch").exists()
 
 
