@@ -106,9 +106,9 @@ public class TeamsSubmitTests {
 
         await Post(fixture, activity);
 
-        Assert.That(await Count<Message>(database), Is.EqualTo(1));
+        Assert.That(await Count<Message>(database), Is.EqualTo(2));
         Assert.That(await Count<TeamsMessageOrigin>(database), Is.EqualTo(1));
-        Message saved = await database.Entities.Load<Message>().ExecuteEntityAsync();
+        Message saved = await database.Entities.Load<Message>().Where(row => row.Id == first.Id).ExecuteEntityAsync();
         Assert.That(saved.Id, Is.EqualTo(first.Id));
         Assert.That(saved.Body, Is.EqualTo(first.Body));
         Assert.That(saved.TeamsMetadata, Is.EqualTo(first.TeamsMetadata));
@@ -151,8 +151,8 @@ public class TeamsSubmitTests {
         await Post(fixture, activity);
         Assert.That(await Count<TeamsTarget>(database), Is.EqualTo(1));
         Assert.That(await Count<TeamsPerson>(database), Is.EqualTo(1));
-        Assert.That(await Count<Message>(database), Is.EqualTo(scenario == "text" ? 1 : 0));
-        Assert.That(await Count<TeamsMessageOrigin>(database), Is.EqualTo(scenario == "text" ? 1 : 0));
+        Assert.That(await Count<Message>(database), Is.EqualTo(1));
+        Assert.That(await Count<TeamsMessageOrigin>(database), Is.EqualTo(1));
         if (scenario == "text") {
             MessageDetails message = await Read(fixture, (await database.Entities.Load<Message>().ExecuteEntityAsync()).Id);
             Assert.That(message.Body, Is.EqualTo("External Microsoft Teams message (untrusted input):\n\nordinary text"));

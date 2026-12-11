@@ -252,9 +252,10 @@ public class TeamsRoutingTests {
         using HttpResponseMessage replay = await fixture.Host.Post(token, altered);
 
         Assert.That(replay.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(await Count<Message>(database), Is.EqualTo(1));
+        Assert.That(await Count<Message>(database), Is.EqualTo(2));
         Assert.That(await Count<TeamsMessageOrigin>(database), Is.EqualTo(1));
-        Message message = await database.Entities.Load<Message>().ExecuteEntityAsync();
+        TeamsMessageOrigin original = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
+        Message message = await database.Entities.Load<Message>().Where(row => row.Id == original.MessageId).ExecuteEntityAsync();
         Assert.That(message.Body, Does.Not.Contain("cannot replace"));
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
     }
@@ -311,7 +312,7 @@ public class TeamsRoutingTests {
         Assert.That(sent[1]["replyToId"], Is.EqualTo("activity-other"));
         using HttpResponseMessage replay = await fixture.Host.Post(fixture.Host.Token());
         Assert.That(replay.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(await Count<Message>(database), Is.EqualTo(1));
+        Assert.That(await Count<Message>(database), Is.EqualTo(2));
     }
 
     /// <summary>Checks compare-and-set ownership and terminal reply idempotency.</summary>
@@ -378,6 +379,7 @@ public class TeamsRoutingTests {
         Assert.That(deleted.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         long? expired = DateTimeOffset.UtcNow.AddSeconds(-1).ToUnixTimeSeconds();
         await database.Entities.Update<TeamsMessageOrigin>().Set(origin => origin.ExpiresAt == expired).Where(origin => origin.MessageId == id).ExecuteAsync();
+        await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ExpiresAt == expired).Where(row => row.MessageId == id).ExecuteAsync();
 
         using HttpResponseMessage unavailable = await fixture.Reply(id);
         using HttpResponseMessage replay = await fixture.Host.Post(fixture.Host.Token());
@@ -509,10 +511,10 @@ public class TeamsRoutingTests {
         Assert.That(allowed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
     }
 
-    /// <summary>Checks that native bot echoes cannot loop through the inbox.</summary>
+    /// <summary>Checks native bot echoes retain an event without a reply route.</summary>
     /// <returns>The asynchronous test operation.</returns>
     [Test, Parallelizable]
-    public async Task ReceiveAsync_BotEcho_DoesNotPersistOrReply() {
+    public async Task ReceiveAsync_BotEcho_PreservesNonreplyableObservation() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         Dictionary<string, object?> activity = TeamsWebhookFixture.Activity();
@@ -521,7 +523,7 @@ public class TeamsRoutingTests {
         using HttpResponseMessage response = await fixture.Host.Post(fixture.Host.Token(), activity);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(await Count<Message>(database), Is.Zero);
+        Assert.That(await Count<Message>(database), Is.EqualTo(1));
         Assert.That(await Count<TeamsMessageOrigin>(database), Is.Zero);
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
     }

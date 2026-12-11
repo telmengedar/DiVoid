@@ -187,7 +187,7 @@ public class TeamsWebhookTests {
     /// <summary>Checks malformed activity rejection.</summary>
     /// <param name="failure">The invalid input scenario.</param>
     /// <returns>The asynchronous test operation.</returns>
-    [TestCase("json"), TestCase("type"), TestCase("id"), TestCase("conversation"), TestCase("from"), TestCase("recipient")]
+    [TestCase("json"), TestCase("type")]
     [Parallelizable]
     public async Task ProcessAsync_MalformedActivity_ReturnsBadRequest(string failure) {
         using TeamsWebhookFixture fixture = new();

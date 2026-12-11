@@ -75,11 +75,11 @@ public class TeamsAuthorDisplayNameTests {
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
     }
 
-    /// <summary>Checks malformed SDK name types retain the current structural rejection boundary.</summary>
+    /// <summary>Checks malformed SDK name types are retained without reply authority.</summary>
     /// <param name="kind">The invalid JSON value.</param>
     /// <returns>The asynchronous check.</returns>
     [TestCase("number"), TestCase("object"), TestCase("array"), TestCase("bool"), TestCase("surrogate"), Parallelizable]
-    public async Task TeamsIngress_MalformedNameJson_PreservesBadRequest(string kind) {
+    public async Task TeamsIngress_MalformedNameJson_PreservesUninterpretedObservation(string kind) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         Dictionary<string, object?> activity = Activity("replace-label-canary");
@@ -93,9 +93,12 @@ public class TeamsAuthorDisplayNameTests {
         using HttpRequestMessage request = await fixture.Host.Http.CreateRequest(Rest.Path(TestSetup.BaseUrl, "api", "teams", "messages"), HttpMethod.Post, Options(fixture.Host.Token()));
         request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
         using HttpResponseMessage response = await fixture.Host.Http.Send<HttpResponseMessage>(request, null);
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
-        Assert.That(await Count<Message>(database), Is.Zero);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await Count<Message>(database), Is.EqualTo(1));
         Assert.That(await Count<TeamsMessageOrigin>(database), Is.Zero);
+        TeamsActivityObservation observation = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
+        Assert.That(observation.Interpretation, Is.EqualTo("uninterpreted"));
+        Assert.That(observation.RawActivity, Is.EqualTo(System.Text.Encoding.UTF8.GetBytes(json)));
     }
 
     /// <summary>Checks a manually constructed invalid scalar is safely omitted at the internal ingress seam.</summary>
@@ -214,9 +217,9 @@ public class TeamsAuthorDisplayNameTests {
         await database.SetBindingAsync(database.BindingId, database.RecipientId, database.OtherId, "rebound");
         using HttpResponseMessage replay = await Post(fixture, Activity("Replacement name"));
         Assert.That(replay.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(await Count<Message>(database), Is.EqualTo(1));
+        Assert.That(await Count<Message>(database), Is.EqualTo(3));
         Assert.That(await Count<TeamsMessageOrigin>(database), Is.EqualTo(1));
-        Message after = await database.Entities.Load<Message>().ExecuteEntityAsync();
+        Message after = await database.Entities.Load<Message>().Where(row => row.Id == original.Id).ExecuteEntityAsync();
         Assert.That(after.Id, Is.EqualTo(original.Id));
         Assert.That(after.ExternalAuthorDisplayName, Is.EqualTo(original.ExternalAuthorDisplayName));
         Assert.That(after.Body, Is.EqualTo(original.Body));

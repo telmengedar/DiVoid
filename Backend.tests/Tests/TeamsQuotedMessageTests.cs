@@ -146,8 +146,8 @@ public class TeamsQuotedMessageTests {
         activity["entities"] = new[] { quote };
         using HttpResponseMessage response = await Post(fixture, activity, scenario == "unauthorized" ? "invalid-token" : null);
         Assert.That(response.StatusCode, Is.EqualTo(scenario == "unauthorized" ? HttpStatusCode.Unauthorized :
-            scenario == "preview-type" ? HttpStatusCode.BadRequest : HttpStatusCode.Forbidden));
-        Assert.That(await database.Entities.Load<Message>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+            scenario == "preview-type" ? HttpStatusCode.OK : HttpStatusCode.Forbidden));
+        Assert.That(await database.Entities.Load<Message>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(scenario == "preview-type" ? 1 : 0));
         Assert.That(await database.Entities.Load<TeamsMessageOrigin>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
     }
