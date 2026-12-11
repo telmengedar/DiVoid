@@ -133,8 +133,11 @@ class PrimitiveCases(unittest.TestCase):
             "results={}\n"
             "for key,operation in [('rename',lambda:os.rename(sys.argv[1],sys.argv[1]+'-moved')),"
             "('write',lambda:open(sys.argv[2],'r+b')),('delete',lambda:os.unlink(sys.argv[2]))]:\n"
-            " try:\n  result=operation(); results[key]=False\n"
-            " except OSError as error: results[key]=getattr(error,'winerror',None) in (5,32,33)\n"
+            " try:\n  result=operation(); results[key]={'blocked':False,'succeeded':True,'errno':None,'winerror':None}\n"
+            "  if hasattr(result,'close'): result.close()\n"
+            " except OSError as error:\n"
+            "  results[key]={'blocked':getattr(error,'winerror',None) in (5,32,33),'succeeded':False,"
+            "'errno':error.errno,'winerror':getattr(error,'winerror',None)}\n"
             "print(json.dumps(results))\n"
         )
         with self.parent() as parent:
@@ -142,8 +145,10 @@ class PrimitiveCases(unittest.TestCase):
             try:
                 result = subprocess.run([sys.executable, "-I", "-c", probe,
                     str(parent_path), str(source)], capture_output=True, timeout=15, check=True)
-                self.assertEqual(json.loads(result.stdout),
-                                 {"rename": True, "write": True, "delete": True})
+                observed = json.loads(result.stdout)
+                print(json.dumps({"lock_probe": observed}), flush=True)
+                self.assertEqual(set(observed), {"rename", "write", "delete"})
+                self.assertTrue(all(operation["blocked"] for operation in observed.values()))
             finally:
                 parent.api.close(handle)
         self.assertEqual(source.read_bytes(), b"unchanged")
@@ -223,13 +228,18 @@ class SafeResult(unittest.TestResult):
     def report(test, outcome, error):
         exception = error[1]
         trace = error[2]
+        frames = []
         while trace and trace.tb_next:
+            frames.append({"function": trace.tb_frame.f_code.co_name, "line": trace.tb_lineno})
             trace = trace.tb_next
+        if trace:
+            frames.append({"function": trace.tb_frame.f_code.co_name, "line": trace.tb_lineno})
         print(json.dumps({"case": test._testMethodName, "result": outcome,
             "exception_type": type(exception).__name__, "errno": getattr(exception, "errno", None),
             "winerror": getattr(exception, "winerror", None),
             "function": trace.tb_frame.f_code.co_name if trace else None,
-            "line": trace.tb_lineno if trace else None}), flush=True)
+            "line": trace.tb_lineno if trace else None,
+            "operation": getattr(exception, "operation", None), "frames": frames}), flush=True)
 
 
 def main() -> int:

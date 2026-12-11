@@ -134,14 +134,16 @@ class _WindowsApi:
         return function
 
     @staticmethod
-    def check(success: int) -> None:
+    def check(success: int, operation: str = "Win32") -> None:
         if not success:
             error = ct.get_last_error()
-            raise OSError(error, "Windows filesystem operation failed.")
+            failure = OSError(error, "Windows filesystem operation failed.")
+            failure.operation = operation
+            raise failure
 
     def metadata(self, handle: int, directory: bool) -> _FileInformation:
         info = _FileInformation()
-        self.check(self.information(handle, ct.byref(info)))
+        self.check(self.information(handle, ct.byref(info)), "GetFileInformationByHandle")
         if (self.file_type(handle) != 1 or bool(info.Attributes & _DIRECTORY) != directory
                 or info.Attributes & _REPARSE):
             raise ValueError("Windows object is not an ordinary non-reparse disk object.")
@@ -149,10 +151,10 @@ class _WindowsApi:
 
     def name(self, handle: int) -> str:
         length = self.final_name(handle, None, 0, 0)
-        self.check(length)
+        self.check(length, "GetFinalPathNameByHandleW.length")
         buffer = ct.create_unicode_buffer(length + 1)
         result = self.final_name(handle, buffer, len(buffer), 0)
-        self.check(result and result < len(buffer))
+        self.check(result and result < len(buffer), "GetFinalPathNameByHandleW.name")
         if not buffer.value.startswith("\\\\?\\"):
             raise ValueError("Unsupported final Windows namespace.")
         ordinary = buffer.value[4:]
@@ -163,26 +165,28 @@ class _WindowsApi:
         filesystem = ct.create_unicode_buffer(64)
         flags = _DWORD()
         self.check(self.volume(handle, None, 0, None, None, ct.byref(flags),
-                               filesystem, len(filesystem)))
+                               filesystem, len(filesystem)), "GetVolumeInformationByHandleW")
         if filesystem.value != "NTFS" or not flags.value & 8:
             raise ValueError("A local NTFS volume with persistent ACLs is required.")
         return filesystem.value
 
     def private_descriptor(self) -> tuple[int, ct.Array]:
         token = _HANDLE()
-        self.check(self.open_token(self.get_process(), 8, ct.byref(token)))
+        self.check(self.open_token(self.get_process(), 8, ct.byref(token)), "OpenProcessToken")
         try:
             length = _DWORD()
             self.token_information(token, 1, None, 0, ct.byref(length))
             buffer = ct.create_string_buffer(length.value)
-            self.check(self.token_information(token, 1, buffer, len(buffer), ct.byref(length)))
+            self.check(self.token_information(token, 1, buffer, len(buffer), ct.byref(length)),
+                       "GetTokenInformation")
             sid = ct.cast(buffer, ct.POINTER(ct.c_void_p)).contents.value
             text = ct.c_void_p()
-            self.check(self.sid_string(sid, ct.byref(text)))
+            self.check(self.sid_string(sid, ct.byref(text)), "ConvertSidToStringSidW")
             try:
                 sddl = "D:P(A;;FA;;;" + ct.wstring_at(text) + ")"
                 descriptor = ct.c_void_p()
-                self.check(self.convert_sd(sddl, 1, ct.byref(descriptor), None))
+                self.check(self.convert_sd(sddl, 1, ct.byref(descriptor), None),
+                           "ConvertStringSecurityDescriptorToSecurityDescriptorW")
                 return descriptor.value, buffer
             finally:
                 self.free(text)
@@ -198,13 +202,14 @@ class _WindowsApi:
             raise OSError(error, "Windows security query failed.")
         try:
             control, revision = ct.c_uint16(), _DWORD()
-            self.check(self.control(descriptor, ct.byref(control), ct.byref(revision)))
+            self.check(self.control(descriptor, ct.byref(control), ct.byref(revision)),
+                       "GetSecurityDescriptorControl")
             if not (control.value & 0x1000 and control.value & 4 and acl.value):
                 return False
             if ct.cast(acl, ct.POINTER(_Acl)).contents.AceCount != 1:
                 return False
             ace = ct.c_void_p()
-            self.check(self.get_ace(acl, 0, ct.byref(ace)))
+            self.check(self.get_ace(acl, 0, ct.byref(ace)), "GetAce")
             entry = ct.cast(ace, ct.POINTER(_AllowAce)).contents
             sid = ct.cast(user, ct.POINTER(ct.c_void_p)).contents.value
             return bool(entry.Type == 0 and entry.Flags == 0 and entry.Mask == _FULL_ACCESS
@@ -245,11 +250,13 @@ class _WindowsApi:
         info = ct.cast(buffer, ct.POINTER(_RenameInformation)).contents
         info.ReplaceIfExists, info.RootDirectory, info.FileNameLength = 1, parent, len(encoded)
         ct.memmove(ct.addressof(buffer) + _RenameInformation.FileName.offset, encoded, len(encoded))
-        self.check(self.set_information(handle, 3, buffer, size))
+        self.check(self.set_information(handle, 3, buffer, size),
+                   "SetFileInformationByHandle.FileRenameInfo")
 
     def discard(self, handle: int) -> None:
         disposition = ct.c_ubyte(1)
-        self.check(self.set_information(handle, 4, ct.byref(disposition), 1))
+        self.check(self.set_information(handle, 4, ct.byref(disposition), 1),
+                   "SetFileInformationByHandle.FileDispositionInfo")
 
 
 class WindowsParent:
@@ -279,7 +286,7 @@ class WindowsParent:
             anchor = self.api.create(drive, 0x81 | _READ_CONTROL | _SYNCHRONIZE,
                 1, None, 3, 0x2000000 | 0x200000, None)
             if anchor in (None, ct.c_void_p(-1).value):
-                self.api.check(0)
+                self.api.check(0, "CreateFileW.volume_anchor")
             self.handles.append(anchor)
             volume = self.api.metadata(anchor, True).Volume
             self.api.filesystem(anchor)
@@ -373,7 +380,7 @@ class WindowsDestination:
     def commit(self) -> None:
         """Flush and atomically replace the final leaf through the retained parent."""
         self.stream.flush()
-        self.parent.api.check(self.parent.api.flush(self.handle))
+        self.parent.api.check(self.parent.api.flush(self.handle), "FlushFileBuffers")
         try:
             existing = self.parent.api.child(self.parent.handle, self.parent.leaf, False)
         except OSError as exc:
