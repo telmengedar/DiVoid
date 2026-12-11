@@ -24,10 +24,14 @@ _FILES = (
     "src/divoid_mcp/inbox_sse.py",
     "src/divoid_mcp/http_client.py",
     "src/divoid_mcp/tools/teams_download_attachment.py",
+    "src/divoid_mcp/tools/teams_stage_file.py",
+    "src/divoid_mcp/tools/teams_send.py",
+    "src/divoid_mcp/tools/message_reply.py",
+    "tests/native/teams_windows_stage_fixture.py",
 )
 
 
-def sparse_fixture(tmp_path, missing=None, portable=False):
+def sparse_fixture(tmp_path, missing=None, portable=False, staging=False):
     artifact = tmp_path / "artifact/divoid-mcp"
     for relative in _FILES:
         if relative == missing:
@@ -41,6 +45,12 @@ def sparse_fixture(tmp_path, missing=None, portable=False):
     for module in ("errors", "paths", "teams_filesystem"):
         (shadow / (module + ".py")).write_text(
             'raise AssertionError("installed source must never be used")\n', encoding="utf-8")
+    shadow_tools = shadow / "tools"
+    shadow_tools.mkdir()
+    (shadow_tools / "__init__.py").write_text("", encoding="utf-8")
+    for module in ("teams_download_attachment", "teams_stage_file", "teams_send", "message_reply"):
+        (shadow_tools / (module + ".py")).write_text(
+            'raise AssertionError("installed tools must never be used")\n', encoding="utf-8")
     bootstrap = (
         "import runpy,sys;sys.path.insert(0,sys.argv.pop(1));"
         "import divoid_mcp;assert divoid_mcp.__version__=='0.23.0';"
@@ -48,7 +58,9 @@ def sparse_fixture(tmp_path, missing=None, portable=False):
     )
     command = [sys.executable, "-I", "-c", bootstrap, str(shadow.parent),
                str(artifact / _FILES[0])]
-    if portable:
+    if staging:
+        command.extend(["--portable-tools-check", "--scratch", str(tmp_path / "scratch")])
+    elif portable:
         command.extend(["--portable-download-check", "--scratch", str(tmp_path / "scratch")])
     else:
         command.append("--check-artifact")
@@ -75,6 +87,31 @@ def test_sparse_fixture_registered_download_uses_real_dependencies_and_pinned_so
     assert rows[-1] == {"executed": 3, "failures": 0, "errors": 0, "skips": 0,
                         "scope": "portable-download"}
     assert not (tmp_path / "scratch").exists()
+
+
+def test_sparse_fixture_registered_stage_and_download_use_only_pinned_sources(tmp_path):
+    _, result = sparse_fixture(tmp_path, staging=True)
+    assert result.returncode == 0, result.stderr
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    assert rows[-1] == {"executed": 8, "failures": 0, "errors": 0, "skips": 0,
+                        "scope": "portable-tools"}
+    assert not result.stderr
+    outcomes = {row["case"]: row["result"] for row in rows if "case" in row}
+    assert outcomes["test_windows_stage_same_handle_hash_rewind"] == "PASS"
+    assert outcomes["test_windows_stage_reply_preserves_saved_uuid"] == "PASS"
+    assert outcomes["test_windows_download_success_and_existing_replace"] == "PASS"
+    assert not (tmp_path / "scratch").exists()
+
+
+def test_combined_native_plan_preserves_nineteen_b_cases_and_adds_six_stage_cases(tmp_path):
+    import unittest
+    fixture = runpy.run_path(str(_PACKAGE / _FILES[0]))
+    loaded = fixture["load_pinned_sources"]()
+    stage_cases = loaded["native_stage_fixture"].install_stage_cases(loaded, tmp_path)
+    loader = unittest.defaultTestLoader
+    assert loader.loadTestsFromTestCase(fixture["PrimitiveCases"]).countTestCases() == 7
+    assert loader.loadTestsFromTestCase(fixture["DownloadCases"]).countTestCases() == 12
+    assert loader.loadTestsFromTestCase(stage_cases).countTestCases() == 6
 
 
 @pytest.mark.parametrize("missing", _FILES[1:])

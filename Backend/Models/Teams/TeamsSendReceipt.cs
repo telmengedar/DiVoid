@@ -11,6 +11,9 @@ public sealed class TeamsSendReceipt {
     /// <summary>The confirmed or uncertain send state.</summary>
     public string State { get; set; }
 
+    /// <summary>The additive native-file workflow receipt.</summary>
+    public TeamsFileReceipt File { get; set; }
+
     /// <summary>The original requested public destination.</summary>
     public TeamsSendTarget Target { get; set; }
 

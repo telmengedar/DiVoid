@@ -4,10 +4,37 @@ using Pooshit.Ocelot.Entities;
 namespace Backend.Services.Teams;
 
 /// <summary>Reads only complete captured chunks, keeping at most one chunk in memory.</summary>
-/// <param name="database">The private application database.</param>
-/// <param name="capture">The immutable completed capture.</param>
-/// <param name="authorize">The original-recipient authorization check.</param>
-public sealed class TeamsAttachmentReadStream(IEntityManager database, TeamsAttachmentCapture capture, Func<Task> authorize) : Stream {
+public sealed class TeamsAttachmentReadStream : Stream {
+    readonly long length;
+
+    readonly int chunkCount;
+
+    readonly Func<int, Task<byte[]>> load;
+
+    readonly Func<Task> authorize;
+
+    /// <summary>Creates an inbound owner-authorized reader.</summary>
+    /// <param name="database">The private chunk store.</param>
+    /// <param name="capture">The immutable completed inbound capture.</param>
+    /// <param name="authorize">The original observation authority check.</param>
+    public TeamsAttachmentReadStream(IEntityManager database, TeamsAttachmentCapture capture, Func<Task> authorize)
+        : this(capture.Size.Value, capture.ChunkCount, async ordinal => {
+            string key = $"{capture.Key}:{capture.AttemptId}:{ordinal}";
+            return (await database.Load<TeamsAttachmentChunk>().Where(row => row.Key == key).ExecuteEntityAsync())?.Bytes;
+        }, authorize) { }
+
+    /// <summary>Creates a bounded reader over immutable chunks under an independently authorized owner.</summary>
+    /// <param name="length">The complete measured byte length.</param>
+    /// <param name="chunkCount">The complete immutable chunk count.</param>
+    /// <param name="load">The independently owned chunk loader.</param>
+    /// <param name="authorize">The original owner authority check.</param>
+    internal TeamsAttachmentReadStream(long length, int chunkCount, Func<int, Task<byte[]>> load, Func<Task> authorize) {
+        this.length = length;
+        this.chunkCount = chunkCount;
+        this.load = load;
+        this.authorize = authorize;
+    }
+
     byte[] chunk;
 
     int ordinal;
@@ -28,7 +55,7 @@ public sealed class TeamsAttachmentReadStream(IEntityManager database, TeamsAtta
     public override bool CanWrite => false;
 
     /// <inheritdoc />
-    public override long Length => capture.Size.Value;
+    public override long Length => length;
 
     /// <inheritdoc />
     public override long Position { get => position; set => throw new NotSupportedException(); }
@@ -41,10 +68,8 @@ public sealed class TeamsAttachmentReadStream(IEntityManager database, TeamsAtta
         if (position == Length) return 0;
         if (chunk == null || offset == chunk.Length) {
             await authorize();
-            if (ordinal >= capture.ChunkCount) throw new IOException("Captured attachment is incomplete.");
-            string key = $"{capture.Key}:{capture.AttemptId}:{ordinal++}";
-            TeamsAttachmentChunk loaded = await database.Load<TeamsAttachmentChunk>().Where(row => row.Key == key).ExecuteEntityAsync();
-            chunk = loaded?.Bytes ?? throw new IOException("Captured attachment is unavailable.");
+            if (ordinal >= chunkCount) throw new IOException("Captured attachment is incomplete.");
+            chunk = await load(ordinal++) ?? throw new IOException("Captured attachment is unavailable.");
             offset = 0;
         }
         int count = Math.Min(buffer.Length, chunk.Length - offset);

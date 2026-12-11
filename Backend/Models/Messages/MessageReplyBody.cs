@@ -10,6 +10,9 @@ public class MessageReplyBody {
     /// <summary>The optional markdown or adaptiveCard format.</summary>
     public string Format { get; set; }
 
+    /// <summary>The exact previously staged file descriptor for format=file.</summary>
+    public TeamsFileDescriptor File { get; set; }
+
     /// <summary>The optional supplied Adaptive Card object.</summary>
     public Dictionary<string, object> Card { get; set; }
 

@@ -56,6 +56,19 @@ public sealed partial class TeamsMessageService {
         bool signIn = fields.GetValueOrDefault("type") as string == "invoke" &&
             (fields.GetValueOrDefault("name") as string)?.StartsWith("signin/", StringComparison.OrdinalIgnoreCase) == true;
         Dictionary<string, object> content = (Dictionary<string, object>)PublicContent(fields, "", paths, signIn);
+        if (fields.GetValueOrDefault("type") as string == "invoke" && fields.GetValueOrDefault("name") as string == "fileConsent/invoke" &&
+            content.GetValueOrDefault("value") is Dictionary<string, object> consent && consent.ContainsKey("context"))
+            consent["context"] = Withhold("/value/context", "private-file-consent-correlation", paths);
+        if (content.GetValueOrDefault("attachments") is IEnumerable<object> attachments) {
+            int index = 0;
+            foreach (object attachment in attachments) {
+                if (attachment is Dictionary<string, object> descriptor && descriptor.GetValueOrDefault("contentType") as string == "application/vnd.microsoft.teams.card.file.consent" &&
+                    descriptor.GetValueOrDefault("content") is Dictionary<string, object> consentCard)
+                    foreach (string field in new[] { "acceptContext", "declineContext" })
+                        if (consentCard.ContainsKey(field)) consentCard[field] = Withhold($"/attachments/{index}/content/{field}", "private-file-consent-correlation", paths);
+                ++index;
+            }
+        }
         omissions = paths.ToArray();
         return content;
     }
@@ -126,7 +139,7 @@ public sealed partial class TeamsMessageService {
     static string Outcome(string type) => type == "invoke" ? "unsupported-invoke" : type == "conversationUpdate" ? "lifecycle-observed" : "observed";
 
     async Task<long> SaveEvent(TeamsActivity activity, byte[] raw, int status, long recipientId, string tag,
-        string tenantId, Transaction transaction, long? originalMessageId = null) {
+        string tenantId, Transaction transaction, long? originalMessageId = null, string protocolOutcome = null) {
         string key = ActivityKey(activity, raw);
         TeamsActivityObservation existing = await database.Load<TeamsActivityObservation>().Where(row => row.Key == key).ExecuteEntityAsync(transaction);
         if (existing != null) {
@@ -140,7 +153,7 @@ public sealed partial class TeamsMessageService {
         metadata.ActivityName = ActivityFields(raw).GetValueOrDefault("name") as string;
         metadata.ObservationKind = ObservationKind(activity.Type, false, originalMessageId);
         metadata.OriginalMessageId = originalMessageId;
-        metadata.ProtocolOutcome = Outcome(activity.Type);
+        metadata.ProtocolOutcome = protocolOutcome ?? Outcome(activity.Type);
         Dictionary<string, object> content = ContentView(raw, out _);
         string name = content.GetValueOrDefault("name") as string;
         string kind = originalMessageId.HasValue && activity.Type == "message" ? "message redelivery variant" : content.GetValueOrDefault("type") as string;
@@ -150,6 +163,8 @@ public sealed partial class TeamsMessageService {
                 "\nReplyable: false\nProtocol HTTP outcome: " + status + "\n\n" + Json.WriteString(content)
         }, transaction, "teams", PublicDisplayName(activity.From?.Name), PublicMetadata(metadata));
         await SaveActivity(messageId, key, recipientId, tenantId, activity.Type, raw, false, status, transaction, activity, originalMessageId);
+        if (protocolOutcome != null)
+            await database.Update<TeamsActivityObservation>().Set(row => row.ProtocolOutcome == protocolOutcome).Where(row => row.MessageId == messageId).ExecuteAsync(transaction);
         return messageId;
     }
 
@@ -158,8 +173,9 @@ public sealed partial class TeamsMessageService {
     /// <param name="raw">The exact validated body.</param>
     /// <param name="status">The protocol response status.</param>
     /// <param name="ct">The request cancellation.</param>
+    /// <param name="protocolOutcome">The narrowly dispatched protocol result, when applicable.</param>
     /// <returns>The owning inbox observation identifier.</returns>
-    public async Task<long> ObserveActivityAsync(TeamsActivity activity, byte[] raw, int status, CancellationToken ct) {
+    public async Task<long> ObserveActivityAsync(TeamsActivity activity, byte[] raw, int status, CancellationToken ct, string protocolOutcome = null) {
         await CleanupAsync();
         return await ObserveTransaction(async transaction => {
             string key = ActivityKey(activity, raw);
@@ -169,7 +185,7 @@ public sealed partial class TeamsMessageService {
             TeamsMessageOrigin original = (activity.Type is "messageUpdate" or "messageDelete" or "messageReaction") && !string.IsNullOrWhiteSpace(activity.Id) && !string.IsNullOrWhiteSpace(activity.Conversation?.Id)
                 ? await database.Load<TeamsMessageOrigin>().Where(origin => origin.DedupKey == Digest(options.BotAppId, tenantId, activity.Conversation.Id, activity.Id) && origin.RecipientId == recipientId).ExecuteEntityAsync(transaction)
                 : null;
-            return await SaveEvent(activity, raw, status, recipientId, tag, tenantId, transaction, original?.MessageId);
+            return await SaveEvent(activity, raw, status, recipientId, tag, tenantId, transaction, original?.MessageId, protocolOutcome);
         }, ct);
     }
 

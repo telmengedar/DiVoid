@@ -39,7 +39,9 @@ public sealed partial class TeamsMessageService {
         TeamsSend row = await database.Load<TeamsSend>().Where(row => row.Key == key && row.CallerId == callerId).ExecuteEntityAsync();
         if (row == null)
             throw SendError(HttpStatusCode.NotFound, "send-not-found", "No receipt exists for this caller and send ID.");
-        return SendReceipt(row);
+        TeamsSendReceipt receipt = SendReceipt(row);
+        receipt.File = await FileReceiptAsync(callerId, 0, sendId);
+        return receipt;
     }
 
     /// <summary>Claims one immutable request and attempts its native send at most once per understood retry.</summary>
@@ -49,7 +51,10 @@ public sealed partial class TeamsMessageService {
     /// <returns>The confirmed receipt.</returns>
     public async Task<TeamsSendReceipt> SendAsync(long callerId, TeamsSendRequest request, CancellationToken ct) {
         await AuthorizeSendAsync(callerId);
+        if (request?.Format == "file") return await SendFileAsync(callerId, request, ct);
         string hash = ValidateSend(request);
+        if (await LoadFile(callerId, 0, Guid.Parse(request.SendId)) != null)
+            throw SendError(HttpStatusCode.Conflict, "file-conflict", "The UUID identifies a staged file operation.");
         string id = Guid.Parse(request.SendId).ToString("D");
         string key = SendKey(callerId, id);
         ct.ThrowIfCancellationRequested();

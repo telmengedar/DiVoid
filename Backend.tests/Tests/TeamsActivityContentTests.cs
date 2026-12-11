@@ -140,7 +140,7 @@ public class TeamsActivityContentTests {
         using TeamsRoutingFixture fixture = new(database);
         Dictionary<string, object?> activity = TeamsWebhookFixture.Activity();
         activity["type"] = "invoke";
-        activity["name"] = "fileConsent/invoke";
+        activity["name"] = "opaque/control";
         activity.Remove("id");
         activity.Remove("from");
         activity.Remove("conversation");
@@ -148,7 +148,7 @@ public class TeamsActivityContentTests {
         activity["value"] = new Dictionary<string, object> { ["action"] = "accept", ["accessToken"] = "private-proof", ["uploadInfo"] = new Dictionary<string, object> { ["uploadUrl"] = "https://private.invalid/upload" } };
         await Post(fixture, Json.WriteString(activity), HttpStatusCode.NotImplemented);
         Message inbox = await database.Entities.Load<Message>().ExecuteEntityAsync();
-        Assert.That(inbox.Body, Does.Contain("invoke/fileConsent/invoke").And.Contain("501"));
+        Assert.That(inbox.Body, Does.Contain("invoke/opaque/control").And.Contain("501"));
         Assert.That(inbox.Body, Does.Not.Contain("private-proof").And.Not.Contain("private.invalid"));
         TeamsActivityDetails view = await Read(fixture, inbox.Id);
         Assert.That(view.Protocol.Status, Is.EqualTo(501));

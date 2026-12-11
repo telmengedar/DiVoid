@@ -29,11 +29,14 @@ async def _execute(send_id: str, config: DivoidConfig, body: dict[str, Any] | No
         target = body.get("target")
         if not isinstance(target, dict) or set(target) not in ({"conversationId"}, {"userId"}) \
                 or not all(isinstance(value, str) and value.strip() for value in target.values()) \
-                or body.get("format") not in ("markdown", "adaptiveCard"):
+                or body.get("format") not in ("markdown", "adaptiveCard", "file"):
             return {"isError": True, "content": make_error_content("invalid-body", "Supply one nonblank target and a supported format.")}
         if body["format"] == "markdown":
             if not isinstance(body.get("text"), str) or not body["text"].strip() or body.get("card") is not None:
                 return {"isError": True, "content": make_error_content("invalid-body", "Markdown requires text and no card.")}
+        elif body["format"] == "file":
+            if not isinstance(body.get("file"), dict) or any(body.get(k) is not None for k in ("card", "mentions", "threadRootActivityId")):
+                return {"isError": True, "content": make_error_content("invalid-body", "A file requires a staged descriptor and optional description only.")}
         elif not isinstance(body.get("card"), dict) or body.get("text") is not None:
             return {"isError": True, "content": make_error_content("invalid-body", "Adaptive Card requires an object and no text.")}
         body = {"sendId": key, **body}
@@ -76,7 +79,10 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         "with write permission on the server allow-list. Persist a UUIDv4 send_id and exact request before the first "
         "attempt; reuse it for reconciliation. target is exactly {conversationId:...} or {userId:...}. Optional "
         "thread_root_activity_id targets an explicit channel root; omit for a new thread. format is markdown "
-        "(wire extendedmarkdown) with text, or adaptiveCard with card object/version through1.6. Final serialized "
+        "(wire extendedmarkdown) with text, adaptiveCard with card object/version through1.6, or file with "
+        "contained file_path and optional file_name/file_content_type. File sends are personal-only, stage exact bytes "
+        "under the saved UUID, max62586880bytes, and await native consent; no automatic failed/Unknown replay. "
+        "receipt.file distinguishes consent/upload/final acceptance; file Sent requires the final file-info. Final serialized "
         "message ceiling80000UTF8bytes. mentions entries {id,name} must match every literal <at>Name</at> tag "
         "in markdown or card TextBlocks. Sent confirms Connector acceptance, not delivery. Same-key changed "
         "requests conflict. Sending/Unknown must never replay; inspect divoid_get_teams_send. Failed permits "
@@ -84,11 +90,23 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
     ))
     async def divoid_teams_send(send_id: str, target: dict[str, str], format: str, text: str | None = None,
                                card: dict[str, Any] | None = None, mentions: list[dict[str, str]] | None = None,
-                               thread_root_activity_id: str | None = None) -> dict[str, Any]:
+                               thread_root_activity_id: str | None = None, file_path: str | None = None,
+                               file_name: str | None = None, file_content_type: str | None = None) -> dict[str, Any]:
         body: dict[str, Any] = {"target": target, "format": format}
         for name, value in (("text", text), ("card", card), ("mentions", mentions), ("threadRootActivityId", thread_root_activity_id)):
             if value is not None:
                 body[name] = value
+        if format == "file":
+            key = _key(send_id)
+            if key is None or file_path is None or card is not None or mentions is not None or thread_root_activity_id is not None:
+                return {"isError": True, "content": make_error_content("invalid-body", "Files require a saved UUIDv4, file_path and optional description only.")}
+            from .teams_stage_file import stage
+            staged = await stage(f"teams/messages/{key}/file", file_path, file_name, file_content_type)
+            if staged.get("isError"):
+                return staged
+            body["file"] = staged["file"]
+        elif any(value is not None for value in (file_path, file_name, file_content_type)):
+            return {"isError": True, "content": make_error_content("invalid-body", "File arguments require format=file.")}
         return await _execute(send_id, config, body)
 
     @mcp_server.tool(description=(

@@ -1,0 +1,16 @@
+namespace Backend.Models.Teams;
+
+/// <summary>The immutable exact staged-file identity.</summary>
+public class TeamsFileDescriptor {
+    /// <summary>The requested basename.</summary>
+    public string Name { get; set; }
+
+    /// <summary>The supplied MIME type.</summary>
+    public string ContentType { get; set; }
+
+    /// <summary>The measured byte count.</summary>
+    public long Size { get; set; }
+
+    /// <summary>The lowercase SHA256 digest.</summary>
+    public string Sha256 { get; set; }
+}

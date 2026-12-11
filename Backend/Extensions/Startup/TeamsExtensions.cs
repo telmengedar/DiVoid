@@ -97,8 +97,10 @@ public static class TeamsExtensions {
             .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
         services.AddHttpClient("TeamsAttachmentFile", client => client.Timeout = Timeout.InfiniteTimeSpan)
             .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
+        services.AddHttpClient("TeamsFileUpload", client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
         services.AddTransient<TeamsRequestCancellationHandler>();
-        foreach (string name in new[] { "TeamsAttachmentInline", "TeamsAttachmentFile" }) {
+        foreach (string name in new[] { "TeamsAttachmentInline", "TeamsAttachmentFile", "TeamsFileUpload" }) {
             services.Configure<HttpClientFactoryOptions>(name, options => options.HttpMessageHandlerBuilderActions.Add(builder =>
                 builder.AdditionalHandlers.Insert(0, builder.Services.GetRequiredService<TeamsRequestCancellationHandler>())));
             services.AddKeyedSingleton<IHttpService>(name, (provider, _) =>
@@ -304,6 +306,8 @@ public static class TeamsExtensions {
             activity.Properties["divoidUninterpreted"] = true;
         }
         TeamsMessageService service = context.RequestServices.GetRequiredService<TeamsMessageService>();
+        if (typeName == "invoke" && fields.GetValueOrDefault("name") as string == "fileConsent/invoke")
+            return Results.StatusCode(await service.ReceiveFileConsentAsync(activity, body, context.RequestAborted));
         if (activity is ConversationUpdateActivity lifecycle) {
             if (!string.IsNullOrWhiteSpace(activity.Recipient?.Id)) {
                 await service.ObserveLifecycleAsync(lifecycle, context.RequestAborted, body);

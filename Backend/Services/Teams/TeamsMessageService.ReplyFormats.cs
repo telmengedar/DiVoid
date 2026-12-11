@@ -12,6 +12,7 @@ public sealed partial class TeamsMessageService {
     static bool FormattedReply(MessageReplyBody reply) => reply.Format != null || reply.Card != null || reply.Mentions != null;
 
     static string ReplyHash(MessageReplyBody reply) {
+        if (reply.File != null) throw SendError(HttpStatusCode.BadRequest, "invalid-body", "A staged file requires a file UUID operation.");
         string body = reply.Body;
         if (!FormattedReply(reply)) {
             if (string.IsNullOrWhiteSpace(body) || new UTF8Encoding(false, true).GetByteCount(body) > 16 * 1024)

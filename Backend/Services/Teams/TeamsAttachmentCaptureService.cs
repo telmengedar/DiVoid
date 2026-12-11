@@ -242,24 +242,8 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
     }
 
     async Task StoreAsync(TeamsAttachmentCapture row, Stream source, long? declared, string type, CancellationToken ct) {
-        if (declared > MaxBytes) throw new InvalidDataException("size-limit");
-        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] buffer = new byte[ChunkBytes];
-        int filled = 0;
-        int ordinal = 0;
-        long size = 0;
-        while (true) {
-            int read = await source.ReadAsync(buffer.AsMemory(filled, Math.Min(64 * 1024, buffer.Length - filled)), ct);
-            if (read == 0) break;
-            size += read;
-            if (size > MaxBytes) throw new InvalidDataException("size-limit");
-            hash.AppendData(buffer, filled, read);
-            filled += read;
-            if (filled == buffer.Length) { await WriteChunk(row, ordinal++, buffer, ct); filled = 0; }
-        }
-        if (declared.HasValue && size != declared) throw new InvalidDataException("length-mismatch");
-        if (filled > 0) await WriteChunk(row, ordinal++, buffer[..filled], ct);
-        string digest = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        (long size, string digest, int ordinal) = await TeamsPrivateChunkWriter.CopyAsync(source, MaxBytes, declared, null,
+            (index, bytes, token) => WriteChunk(row, index, bytes, token), ct);
         ct.ThrowIfCancellationRequested();
         await MessageService.Transact(database, async transaction => {
             if (!await EntitledAsync(row.MessageId, transaction)) {
