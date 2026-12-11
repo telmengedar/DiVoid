@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ctypes as ct
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -14,15 +15,39 @@ import struct
 import subprocess
 import sys
 import tempfile
+from types import ModuleType
 import unittest
 
 _PACKAGE = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(_PACKAGE / "src"))
-
-from divoid_mcp import paths
-from divoid_mcp import teams_filesystem as filesystem
+_ARTIFACT_FILES = (
+    "tests/native/teams_windows_filesystem_fixture.py",
+    "src/divoid_mcp/errors.py",
+    "src/divoid_mcp/paths.py",
+    "src/divoid_mcp/teams_filesystem.py",
+)
 
 _SCRATCH: Path
+paths: ModuleType
+filesystem: ModuleType
+
+
+def load_pinned_sources() -> dict[str, ModuleType]:
+    """Load the closed source artifact under a private package identity."""
+    namespace = "_divoid_teams_native_fixture"
+    package = ModuleType(namespace)
+    package.__path__ = []
+    sys.modules[namespace] = package
+    loaded = {}
+    for relative in _ARTIFACT_FILES[1:]:
+        source = _PACKAGE / relative
+        name = source.stem
+        qualified = namespace + "." + name
+        specification = importlib.util.spec_from_file_location(qualified, source)
+        module = importlib.util.module_from_spec(specification)
+        sys.modules[qualified] = module
+        specification.loader.exec_module(module)
+        loaded[name] = module
+    return loaded
 
 
 class PrimitiveCases(unittest.TestCase):
@@ -210,12 +235,33 @@ class SafeResult(unittest.TestResult):
 def main() -> int:
     """Run only synthetic offline primitive checks and remove owned scratch files."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scratch", required=True)
+    parser.add_argument("--scratch")
+    parser.add_argument("--check-artifact", action="store_true")
     arguments = parser.parse_args()
+    for relative in _ARTIFACT_FILES:
+        if not (_PACKAGE / relative).is_file():
+            print(json.dumps({"result": "UNVERIFIED", "reason": "pinned_artifact_incomplete",
+                              "missing": relative}))
+            return 2
+    global paths, filesystem
+    try:
+        loaded = load_pinned_sources()
+    except Exception as error:
+        print(json.dumps({"result": "UNVERIFIED", "reason": "pinned_artifact_load_failed",
+                          "exception_type": type(error).__name__}))
+        return 2
+    paths, filesystem = loaded["paths"], loaded["teams_filesystem"]
     print(json.dumps({"os": platform.system(), "release": platform.release(),
         "python": platform.python_version(), "primitive_only": True,
+        "artifact_sha256": {relative: hashlib.sha256((_PACKAGE / relative).read_bytes()).hexdigest()
+                            for relative in _ARTIFACT_FILES},
         "module_sha256": hashlib.sha256(Path(filesystem.__file__).read_bytes()).hexdigest(),
         "fixture_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}))
+    if arguments.check_artifact:
+        print(json.dumps({"result": "PASS", "artifact_only": True, "native_cases_executed": 0}))
+        return 0
+    if not arguments.scratch:
+        parser.error("--scratch is required unless --check-artifact is used")
     if os.name != "nt":
         print(json.dumps({"result": "UNVERIFIED", "reason": "native Windows required"}))
         return 2
