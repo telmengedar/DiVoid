@@ -8,6 +8,7 @@ import ctypes as ct
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 from pathlib import Path
 import platform
@@ -32,6 +33,10 @@ _ARTIFACT_FILES = (
     "src/divoid_mcp/inbox_sse.py",
     "src/divoid_mcp/http_client.py",
     "src/divoid_mcp/tools/teams_download_attachment.py",
+    "src/divoid_mcp/tools/teams_stage_file.py",
+    "src/divoid_mcp/tools/teams_send.py",
+    "src/divoid_mcp/tools/message_reply.py",
+    "tests/native/teams_windows_stage_fixture.py",
 )
 
 _SCRATCH: Path
@@ -86,7 +91,8 @@ def load_pinned_sources() -> dict[str, ModuleType]:
     loaded = {}
     for relative in _ARTIFACT_FILES[1:]:
         source = _PACKAGE / relative
-        name = relative.removeprefix("src/divoid_mcp/").removesuffix(".py").replace("/", ".")
+        name = (relative.removeprefix("src/divoid_mcp/").removesuffix(".py").replace("/", ".")
+                if relative.startswith("src/divoid_mcp/") else "native_stage_fixture")
         if "." in name:
             parent_name = name.rsplit(".", 1)[0]
             parent_qualified = namespace + "." + parent_name
@@ -625,6 +631,7 @@ def main() -> int:
     parser.add_argument("--scratch")
     parser.add_argument("--check-artifact", action="store_true")
     parser.add_argument("--portable-download-check", action="store_true")
+    parser.add_argument("--portable-tools-check", action="store_true")
     arguments = parser.parse_args()
     for relative in _ARTIFACT_FILES:
         if not (_PACKAGE / relative).is_file():
@@ -643,6 +650,7 @@ def main() -> int:
                                              loaded["http_client"], loaded["config"])
     print(json.dumps({"os": platform.system(), "release": platform.release(),
         "python": platform.python_version(), "includes_registered_download_cases": True,
+        "includes_registered_stage_cases": True,
         "artifact_sha256": {relative: hashlib.sha256((_PACKAGE / relative).read_bytes()).hexdigest()
                             for relative in _ARTIFACT_FILES},
         "module_sha256": hashlib.sha256(Path(filesystem.__file__).read_bytes()).hexdigest(),
@@ -652,7 +660,7 @@ def main() -> int:
         return 0
     if not arguments.scratch:
         parser.error("--scratch is required unless --check-artifact is used")
-    if os.name != "nt" and not arguments.portable_download_check:
+    if os.name != "nt" and not (arguments.portable_download_check or arguments.portable_tools_check):
         print(json.dumps({"result": "UNVERIFIED", "reason": "native Windows required"}))
         return 2
     global _SCRATCH
@@ -660,26 +668,38 @@ def main() -> int:
     existed = _SCRATCH.exists()
     _SCRATCH.mkdir(parents=False, exist_ok=True)
     result = SafeResult()
+    previous_log_threshold = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
     try:
         with warnings.catch_warnings(record=True) as captured:
-            if arguments.portable_download_check:
+            stage_cases = loaded["native_stage_fixture"].install_stage_cases(loaded, _SCRATCH)
+            if arguments.portable_download_check or arguments.portable_tools_check:
                 suite = unittest.TestSuite(DownloadCases(name) for name in (
                     "test_windows_download_success_and_existing_replace",
                     "test_windows_pending_unavailable_and_http_errors_never_create_parents",
                     "test_windows_download_failure_cleanup"))
+                if arguments.portable_tools_check:
+                    suite.addTests(stage_cases(name) for name in (
+                        "test_windows_stage_same_handle_hash_rewind",
+                        "test_windows_stage_reply_preserves_saved_uuid",
+                        "test_windows_stage_mutation_fingerprint",
+                        "test_windows_stage_sensitive_and_outside_refused",
+                        "test_windows_stage_cancellation_releases_source_and_ancestors"))
             else:
                 suite = unittest.TestSuite([
                     unittest.defaultTestLoader.loadTestsFromTestCase(PrimitiveCases),
-                    unittest.defaultTestLoader.loadTestsFromTestCase(DownloadCases)])
+                    unittest.defaultTestLoader.loadTestsFromTestCase(DownloadCases),
+                    unittest.defaultTestLoader.loadTestsFromTestCase(stage_cases)])
             suite.run(result)
             print(json.dumps({"warning_categories": sorted({type(warning.message).__name__
                                                            for warning in captured})}))
     finally:
+        logging.disable(previous_log_threshold)
         if not existed:
             _SCRATCH.rmdir()
     print(json.dumps({"executed": result.testsRun, "failures": len(result.failures),
         "errors": len(result.errors), "skips": len(result.skipped),
-        "scope": "portable-download" if arguments.portable_download_check else "native-download"}))
+        "scope": "portable-tools" if arguments.portable_tools_check else "portable-download" if arguments.portable_download_check else "native-download-stage"}))
     return 0 if result.wasSuccessful() else 1
 
 

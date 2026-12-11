@@ -234,3 +234,83 @@ async def test_missing_shared_source_dependency_is_explicit_without_open_or_http
     monkeypatch.delattr(teams_filesystem, "open_source", raising=False)
     result = await stage("teams/messages/key/file", str(tmp_path / "missing.md"), None, None)
     assert result["isError"] and "file-platform-unavailable" in str(result["content"])
+
+
+@respx.mock
+async def test_concurrent_explicit_uuids_keep_independent_same_handle_streams(server, tmp_path, monkeypatch):
+    import asyncio
+    from contextlib import contextmanager
+    from divoid_mcp import teams_filesystem
+    source = tmp_path / "file.md"; source.write_bytes(b"same exact file\x00\xff")
+    original_open = teams_filesystem.open_source
+    opened = []
+    ready = asyncio.Event()
+    count = 0
+
+    @contextmanager
+    def observed_open(path, roots, gate):
+        with original_open(path, roots, gate) as stream:
+            opened.append(stream)
+            yield stream
+
+    monkeypatch.setattr(teams_filesystem, "open_source", observed_open)
+    keys = [str(uuid4()), str(uuid4())]
+    descriptor = {"name": source.name, "contentType": "text/markdown", "size": source.stat().st_size,
+                  "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
+
+    async def accepted(request):
+        nonlocal count
+        count += 1
+        if count == 2:
+            assert len(opened) == 2 and all(not stream.closed for stream in opened)
+            ready.set()
+        await asyncio.wait_for(ready.wait(), 5)
+        return httpx.Response(200, json={**descriptor, "stage": "ready"})
+
+    for key in keys:
+        respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(side_effect=accepted)
+    sent = respx.post("http://divoid.test/teams/messages").mock(return_value=httpx.Response(200, json={"state": "pending"}))
+    results = await asyncio.gather(*(server._tool_manager.call_tool("divoid_teams_send", {
+        "send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source),
+    }) for key in keys))
+    assert all(result["state"] == "pending" for result in results)
+    assert len(opened) == 2 and opened[0] is not opened[1] and all(stream.closed for stream in opened)
+    assert {json.loads(call.request.content)["sendId"] for call in sent.calls} == set(keys)
+
+
+@respx.mock
+async def test_cancelled_transport_releases_actual_source_without_send(server, tmp_path, monkeypatch):
+    import asyncio
+    from contextlib import contextmanager
+    from divoid_mcp import teams_filesystem
+    source = tmp_path / "file.md"; source.write_bytes(b"private cancellation bytes")
+    original_open = teams_filesystem.open_source
+    opened = []
+    entered = asyncio.Event()
+
+    @contextmanager
+    def observed_open(path, roots, gate):
+        with original_open(path, roots, gate) as stream:
+            opened.append(stream)
+            yield stream
+
+    monkeypatch.setattr(teams_filesystem, "open_source", observed_open)
+    key = str(uuid4())
+
+    async def held(request):
+        entered.set()
+        await asyncio.Event().wait()
+
+    respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(side_effect=held)
+    task = asyncio.create_task(server._tool_manager.call_tool("divoid_teams_send", {
+        "send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source),
+    }))
+    await asyncio.wait_for(entered.wait(), 5)
+    assert len(opened) == 1 and not opened[0].closed
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert opened[0].closed
+    assert not any(call.request.method == "POST" for call in respx.calls)
+    with source.open("r+b") as writer:
+        writer.write(b"released")

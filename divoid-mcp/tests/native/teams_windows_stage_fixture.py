@@ -37,6 +37,16 @@ def install_stage_cases(loaded: dict[str, ModuleType], scratch: Path) -> type[un
     paths = loaded["paths"]
     http = loaded["http_client"]
 
+    class ResponseBytes(httpx.AsyncByteStream):
+        """Leave the synthetic response unread until the production streaming consumer reads it."""
+
+        def __init__(self, value):
+            self.value = json.dumps(value).encode()
+
+        async def __aiter__(self):
+            yield self.value
+
+
     class WindowsStageCases(unittest.IsolatedAsyncioTestCase):
         """Registered native operations with synthetic local files and an in-memory HTTP transport."""
 
@@ -73,7 +83,8 @@ def install_stage_cases(loaded: dict[str, ModuleType], scratch: Path) -> type[un
                     self.descriptor = descriptor
                     if self.on_put is not None:
                         await self.on_put()
-                    return httpx.Response(200, json={**descriptor, "stage": "ready"})
+                    return httpx.Response(200, stream=ResponseBytes({**descriptor, "stage": "ready"}),
+                        headers={"Content-Type": "application/json"})
                 self.assertEqual(request.method, "POST")
                 payload = json.loads(body)
                 self.assertEqual(payload["file"], self.descriptor)
