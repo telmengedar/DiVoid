@@ -112,9 +112,9 @@ Public reachability, TLS/proxy setup, tenant installation and real Teams deliver
 
 ### Retained Teams content and attachment bytes
 
-Retained byte downloads and personal file-send support remain Draft work. Only the bounded seven-case
-Windows primitive checkpoint is qualified; full registered Windows download/staging qualification is
-pending. Source support is not Ready status, installed adoption or actual provider delivery.
+The retained-download and related personal-file increments remain Draft until review and Ready
+publication. The bounded local-NTFS qualification below does not establish installed adoption or
+actual provider delivery.
 
 The original enabled recipient can read the safe, untrusted activity view at
 `GET /api/messages/{messageId}/teams/activity` and one native zero-based attachment descriptor at
@@ -136,5 +136,7 @@ unsupported volumes and reparse paths are not supported. Private temporary-file 
 Windows handle sharing are additional boundaries, not a relaxation of root authorization. The resolved
 success path belongs to the MCP host; no bytes are executed, unpacked or converted. See
 [`divoid-mcp/README.md`](divoid-mcp/README.md#retained-teams-attachments) for status, platform and
-refusal details. Windows primitives have bounded qualification; full registered Windows tool results,
-installed adoption and actual provider download behavior remain separately unverified.
+refusal details. Registered download/staging was exercised offline on Windows 11/Python 3.14.2,
+64-bit local NTFS: 25 planned cases, 24 passed, no failures/errors, one file-symlink case unverified
+because creation privilege was unavailable. This qualifies the tested synthetic local-NTFS scope,
+not every filesystem, privileged file-link behavior, installed adoption or live Teams/provider delivery.

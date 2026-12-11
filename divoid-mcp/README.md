@@ -164,10 +164,13 @@ destination before publication and remove only the attempt's unpublished tempora
 parents are created only when writing a verified HTTP-200 response starts, not for 202/409 metadata.
 Do not treat an error, package version or descriptor as local file success.
 
-Windows primitive qualification has passed its bounded seven-case fixture. Full registered Windows
-download/staging qualification is still pending; the shared implementation is not an installed or
-provider-qualified capability. Use the reviewed source and actual platform results when assessing
-adoption.
+Registered download and staging were exercised with pinned sources and synthetic HTTP on Windows 11,
+Python 3.14.2, 64-bit local NTFS: **25 planned cases, 24 passed, 0 failures, 0 errors, 1 unverified**.
+The file-symlink refusal case could not run because symlink creation lacked privilege (WinError 1314);
+it is not a pass. The 8.3-alias and competing parent/write/reparse branches did run. This qualifies
+the tested local-NTFS scope, not every volume or privileged file-link population. Nothing was installed
+or restarted; live Teams/provider behavior remains unverified. These source increments remain Draft
+until review and Ready publication; a test result does not activate an installed MCP server.
 
 ## Prerequisites
 
@@ -244,8 +247,8 @@ stage one contained, non-sensitive local file and then initiate native personal 
 uses the shared contained-source boundary: POSIX no-follow descriptors or retained, verified local-NTFS
 Windows handles. Both passes hash the same stream and verify its fingerprint; uploads also verify the
 streamed SHA256 and length before initiating the JSON operation. Unsupported filesystems return
-`file-platform-unavailable`. Expanded registered Windows download/staging qualification remains pending;
-source support and Linux checks alone do not establish native Windows acceptance. Optional
+`file-platform-unavailable`. The bounded registered local-NTFS qualification and its file-symlink limit
+are described above; installed adoption and live provider acceptance remain separate. Optional
 `file_name` and `file_content_type` override the basename and MIME fallback; optional text/body is a plain
 purpose. File arguments cannot be combined with cards, mentions or channel thread roots. Singular legacy
 replies do not send files. Bytes stream as binary, never as base64 tool text, and are not converted or executed.
