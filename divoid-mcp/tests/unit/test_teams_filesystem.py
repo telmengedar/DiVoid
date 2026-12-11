@@ -3,6 +3,8 @@
 import hashlib
 import os
 import stat
+import ntpath
+from types import SimpleNamespace
 
 import pytest
 
@@ -78,3 +80,37 @@ def test_posix_output_private_atomic_and_baseexception_cleanup(root):
                 raise KeyboardInterrupt()
     assert destination.read_bytes() == b"\x00\xffpublished"
     assert list(destination.parent.iterdir()) == [destination]
+
+
+@pytest.mark.parametrize("roots,target", [
+    ((r"C:\Allowed",), r"c:\ALLOWED"),
+    ((r"C:\Allowed", r"C:\Other"), r"C:\Allowed"),
+    ((r"C:\Allowed", r"C:\Allowed\Nested"), r"C:\Allowed\Nested"),
+])
+def test_windows_dispatch_refuses_any_configured_root_before_native_boundary(monkeypatch, roots, target):
+    platform = SimpleNamespace(**vars(os))
+    platform.name = "nt"
+    monkeypatch.setattr(filesystem, "os", platform)
+    native_calls = []
+
+    def native_boundary():
+        native_calls.append(True)
+        raise AssertionError("root file target must be refused before native handles")
+
+    monkeypatch.setattr(filesystem, "_WindowsApi", native_boundary)
+    with pytest.raises(ValueError):
+        filesystem.prepare_destination(target, roots, ntpath.normpath)
+    assert native_calls == []
+
+
+def test_direct_posix_parent_refuses_root_before_opening_any_directory(root, monkeypatch):
+    opened = []
+
+    def observe_open(*arguments, **keywords):
+        opened.append(True)
+        raise AssertionError("root file geometry must be rejected before opening its parent")
+
+    monkeypatch.setattr(filesystem.os, "open", observe_open)
+    with pytest.raises(ValueError):
+        filesystem._posix_parent(str(root), paths.roots(), True)
+    assert opened == []

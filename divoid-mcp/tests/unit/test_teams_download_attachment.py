@@ -52,6 +52,61 @@ async def test_registered_binary_download_atomically_replaces_existing_file(serv
     assert payload[:10].hex() not in str(result)
 
 
+@pytest.mark.parametrize("configuration", ["sole", "multiple", "nested"])
+@pytest.mark.parametrize("spelling", ["exact", "dot", "alias"])
+@respx.mock
+async def test_registered_root_directory_target_refused_before_http_or_temporary(server, tmp_path, configuration, spelling):
+    arena = tmp_path / "arena"
+    arena.mkdir()
+    root = arena / "allowed"
+    root.mkdir()
+    roots = [root]
+    if configuration == "multiple":
+        other = arena / "other"
+        other.mkdir()
+        roots.append(other)
+    elif configuration == "nested":
+        nested = root / "nested"
+        nested.mkdir()
+        roots.append(nested)
+        root = nested
+    paths.init({"DIVOID_MCP_FILE_ROOT": os.pathsep.join(map(str, roots))})
+    sentinel = arena / "sentinel.bin"
+    sentinel.write_bytes(b"outside unchanged")
+    target = str(root)
+    if spelling == "dot":
+        target += os.sep + "."
+    elif spelling == "alias":
+        alias = arena / "alias"
+        alias.symlink_to(root, target_is_directory=True)
+        target = str(alias)
+    payload = b"X" * 262_144
+    observations = []
+
+    class Observed(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield payload[:65_536]
+            yield payload[65_536:131_072]
+            attempts = list(arena.rglob(".divoid-attachment-*"))
+            outside = [path for path in attempts if not any(path.is_relative_to(base) for base in roots)]
+            observations.append({"outside_count": len(outside),
+                                 "outside_bytes": sum(path.stat().st_size for path in outside)})
+            yield payload[131_072:]
+
+    reply = response(payload)
+    reply.stream = Observed()
+    route = respx.get(_URL).mock(return_value=reply)
+    result = await server._tool_manager.call_tool("divoid_teams_download_attachment",
+        {"message_id": 7, "index": 2, "path": target})
+    assert result["isError"]
+    assert observations == []
+    assert not respx.calls
+    assert route.call_count == 0
+    assert root.is_dir()
+    assert sentinel.read_bytes() == b"outside unchanged"
+    assert not list(arena.rglob(".divoid-attachment-*"))
+
+
 @pytest.mark.parametrize("headers", [
     {"content-length": "999"}, {"content-length": "1"}, {"content-length": "100000001"},
     {"content-length": "-1"}, {"content-length": "oops"}, {"x-content-sha256": "0" * 64},
