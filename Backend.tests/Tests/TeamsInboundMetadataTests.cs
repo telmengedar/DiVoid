@@ -158,14 +158,14 @@ public class TeamsInboundMetadataTests {
         original["from"] = new Dictionary<string, object> { ["id"] = "changed-sender", ["name"] = "Changed" };
         original["text"] = "changed body";
         await Post(fixture, original);
-        Assert.That(await Count<Message>(database), Is.EqualTo(1));
+        Assert.That(await Count<Message>(database), Is.EqualTo(3));
         Assert.That(await Count<TeamsMessageOrigin>(database), Is.EqualTo(1));
-        Assert.That((await database.Entities.Load<Message>().ExecuteEntityAsync()).TeamsMetadata, Is.EqualTo(first.TeamsMetadata));
+        Assert.That((await database.Entities.Load<Message>().Where(row => row.Id == first.Id).ExecuteEntityAsync()).TeamsMetadata, Is.EqualTo(first.TeamsMetadata));
         Assert.That((await database.Entities.Load<TeamsTarget>().ExecuteEntityAsync()).Installed, Is.False);
         Assert.That(await Count<TeamsPerson>(database), Is.EqualTo(1));
     }
 
-    /// <summary>Checks no-text observations survive host recreation and inbox deletion without fabricating a message.</summary>
+    /// <summary>Checks attachment-only inbox and registry observations survive host recreation.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test]
     [Parallelizable]
@@ -184,7 +184,7 @@ public class TeamsInboundMetadataTests {
             activity["entities"] = new[] { new Dictionary<string, object> { ["type"] = "mention", ["mentioned"] = new Dictionary<string, object> { ["id"] = "sender-1" }, ["text"] = "mention" } };
             activity["attachments"] = new[] { new Dictionary<string, object> { ["contentType"] = "image/png" } };
             await Post(fixture, activity);
-            Assert.That(await Count<Message>(database), Is.Zero);
+            Assert.That(await Count<Message>(database), Is.EqualTo(1));
             Assert.That(await Count<TeamsTarget>(database), Is.EqualTo(1));
             Assert.That(await Count<TeamsPerson>(database), Is.EqualTo(1));
             Assert.That(fixture.Host.Connector.Methods, Is.Empty);
@@ -235,7 +235,7 @@ public class TeamsInboundMetadataTests {
         known = await Targets(database);
         Assert.That(known.Single(row => row.ConversationId == "c1").Installed, Is.True);
         Assert.That(known.Single(row => row.ConversationId == "c2").Installed, Is.False);
-        Assert.That(await Count<Message>(database), Is.EqualTo(2));
+        Assert.That(await Count<Message>(database), Is.EqualTo(6));
         Assert.That(fixture.Host.Connector.Methods, Is.Empty);
     }
 
@@ -261,7 +261,7 @@ public class TeamsInboundMetadataTests {
         Data(lifecycle)["team"] = new Dictionary<string, object> { ["id"] = "team-1", ["name"] = "new label" };
         await Post(fixture, lifecycle);
         Assert.That((await Targets(database)).Single().TeamName, Is.EqualTo("new label"));
-        Assert.That(await Count<Message>(database), Is.Zero);
+        Assert.That(await Count<Message>(database), Is.EqualTo(2));
     }
 
     /// <summary>Checks pages remain scoped, deterministic and privately projected across a changed binding.</summary>

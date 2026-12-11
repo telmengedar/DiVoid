@@ -235,17 +235,34 @@ public static class TeamsExtensions {
         if (body == null)
             return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
         TeamsActivity activity;
-        CoreActivity received;
+        Dictionary<string, object> fields;
+        string typeName;
         try {
             string json = new UTF8Encoding(false, true).GetString(body);
-            received = CoreActivity.FromJsonString(json);
-            Dictionary<string, object> fields = Json.Read<Dictionary<string, object>>(json);
-            if (fields == null || !fields.TryGetValue("type", out object type) ||
-                type is not string text || string.IsNullOrWhiteSpace(text))
+            int depth = 0;
+            bool quoted = false;
+            bool escaped = false;
+            foreach (char character in json) {
+                if (escaped) { escaped = false; continue; }
+                if (quoted && character == '\\') { escaped = true; continue; }
+                if (character == '"') quoted = !quoted;
+                if (!quoted && character is '{' or '[' && ++depth > 64)
+                    return Results.BadRequest();
+                if (!quoted && character is '}' or ']') --depth;
+            }
+            fields = Json.Read<Dictionary<string, object>>(json);
+            if (fields == null || !fields.TryGetValue("type", out object type) || type is not string text || string.IsNullOrWhiteSpace(text))
                 return Results.BadRequest();
-            activity = TeamsActivity.FromActivity(received);
-            if (string.IsNullOrWhiteSpace(activity.Id))
-                return Results.BadRequest();
+            typeName = text;
+            Dictionary<string, object> envelope = new() { ["type"] = "event" };
+            foreach (string field in new[] { "channelId", "serviceUrl" })
+                envelope[field] = fields.GetValueOrDefault(field);
+            if (fields.GetValueOrDefault("channelData") is Dictionary<string, object> channelData)
+                envelope["channelData"] = new Dictionary<string, object> { ["tenant"] = channelData.GetValueOrDefault("tenant") };
+            if (fields.GetValueOrDefault("conversation") is Dictionary<string, object> conversation)
+                envelope["conversation"] = new Dictionary<string, object> { ["tenantId"] = conversation.GetValueOrDefault("tenantId") };
+            activity = TeamsActivity.FromActivity(CoreActivity.FromJsonString(Json.WriteString(envelope)));
+            activity.Type = typeName;
         } catch (Exception exception) when (exception is JsonException or FormatException or ArgumentException or InvalidOperationException) {
             return Results.BadRequest();
         }
@@ -263,21 +280,26 @@ public static class TeamsExtensions {
             !string.IsNullOrEmpty(serviceUrl.Fragment) || claims.Length == 0 ||
             claims.Any(claim => string.IsNullOrWhiteSpace(claim) || claim != serviceUrl.OriginalString))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
-        if (activity.Type == "invoke")
-            return Results.StatusCode(StatusCodes.Status501NotImplemented);
+        try {
+            activity = TeamsActivity.FromActivity(CoreActivity.FromJsonString(new UTF8Encoding(false, true).GetString(body)));
+            activity.Properties.Remove("divoidUninterpreted");
+        } catch (Exception exception) when (exception is JsonException or FormatException or ArgumentException or InvalidOperationException) {
+            activity.Properties["divoidUninterpreted"] = true;
+        }
         TeamsMessageService service = context.RequestServices.GetRequiredService<TeamsMessageService>();
         if (activity is ConversationUpdateActivity lifecycle) {
-            if (string.IsNullOrWhiteSpace(activity.Recipient?.Id))
-                return Results.BadRequest();
-            await service.ObserveLifecycleAsync(lifecycle, context.RequestAborted);
-            return Results.Ok();
+            if (!string.IsNullOrWhiteSpace(activity.Recipient?.Id)) {
+                await service.ObserveLifecycleAsync(lifecycle, context.RequestAborted, body);
+                return Results.Ok();
+            }
         }
-        if (activity is not MessageActivity message)
-            return Results.Ok();
-        if (string.IsNullOrWhiteSpace(activity.Conversation?.Id) || string.IsNullOrWhiteSpace(activity.From?.Id) ||
-            string.IsNullOrWhiteSpace(activity.Recipient?.Id))
-            return Results.BadRequest();
-        await service.ReceiveAsync(message, context.RequestAborted);
-        return Results.Ok();
+        if (activity.Type == "message" && activity is MessageActivity message &&
+            !string.IsNullOrWhiteSpace(activity.Id) && !string.IsNullOrWhiteSpace(activity.Conversation?.Id) &&
+            !string.IsNullOrWhiteSpace(activity.From?.Id) && !string.IsNullOrWhiteSpace(activity.Recipient?.Id) &&
+            activity.From.Id != activity.Recipient.Id && activity.From.BotId != context.RequestServices.GetRequiredService<TeamsRoutingOptions>().BotAppId)
+            await service.ReceiveAsync(message, context.RequestAborted, body);
+        else
+            await service.ObserveActivityAsync(activity, body, activity.Type == "invoke" ? 501 : 200, context.RequestAborted);
+        return Results.StatusCode(activity.Type == "invoke" ? StatusCodes.Status501NotImplemented : StatusCodes.Status200OK);
     }
 }

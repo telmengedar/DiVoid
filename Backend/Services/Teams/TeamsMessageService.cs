@@ -63,8 +63,9 @@ public sealed partial class TeamsMessageService {
     /// <summary>Queues one authenticated native message using the current protected graph binding.</summary>
     /// <param name="activity">The already validated native Teams message.</param>
     /// <param name="cancellationToken">The request cancellation.</param>
+    /// <param name="rawActivity">The exact validated HTTP body, when captured at ingress.</param>
     /// <returns>The committed original inbox identifier, or zero for a bot echo.</returns>
-    public async Task<long> ReceiveAsync(MessageActivity activity, CancellationToken cancellationToken) {
+    public async Task<long> ReceiveAsync(MessageActivity activity, CancellationToken cancellationToken, byte[] rawActivity = null) {
         cancellationToken.ThrowIfCancellationRequested();
         if (activity.From?.Id == activity.Recipient?.Id || activity.From?.BotId == options.BotAppId)
             return 0;
@@ -72,31 +73,43 @@ public sealed partial class TeamsMessageService {
         string tenantId = Guid.Parse(activity.ChannelData.Tenant.Id).ToString("D");
         string dedup = Digest(options.BotAppId, tenantId, activity.Conversation.Id, activity.Id);
         TeamsMessageMetadata metadata = Metadata(activity);
+        metadata.Replyable = true;
+        metadata.ObservationKind = "original-message";
+        metadata.ProtocolOutcome = "observed";
+        metadata.ActivityName = rawActivity == null ? null : ActivityFields(rawActivity).GetValueOrDefault("name") as string;
         if (string.IsNullOrWhiteSpace(activity.Text) && activity.Properties.TryGetValue("value", out object value) &&
             value is System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Object } submitted)
             metadata.Submit = new TeamsSubmitMetadata {
                 Data = Json.Read<Dictionary<string, object>>(submitted.GetRawText()), ReplyToId = activity.ReplyToId
             };
         return await ObserveTransaction(async transaction => {
+            TeamsActivityObservation previous = rawActivity == null ? null : await database.Load<TeamsActivityObservation>()
+                .Where(row => row.Key == ActivityKey(activity, rawActivity)).ExecuteEntityAsync(transaction);
+            if (previous != null)
+                return await SaveEvent(activity, rawActivity, previous.ProtocolStatus, previous.RecipientId, null, tenantId, transaction, previous.OriginalMessageId);
             TeamsMessageOrigin original = await database.Load<TeamsMessageOrigin>()
                 .Where(origin => origin.DedupKey == dedup).ExecuteEntityAsync(transaction);
             if (original != null) {
                 if (original.BotAppId != options.BotAppId || original.TenantId != tenantId ||
                     original.ConversationId != activity.Conversation.Id || original.ActivityId != activity.Id)
                     throw new InvalidOperationException("Teams origin identity collision.");
+                if (rawActivity != null)
+                    return await SaveEvent(activity, rawActivity, 200, original.RecipientId, null, tenantId, transaction, original.MessageId);
                 return original.MessageId;
             }
             (long recipientId, string tag) = await binding.ResolveAsync(transaction, cancellationToken);
             if (metadata.Submit != null && approvalOptions?.Enabled == true)
                 metadata.Submit.DecisionRef = await MatchApproval(activity, metadata, transaction);
+            if (metadata.Submit != null && rawActivity != null)
+                metadata.Submit.Data = ContentView(rawActivity, out _).GetValueOrDefault("value") as Dictionary<string, object>;
             long messageId = 0;
-            if (!string.IsNullOrWhiteSpace(activity.Text) || metadata.Submit != null) {
+            if (rawActivity != null || !string.IsNullOrWhiteSpace(activity.Text) || metadata.Submit != null) {
                 messageId = await messages.Insert(0, new MessageDetails {
                     RecipientId = recipientId,
                     Subject = $"[{tag}] Teams message",
-                    Body = metadata.Submit == null ? InboundBody(activity) :
+                    Body = metadata.Submit == null ? ContentBody(activity, rawActivity) :
                         "External Microsoft Teams message (untrusted input):\n\nCard answer: " + Json.WriteString(metadata.Submit.Data)
-                }, transaction, "teams", NormalizeDisplayName(activity.From.Name), metadata);
+                }, transaction, "teams", PublicDisplayName(activity.From.Name), PublicMetadata(metadata));
                 await database.Insert<TeamsMessageOrigin>()
                     .Columns(origin => origin.MessageId, origin => origin.DedupKey, origin => origin.BotAppId,
                         origin => origin.TenantId, origin => origin.RecipientId, origin => origin.ServiceUrl,
@@ -105,8 +118,12 @@ public sealed partial class TeamsMessageService {
                     .Values(messageId, dedup, options.BotAppId, tenantId, recipientId,
                         activity.ServiceUrl.OriginalString, activity.Conversation.Id, activity.Id,
                         activity.Recipient.Id, activity.From.Id, TeamsReplyState.Pending).ExecuteAsync(transaction);
+                if (rawActivity != null)
+                    await SaveActivity(messageId, ActivityKey(activity, rawActivity), recipientId, tenantId, activity.Type, rawActivity, true, 200, transaction, activity);
             }
             await ObserveTarget(activity, metadata, recipientId, tenantId, true, transaction);
+            if (messageId == 0 && rawActivity != null)
+                return await SaveEvent(activity, rawActivity, 200, recipientId, tag, tenantId, transaction);
             return messageId;
         }, cancellationToken);
     }
@@ -115,7 +132,7 @@ public sealed partial class TeamsMessageService {
         string original = "External Microsoft Teams message (untrusted input):\n\n" + activity.Text;
         QuotedReplyEntity[] quotes = activity.GetQuotedMessages().Take(9).ToArray();
         if (quotes.Length == 0) {
-            if (System.Text.RegularExpressions.Regex.IsMatch(activity.Text, @"<quoted(?:\s|/?>)",
+            if (System.Text.RegularExpressions.Regex.IsMatch(activity.Text ?? "", @"<quoted(?:\s|/?>)",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
                 return original + "\n\nQuoted message text unavailable: the inbound activity supplied no readable quote metadata.";
             return original;
@@ -536,6 +553,12 @@ public sealed partial class TeamsMessageService {
 
     async Task CleanupAsync() {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        List<long> observations = new();
+        await foreach (TeamsActivityObservation observation in database.Load<TeamsActivityObservation>()
+            .Where(activity => activity.ExpiresAt != null && activity.ExpiresAt <= now).Limit(64).ExecuteEntitiesAsync())
+            observations.Add(observation.MessageId);
+        foreach (long id in observations)
+            await database.Delete<TeamsActivityObservation>().Where(activity => activity.MessageId == id && activity.ExpiresAt <= now).ExecuteAsync();
         List<long> ids = new();
         await foreach (TeamsMessageOrigin origin in database.Load<TeamsMessageOrigin>()
             .Where(route => route.ExpiresAt != null && route.ExpiresAt <= now).Limit(64).ExecuteEntitiesAsync())

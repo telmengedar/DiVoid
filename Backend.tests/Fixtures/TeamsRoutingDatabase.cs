@@ -84,6 +84,7 @@ public sealed class TeamsRoutingDatabase : IDisposable {
                 await schemas.CreateOrUpdateSchema<ApiKey>(migration);
                 await schemas.CreateOrUpdateSchema<Message>(migration);
                 await schemas.CreateOrUpdateSchema<TeamsMessageOrigin>(migration);
+                await schemas.CreateOrUpdateSchema<TeamsActivityObservation>(migration);
                 await schemas.CreateOrUpdateSchema<TeamsMessageReply>(migration);
                 await schemas.CreateOrUpdateSchema<TeamsTarget>(migration);
                 await schemas.CreateOrUpdateSchema<TeamsPerson>(migration);

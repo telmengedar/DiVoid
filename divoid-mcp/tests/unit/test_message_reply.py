@@ -233,7 +233,7 @@ async def test_production_schema_keeps_reply_selectors_and_adds_teams_readers():
     from divoid_mcp.server import _create_server
     production = _create_server(DivoidConfig(base_url="http://divoid.test", api_key="dummy", source="env"))
     tools = await production.list_tools()
-    assert len(tools) == 31
+    assert len(tools) == 33
     assert {"divoid_teams_targets", "divoid_teams_people"} <= {tool.name for tool in tools}
     replies = {tool.name: tool for tool in tools if "reply" in tool.name}
     assert set(replies) == {"divoid_reply_message", "divoid_get_message_reply"}

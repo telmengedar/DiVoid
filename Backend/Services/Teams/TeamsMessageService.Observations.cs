@@ -42,6 +42,7 @@ public sealed partial class TeamsMessageService {
 
     static TeamsMessageMetadata Metadata(TeamsActivity activity) {
         TeamsMessageMetadata result = new() {
+            ActivityType = activity.Type,
             ConversationType = activity.Conversation?.ConversationType?.ToString(),
             ConversationId = activity.Conversation?.Id,
             ActivityId = activity.Id,
@@ -55,8 +56,8 @@ public sealed partial class TeamsMessageService {
                 return new TeamsMentionMetadata { Id = account?.Id, AadObjectId = account?.AadObjectId,
                     Name = account?.Name, Text = mention.Text };
             }).ToArray(),
-            Attachments = (activity as MessageActivity)?.Attachments?.Select(attachment => new TeamsAttachmentMetadata {
-                ContentType = attachment.ContentType, Name = attachment.Name
+            Attachments = (activity as MessageActivity)?.Attachments?.Select((attachment, index) => new TeamsAttachmentMetadata {
+                Index = index, Availability = "not-captured", ContentType = attachment.ContentType, Name = attachment.Name
             }).ToArray()
         };
 #pragma warning disable ExperimentalTeamsThreading
@@ -69,10 +70,17 @@ public sealed partial class TeamsMessageService {
     /// <summary>Observes authenticated bot membership and supplied lifecycle labels without creating inbox messages.</summary>
     /// <param name="activity">The validated native lifecycle activity.</param>
     /// <param name="cancellationToken">The request cancellation.</param>
+    /// <param name="rawActivity">The exact validated body for an inbox event observation.</param>
     /// <returns>The atomic observation operation.</returns>
-    public Task ObserveLifecycleAsync(ConversationUpdateActivity activity, CancellationToken cancellationToken) =>
+    public Task ObserveLifecycleAsync(ConversationUpdateActivity activity, CancellationToken cancellationToken, byte[] rawActivity = null) =>
         ObserveTransaction(async transaction => {
-            (long recipientId, _) = await binding.ResolveAsync(transaction, cancellationToken);
+            TeamsActivityObservation previous = rawActivity == null ? null : await database.Load<TeamsActivityObservation>()
+                .Where(row => row.Key == ActivityKey(activity, rawActivity)).ExecuteEntityAsync(transaction);
+            if (previous != null) {
+                await SaveEvent(activity, rawActivity, previous.ProtocolStatus, previous.RecipientId, "teams", previous.TenantId, transaction);
+                return true;
+            }
+            (long recipientId, string tag) = await binding.ResolveAsync(transaction, cancellationToken);
             string tenantId = Guid.Parse(activity.ChannelData.Tenant.Id).ToString("D");
             bool? installed = activity.MembersRemoved?.Any(member => member.Id == activity.Recipient.Id) == true ? false :
                 activity.MembersAdded?.Any(member => member.Id == activity.Recipient.Id) == true ? true : null;
@@ -95,6 +103,8 @@ public sealed partial class TeamsMessageService {
             }
             if (!string.IsNullOrWhiteSpace(metadata.ConversationId))
                 await ObserveTarget(activity, metadata, recipientId, tenantId, installed, transaction);
+            if (rawActivity != null)
+                await SaveEvent(activity, rawActivity, 200, recipientId, tag, tenantId, transaction);
             return true;
         }, cancellationToken);
 

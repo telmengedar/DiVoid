@@ -20,6 +20,7 @@ def register_tools(mcp_server: fastmcp.FastMCP) -> None:
     from .message_reply import register as register_message_reply
     from .teams import register as register_teams
     from .teams_send import register as register_teams_send
+    from .teams_activity import register as register_teams_activity
     from .search import register as register_search
     from .get_node import register as register_get_node
     from .get_content import register as register_get_content
@@ -47,6 +48,7 @@ def register_tools(mcp_server: fastmcp.FastMCP) -> None:
     register_message_reply(mcp_server)
     register_teams(mcp_server)
     register_teams_send(mcp_server)
+    register_teams_activity(mcp_server)
     register_search(mcp_server)
     register_get_node(mcp_server)
     register_get_content(mcp_server)

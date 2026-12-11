@@ -155,6 +155,9 @@ public class MessageService : IMessageService {
             await database.Update<TeamsMessageOrigin>()
                 .Set(origin => origin.ConsumedAt == consumed, origin => origin.ExpiresAt == expires)
                 .Where(origin => origin.MessageId == id).ExecuteAsync(transaction);
+            await database.Update<TeamsActivityObservation>()
+                .Set(activity => activity.ConsumedAt == consumed, activity => activity.ExpiresAt == expires)
+                .Where(activity => activity.MessageId == id).ExecuteAsync(transaction);
             return true;
         });
     }
