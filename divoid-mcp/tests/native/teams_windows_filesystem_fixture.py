@@ -585,6 +585,33 @@ class DownloadCases(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.requests, 1)
         self.no_temporary()
 
+    async def test_windows_configured_root_is_not_a_file_destination(self):
+        sentinel = self.outside / "sentinel.bin"
+        sentinel.write_bytes(b"outside unchanged")
+        nested, other = self.allowed / "nested", self.root / "other"
+        nested.mkdir()
+        other.mkdir()
+        for mode, roots, target in (
+            ("sole", (self.allowed,), self.allowed),
+            ("multiple", (self.allowed, other), self.allowed),
+            ("nested", (self.allowed, nested), nested),
+        ):
+            paths.init({"DIVOID_MCP_FILE_ROOT": os.pathsep.join(map(str, roots))})
+            alias = self.root / ("root-alias-" + mode)
+            self.junction(alias, target)
+            try:
+                for spelling in (str(target), str(target).swapcase(),
+                                 str(target) + "\\.", str(alias)):
+                    before = self.requests
+                    self.assertTrue((await self.download(spelling))["isError"])
+                    self.assertEqual(self.requests, before)
+                    self.assertTrue(target.is_dir())
+                    self.assertEqual(sentinel.read_bytes(), b"outside unchanged")
+                    self.assertFalse(list(self.root.glob(".divoid-attachment-*")))
+                    self.no_temporary()
+            finally:
+                alias.rmdir()
+
 
 class SafeResult(unittest.TestResult):
     """Emit case outcomes without exception text or synthetic local paths."""

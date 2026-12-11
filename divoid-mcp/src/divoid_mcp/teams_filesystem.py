@@ -89,6 +89,24 @@ def _local_path(path: str) -> tuple[str, list[str]]:
     return drive + "\\", [_component(part) for part in tail[1:].split("\\") if part]
 
 
+def _file_root(destination: str, roots: tuple[str, ...], windows: bool = False) -> str:
+    flavor = ntpath if windows else os.path
+    normalize = lambda path: flavor.normcase(flavor.normpath(path))
+    target = normalize(destination)
+    if any(target == normalize(root) for root in roots):
+        raise ValueError("A configured filesystem root is a directory, not a file target.")
+    candidates = []
+    for root in roots:
+        try:
+            if normalize(flavor.commonpath((root, destination))) == normalize(root):
+                candidates.append(root)
+        except ValueError:
+            continue
+    if not candidates:
+        raise ValueError("No authorized filesystem file parent.")
+    return max(candidates, key=len)
+
+
 class _WindowsApi:
     """Explicit native ABI and owned process-user security descriptor."""
 
@@ -294,6 +312,7 @@ class WindowsParent:
                  create: bool = False, missing_ok: bool = False) -> None:
         absolute = ntpath.abspath(path)
         gated = gate(absolute)
+        root = _file_root(gated, roots, True)
         self.api = _WindowsApi()
         self.gate = gate
         self.destination = gated
@@ -307,13 +326,8 @@ class WindowsParent:
         for component in raw_tail.split("\\"):
             if component:
                 _component(component)
-        matches = [root for root in roots
-                   if ntpath.splitdrive(root)[0].casefold() == drive[:2].casefold()
-                   and ntpath.commonpath((root, gated)).casefold()
-                   == ntpath.normpath(root).casefold()]
-        if not matches or not components:
+        if not components:
             raise ValueError("No authorized Windows file parent.")
-        root = max(matches, key=len)
         root_drive, root_parts = _local_path(root)
         if root_drive.casefold() != drive.casefold() or self.api.drive_type(drive) != 3:
             raise UnsupportedFilesystem("A local fixed drive is required.")
@@ -472,7 +486,7 @@ def _posix_supported() -> bool:
 
 
 def _posix_parent(destination: str, roots: tuple[str, ...], create: bool) -> int:
-    root = max((root for root in roots if os.path.commonpath((root, destination)) == root), key=len)
+    root = _file_root(destination, roots)
     relative = os.path.relpath(os.path.dirname(destination), root)
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -564,6 +578,7 @@ def prepare_destination(path: str, roots: tuple[str, ...], gate: Callable[[str],
     if os.name == "nt":
         return WindowsParent(path, roots, gate, missing_ok=True)
     destination = gate(path)
+    _file_root(destination, roots)
     if not _posix_supported():
         raise UnsupportedFilesystem("No-follow flags and directory descriptors are required.")
     return PosixParent(destination, roots)
