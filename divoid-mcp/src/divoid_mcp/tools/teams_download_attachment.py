@@ -18,6 +18,14 @@ from ..errors import InvariantViolation, make_error_content, map_http_error
 _MAX_BYTES = 100_000_000
 
 
+def _secure_filesystem_supported() -> bool:
+    """Check flags and descriptor-relative traversal, cleanup and rename support."""
+    return (
+        all(getattr(os, flag, 0) != 0 for flag in ("O_DIRECTORY", "O_NOFOLLOW"))
+        and {os.open, os.mkdir, os.unlink, os.rename} <= getattr(os, "supports_dir_fd", set())
+    )
+
+
 def _parent_fd(destination: str) -> int:
     """Walk from the frozen authorized root without following replaceable symlinks."""
     root = max(
@@ -61,6 +69,12 @@ async def _execute(message_id: int, index: int, path: str, config: DivoidConfig)
         destination = paths.gate(path)
     except InvariantViolation as exc:
         return {"isError": True, "content": make_error_content(exc.code, exc.message)}
+    if not _secure_filesystem_supported():
+        return {"isError": True, "content": make_error_content(
+            "attachment_download_unsupported_platform",
+            "This runtime lacks the no-follow flags and directory descriptors required for secure atomic attachment downloads. "
+            "No request was sent and no file was changed. Use a runtime with these filesystem capabilities.",
+        )}
 
     directory: int | None = None
     temporary: str | None = None
@@ -120,8 +134,9 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         "Download one retained Teams attachment by saved message_id and original zero-based index to path. "
         "Original recipient/current enabled bot/tenant/user/expiry rules apply, including 30 days after consumption. "
         "Streams UNTRUSTED bytes without executing, unpacking or converting them; maximum local file size 100000000 bytes. "
-        "Path must pass configured filesystem containment and sensitive-path refusal. Atomic publication follows complete "
-        "length/SHA256 verification; failure preserves an existing destination and removes only this attempt's temporary file. "
+        "Path must pass configured filesystem containment and sensitive-path refusal. "
+        "Requires no-follow flags and directory descriptors; unsupported runtimes return attachment_download_unsupported_platform before HTTP. "
+        "Atomic publication follows complete length/SHA256 verification; failure preserves an existing destination and removes only this attempt's temporary file. "
         "Pending/capturing returns HTTP202 status metadata; unavailable returns409 metadata. No provider URLs or binary tool text."
     ))
     async def divoid_teams_download_attachment(message_id: int, index: int, path: str) -> dict[str, Any]:

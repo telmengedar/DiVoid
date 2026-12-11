@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 using Backend.Models.Messages;
 using Backend.Models.Users;
 using Backend.Services.Messages;
+using Microsoft.Extensions.DependencyInjection;
+using Pooshit.Http;
 using Pooshit.Json;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
@@ -16,8 +18,11 @@ namespace Backend.Services.Teams;
 /// <summary>Durable bounded safe-GET capture with atomic complete-byte publication.</summary>
 /// <param name="database">The private application database.</param>
 /// <param name="options">The configured transport authority.</param>
-/// <param name="clients">The qualified provider HTTP clients.</param>
-public sealed class TeamsAttachmentCaptureService(IEntityManager database, TeamsRoutingOptions options, IHttpClientFactory clients) {
+/// <param name="inlineSources">The qualified native inline HTTP service.</param>
+/// <param name="personalSources">The qualified tokenless personal-file HTTP service.</param>
+public sealed class TeamsAttachmentCaptureService(IEntityManager database, TeamsRoutingOptions options,
+    [FromKeyedServices("TeamsAttachmentInline")] IHttpService inlineSources,
+    [FromKeyedServices("TeamsAttachmentFile")] IHttpService personalSources) {
     /// <summary>The initial local per-file byte bound.</summary>
     public const long MaxBytes = 100_000_000;
 
@@ -209,7 +214,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
         if (!Uri.TryCreate(row.Locator, UriKind.Absolute, out Uri uri) || !TeamsAttachmentNetwork.IsHttpsDns(uri)) throw new InvalidDataException("unqualified-host");
         Uri service = row.FetchClass == "inline" ? new Uri(row.ServiceUrl) : null;
         string initialHost = uri.IdnHost;
-        HttpClient client = clients.CreateClient(row.FetchClass == "inline" ? "TeamsAttachmentInline" : "TeamsAttachmentFile");
+        IHttpService source = row.FetchClass == "inline" ? inlineSources : personalSources;
         for (int hop = 0; hop <= 21; hop++) {
             bool allowed = row.FetchClass == "inline" ? TeamsAttachmentNetwork.UnderService(uri, service) :
                 (hop == 0 ? TeamsAttachmentNetwork.UnderHost(uri.IdnHost, "sharepoint.com") && HasTempauth(uri) :
@@ -218,9 +223,11 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
             using HttpRequestMessage request = new(HttpMethod.Get, uri);
             using CancellationTokenSource headers = CancellationTokenSource.CreateLinkedTokenSource(ct);
             headers.CancelAfter(TimeSpan.FromSeconds(15));
+            request.Options.Set(TeamsRequestCancellationHandler.Budget, headers.Token);
             HttpResponseMessage response;
             try {
-                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headers.Token);
+                response = await source.Send<HttpResponseMessage>(request,
+                    new HttpOptions { CompletionOption = HttpCompletionOption.ResponseHeadersRead, FollowRedirects = false });
             } catch (Exception error) when (row.FetchClass == "inline" && error is not HttpRequestException && error is not OperationCanceledException && error is not IOException) {
                 throw new InvalidDataException("auth-unavailable");
             }

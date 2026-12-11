@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Web;
+using Microsoft.Extensions.Http;
 using Microsoft.Teams.Apps;
 using Microsoft.Teams.Apps.Clients;
 using Microsoft.Teams.Apps.Schema;
@@ -96,14 +97,17 @@ public static class TeamsExtensions {
             .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
         services.AddHttpClient("TeamsAttachmentFile", client => client.Timeout = Timeout.InfiniteTimeSpan)
             .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
-        services.AddTransient<TeamsFileCancellationHandler>();
         services.AddHttpClient("TeamsFileUpload", client => client.Timeout = Timeout.InfiniteTimeSpan)
-            .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler)
-            .AddHttpMessageHandler<TeamsFileCancellationHandler>().RemoveAllLoggers();
-        services.AddKeyedSingleton<IHttpService>("TeamsFileUpload", (provider, _) =>
-            new HttpService(provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler("TeamsFileUpload")) {
-                Timeout = Timeout.InfiniteTimeSpan
-            });
+            .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
+        services.AddTransient<TeamsRequestCancellationHandler>();
+        foreach (string name in new[] { "TeamsAttachmentInline", "TeamsAttachmentFile", "TeamsFileUpload" }) {
+            services.Configure<HttpClientFactoryOptions>(name, options => options.HttpMessageHandlerBuilderActions.Add(builder =>
+                builder.AdditionalHandlers.Insert(0, builder.Services.GetRequiredService<TeamsRequestCancellationHandler>())));
+            services.AddKeyedSingleton<IHttpService>(name, (provider, _) =>
+                new HttpService(provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(name)) {
+                    Timeout = Timeout.InfiniteTimeSpan
+                });
+        }
         services.AddBotClient<UserTokenClient>(nameof(UserTokenClient), botConfig);
         services.AddBotHttpClient(nameof(ApiClient), botConfig);
         services.AddTeamsApiClient(nameof(ApiClient));

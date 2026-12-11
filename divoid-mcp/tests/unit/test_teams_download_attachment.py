@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from divoid_mcp import http_client, paths
 from divoid_mcp.config import DivoidConfig
 from divoid_mcp.tools import register_tools
+from divoid_mcp.tools import teams_download_attachment
 from divoid_mcp.tools.teams_download_attachment import _execute
 
 _URL = "http://divoid.test/messages/7/teams/attachments/2/content"
@@ -104,6 +106,34 @@ async def test_invalid_local_identifiers_never_request(server, message_id, index
     result = await _execute(message_id, index, path, server.config)
     assert result["isError"]
     assert not respx.calls
+
+
+@pytest.mark.parametrize("missing", ["O_DIRECTORY", "O_NOFOLLOW", "supports_dir_fd", "open", "mkdir", "unlink", "rename"])
+@pytest.mark.parametrize("existing", [False, True])
+@respx.mock
+async def test_unsupported_secure_filesystem_never_requests_or_changes_files(server, tmp_path, monkeypatch, missing, existing):
+    destination = tmp_path / "sub" / "file.zip"
+    if existing:
+        destination.parent.mkdir()
+        destination.write_bytes(b"preserve existing destination")
+    platform = SimpleNamespace(**vars(os))
+    if missing in ("O_DIRECTORY", "O_NOFOLLOW", "supports_dir_fd"):
+        delattr(platform, missing)
+    else:
+        platform.supports_dir_fd = os.supports_dir_fd - {getattr(os, missing)}
+    monkeypatch.setattr(teams_download_attachment, "os", platform)
+    route = respx.get(_URL).mock(return_value=response())
+    result = await server._tool_manager.call_tool("divoid_teams_download_attachment", {"message_id": 7, "index": 2, "path": str(destination)})
+    assert result["isError"]
+    assert result["content"][0]["text"].startswith("attachment_download_unsupported_platform:")
+    assert "directory descriptors" in result["content"][0]["text"]
+    assert not respx.calls
+    assert route.call_count == 0
+    if existing:
+        assert destination.read_bytes() == b"preserve existing destination"
+        assert list(tmp_path.rglob("*")) == [destination.parent, destination]
+    else:
+        assert not list(tmp_path.iterdir())
 
 
 @respx.mock

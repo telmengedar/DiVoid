@@ -134,7 +134,7 @@ public sealed partial class TeamsMessageService {
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         request.Content.Headers.ContentLength = data.File.Size;
         request.Content.Headers.ContentRange = new ContentRangeHeaderValue(0, data.File.Size - 1, data.File.Size);
-        request.Options.Set(TeamsFileCancellationHandler.Budget, budget.Token);
+        request.Options.Set(TeamsRequestCancellationHandler.Budget, budget.Token);
         using HttpResponseMessage response = await fileUploads.Send<HttpResponseMessage>(request,
             new HttpOptions { CompletionOption = HttpCompletionOption.ResponseHeadersRead, FollowRedirects = false });
         if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.Created))
