@@ -60,6 +60,10 @@ public sealed class TeamsActivityObservation {
     /// <summary>The recorded native HTTP outcome.</summary>
     public int ProtocolStatus { get; set; }
 
+    /// <summary>Whether private attachment records were seeded atomically.</summary>
+    [DefaultValue(false)]
+    public bool AttachmentCapturesSeeded { get; set; }
+
     /// <summary>The consumption time in Unix seconds.</summary>
     public long? ConsumedAt { get; set; }
 

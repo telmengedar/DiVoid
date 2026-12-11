@@ -1,0 +1,460 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using Backend.Models.Messages;
+using Backend.Services.Teams;
+using Backend.tests.Fixtures;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Http;
+using Microsoft.Identity.Abstractions;
+using Moq;
+using Pooshit.Json;
+using Pooshit.Ocelot.Tokens;
+
+namespace Backend.tests.Tests;
+
+/// <summary>Private capture contracts exercised through native signed Startup and injected byte providers.</summary>
+[TestFixture, Parallelizable]
+public sealed class TeamsAttachmentCaptureTests {
+    const string DocumentUrl = "https://tenant.sharepoint.com/path/a%2Fb?tempauth=keep%2B%2F%3D&x=%2520";
+    static object Document(string url = DocumentUrl, string name = "sample.zip") => new Dictionary<string, object> {
+        ["contentType"] = "application/vnd.microsoft.teams.file.download.info", ["name"] = name,
+        ["content"] = new Dictionary<string, object> { ["downloadUrl"] = url, ["fileType"] = "zip" }
+    };
+    static object Embedded(byte[] bytes, string mime = "application/pdf", string name = "../sample.pdf") => new Dictionary<string, object> {
+        ["contentType"] = mime, ["name"] = name, ["contentUrl"] = $"data:{mime};base64,{Convert.ToBase64String(bytes)}"
+    };
+    static TeamsRoutingFixture Fixture(TeamsRoutingDatabase database, TeamsAttachmentSourceHandler? source = null,
+        bool worker = false, Mock<IAuthorizationHeaderProvider>? auth = null) => new(database,
+        configureServices: services => {
+            foreach (string name in new[] { "TeamsAttachmentInline", "TeamsAttachmentFile" })
+                services.Configure<HttpClientFactoryOptions>(name, options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = source ?? new TeamsAttachmentSourceHandler()));
+            if (auth != null) { services.RemoveAll<IAuthorizationHeaderProvider>(); services.AddSingleton(auth.Object); }
+            if (worker) services.AddHostedService<TeamsAttachmentCaptureWorker>();
+        }, preserveOutboundAuthentication: auth != null);
+
+    static async Task<long> Post(TeamsRoutingFixture fixture, params object[] attachments) {
+        Dictionary<string, object?> wire = TeamsWebhookFixture.Activity();
+        wire["attachments"] = attachments;
+        ((Dictionary<string, object?>)wire["conversation"]!)["conversationType"] = "personal";
+        using HttpResponseMessage response = await fixture.Host.PostBody(fixture.Host.Token(), new StringContent(Json.WriteString(wire), Encoding.UTF8, "application/json"));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        return (await fixture.Database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync()).MessageId;
+    }
+    static TeamsAttachmentCaptureService Service(TeamsRoutingFixture fixture) => fixture.Host.Services.GetRequiredService<TeamsAttachmentCaptureService>();
+    static Task<TeamsAttachmentCapture> Row(TeamsRoutingFixture fixture) => fixture.Database.Entities.Load<TeamsAttachmentCapture>().ExecuteEntityAsync();
+    static Task<HttpResponseMessage> Content(TeamsRoutingFixture fixture, long id, long? caller = null, int index = 0) => fixture.Host.Send(HttpMethod.Get,
+        $"api/messages/{id}/teams/attachments/{index}/content", fixture.UserToken(caller ?? fixture.Database.RecipientId));
+
+    /// <summary>Disabled Teams leaves the ordinary native application host constructible without file-provider services.</summary>
+    [Test, Parallelizable]
+    public void Startup_TeamsDisabled_OrdinaryApplicationServicesResolve() {
+        using TeamsWebhookFixture host = new(overrides: new Dictionary<string, string?> { ["Teams:Enabled"] = "false" });
+        Assert.That(host.Services.GetRequiredService<TeamsMessageService>(), Is.Not.Null);
+    }
+
+    /// <summary>Committed observation acknowledges without starting network IO and remains due in a fresh service instance.</summary>
+    [Test, Parallelizable]
+    public async Task ObservationCommitDoesNotAwaitFileIoAndPendingSurvivesFreshService() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        long id = await Post(fixture, Document());
+        TeamsAttachmentCapture pending = await Row(fixture);
+        Assert.Multiple(() => { Assert.That(id, Is.GreaterThan(0)); Assert.That(pending.State, Is.EqualTo("pending")); Assert.That(source.Requests, Is.Empty); });
+        using HttpResponseMessage before = await Content(fixture, id);
+        Assert.That(before.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
+        using IServiceScope restarted = fixture.Host.Services.CreateScope();
+        Assert.That(await restarted.ServiceProvider.GetRequiredService<TeamsAttachmentCaptureService>().CaptureNextAsync(default), Is.True);
+        Assert.That((await Row(fixture)).State, Is.EqualTo("captured"));
+        Assert.That(source.Requests.Count, Is.EqualTo(1));
+    }
+
+    /// <summary>Embedded PDF, Markdown and ZIP bytes are complete, hashed and recipient-private after consumption.</summary>
+    [TestCase("application/pdf"), TestCase("text/markdown"), TestCase("application/zip")]
+    [Parallelizable]
+    public async Task CapturedBytesMatchAndRemainPrivateAfterConsumption(string mime) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        byte[] expected = Encoding.UTF8.GetBytes("raw binary\0 ß "+mime);
+        long id = await Post(fixture, Embedded(expected, mime));
+        Assert.That(await Service(fixture).CaptureNextAsync(default), Is.True);
+        TeamsAttachmentCapture captured = await Row(fixture);
+        Assert.Multiple(() => { Assert.That(captured.State, Is.EqualTo("captured")); Assert.That(captured.Size, Is.EqualTo(expected.Length)); Assert.That(captured.Sha256, Is.EqualTo(Convert.ToHexString(SHA256.HashData(expected)).ToLowerInvariant())); });
+        using HttpResponseMessage consume = await fixture.Host.Send(HttpMethod.Delete, $"api/messages/{id}", fixture.UserToken(database.RecipientId));
+        Assert.That(consume.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        using HttpResponseMessage response = await Content(fixture, id);
+        Assert.Multiple(() => { Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK)); Assert.That(response.Content.Headers.ContentLength, Is.EqualTo(expected.Length)); Assert.That(response.Content.Headers.ContentType!.MediaType, Is.EqualTo(mime)); Assert.That(response.Headers.CacheControl!.NoStore, Is.True); });
+        Assert.That(await response.Content.ReadAsByteArrayAsync(), Is.EqualTo(expected));
+        using HttpResponseMessage denied = await Content(fixture, id, database.OtherId);
+        Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        TeamsActivityObservation parent = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
+        Assert.That(parent.ExpiresAt - parent.ConsumedAt, Is.EqualTo(30 * 24 * 60 * 60));
+        await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ExpiresAt == 1L).ExecuteAsync();
+        using HttpResponseMessage expired = await Content(fixture, id);
+        Assert.That(expired.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await database.Entities.Load<TeamsAttachmentChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+        Assert.That(await database.Entities.Load<TeamsAttachmentCapture>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+    }
+
+    /// <summary>The hosted loop starts over native Startup and publishes a retained file without a read-triggered fetch.</summary>
+    [Test, Parallelizable]
+    public async Task HostedWorkerCapturesCommittedObservation() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database, worker: true);
+        long id = await Post(fixture, Embedded([0, 1, 2, 3]));
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(10));
+        TeamsAttachmentCapture captured;
+        do { await Task.Delay(20, deadline.Token); captured = await Row(fixture); } while (captured.State != "captured");
+        Assert.That(captured.MessageId, Is.EqualTo(id));
+        Assert.That(captured.Size, Is.EqualTo(4));
+    }
+
+    /// <summary>Personal tempauth request preserves escaping and never invokes the native bot credential.</summary>
+    [Test, Parallelizable]
+    public async Task PersonalTempauthReadHasNoBearerAndPreservesEscaping() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        Mock<IAuthorizationHeaderProvider> auth = new(MockBehavior.Strict);
+        using TeamsRoutingFixture fixture = Fixture(database, source, auth: auth);
+        await Post(fixture, Document());
+        await Service(fixture).CaptureNextAsync(default);
+        Assert.That((await Row(fixture)).State, Is.EqualTo("captured"));
+        Assert.That(source.Requests.Single(), Is.EqualTo((DocumentUrl, false)));
+        auth.VerifyNoOtherCalls();
+    }
+
+    /// <summary>Native bot credentials apply to qualified canonical inline paths, and an unsafe redirect is refused before send.</summary>
+    [Test, Parallelizable]
+    public async Task InlineBotTokenNeverLeavesSignedServicePath() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        source.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://evil.example/collect") } });
+        Mock<IAuthorizationHeaderProvider> auth = new(MockBehavior.Strict);
+        auth.Setup(provider => provider.CreateAuthorizationHeaderForAppAsync("https://api.botframework.com/.default", It.IsAny<AuthorizationHeaderProviderOptions>(), It.IsAny<CancellationToken>())).ReturnsAsync("Bearer synthetic-inline-token");
+        using TeamsRoutingFixture fixture = Fixture(database, source, auth: auth);
+        string url = TeamsWebhookFixture.ServiceUrl + "v3/attachments/image1/views/original";
+        await Post(fixture, new Dictionary<string, object> { ["contentType"] = "image/png", ["contentUrl"] = url });
+        await Service(fixture).CaptureNextAsync(default);
+        Assert.Multiple(() => { Assert.That(source.Requests.Single(), Is.EqualTo((url, true))); Assert.That(source.Requests.Count, Is.EqualTo(1)); });
+        Assert.That((await Row(fixture)).Reason, Is.EqualTo("unqualified-redirect"));
+    }
+
+    /// <summary>Unsupported and overflow descriptors retain their native indexes and explicit outcomes.</summary>
+    [Test, Parallelizable]
+    public async Task NativeIndexAndRawSurviveUnsupportedAndEleventhFile() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        object[] descriptors = new object[] { new Dictionary<string, object> { ["contentType"] = "text/html", ["content"] = "<img src='https://arbitrary.invalid/a'>" } }
+            .Concat(Enumerable.Range(0, 11).Select(_ => Document())).ToArray();
+        long id = await Post(fixture, descriptors);
+        List<TeamsAttachmentCapture> rows = new();
+        await foreach (TeamsAttachmentCapture row in database.Entities.Load<TeamsAttachmentCapture>().OrderBy(row => row.NativeIndex).ExecuteEntitiesAsync()) rows.Add(row);
+        Assert.Multiple(() => { Assert.That(rows.Count, Is.EqualTo(12)); Assert.That(rows[0].Reason, Is.EqualTo("non-file")); Assert.That(rows[10].State, Is.EqualTo("pending")); Assert.That(rows[11].Reason, Is.EqualTo("count-limit")); Assert.That(rows.Select(row => row.NativeIndex), Is.EqualTo(Enumerable.Range(0, 12))); });
+        Assert.That((await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync()).RawActivity, Does.Contain((byte)'<'));
+        using HttpResponseMessage unavailable = await Content(fixture, id, index: 11);
+        Assert.That(unavailable.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        Assert.That(await unavailable.Content.ReadAsStringAsync(), Does.Contain("count-limit"));
+    }
+
+    /// <summary>Unsafe initial URLs never reach an injected provider or trigger a credential fallback.</summary>
+    [TestCase("https://tenant.sharepoint.com/a", "auth-unavailable")]
+    [TestCase("https://tenant.sharepoint.com.evil.example/a?tempauth=x", "unqualified-host")]
+    [TestCase("http://tenant.sharepoint.com/a?tempauth=x", "unqualified-host")]
+    [TestCase("https://127.0.0.1/a?tempauth=x", "unqualified-host")]
+    [TestCase("https://u@tenant.sharepoint.com/a?tempauth=x", "unqualified-host")]
+    [TestCase("https://tenant.sharepoint.com:8443/a?tempauth=x", "unqualified-host")]
+    [TestCase("https://tenant.sharepoint.com/a?tempauth=x#frag", "unqualified-host")]
+    [Parallelizable]
+    public async Task UnsafeInitialDestinationIsExplicit(string url, string reason) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        await Post(fixture, Document(url));
+        Assert.That(await Service(fixture).CaptureNextAsync(default), Is.False);
+        TeamsAttachmentCapture row = await Row(fixture);
+        Assert.Multiple(() => { Assert.That(row.State, Is.EqualTo("unavailable")); Assert.That(row.Reason, Is.EqualTo(reason)); Assert.That(source.Requests, Is.Empty); });
+    }
+
+    /// <summary>Qualified tokenless storage redirects never copy the initial query capability to the next URL.</summary>
+    [TestCase("https://storage.files.1drv.com/file?other=own", true)]
+    [TestCase("https://tenant.sharepointonline.com/file", true)]
+    [TestCase("https://tenant.sharepoint.com/file", true)]
+    [TestCase("https://evil.example/file", false)]
+    [TestCase("http://tenant.sharepoint.com/file", false)]
+    [TestCase("https://tenant.sharepoint.com.evil.example/file", false)]
+    [Parallelizable]
+    public async Task RedirectDestinationQualification(string next, bool allowed) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        source.Respond = (_, _) => Task.FromResult(source.Requests.Count == 1 ? new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri(next) } } : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([4, 5]) });
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        await Post(fixture, Document());
+        await Service(fixture).CaptureNextAsync(default);
+        TeamsAttachmentCapture row = await Row(fixture);
+        Assert.That(row.State, Is.EqualTo(allowed ? "captured" : "unavailable"));
+        Assert.That(source.Requests.Count, Is.EqualTo(allowed ? 2 : 1));
+        if (allowed) Assert.That(source.Requests.Last(), Is.EqualTo((next, false)));
+        else Assert.That(row.Reason, Is.EqualTo("unqualified-redirect"));
+    }
+
+    /// <summary>Provider failure retries are bounded, while definitive denial and encoding failures are terminal.</summary>
+    [TestCase(503, 2, "source-error"), TestCase(429, 2, "source-error"), TestCase(403, 1, "source-denied"), TestCase(404, 1, "source-error")]
+    [Parallelizable]
+    public async Task SafeGetRetriesAreBounded(int status, int attempts, string reason) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        source.Respond = (_, _) => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status));
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        await Post(fixture, Document());
+        for (int attempt = 0; attempt < 4; attempt++) {
+            await database.Entities.Update<TeamsAttachmentCapture>().Set(row => row.DueAt == 0L).ExecuteAsync();
+            await Service(fixture).CaptureNextAsync(default);
+        }
+        TeamsAttachmentCapture row = await Row(fixture);
+        Assert.Multiple(() => { Assert.That(row.State, Is.EqualTo("unavailable")); Assert.That(row.Reason, Is.EqualTo(reason)); Assert.That(row.Attempts, Is.EqualTo(attempts)); Assert.That(row.SourceStatus, Is.EqualTo(status)); Assert.That(source.Requests.Count, Is.EqualTo(attempts)); });
+    }
+
+    /// <summary>Partial provider bytes and malformed lengths never become readable complete snapshots.</summary>
+    [TestCase("interrupt"), TestCase("length"), TestCase("encoding"), TestCase("declared-over")]
+    [Parallelizable]
+    public async Task PartialChunksNeverPublish(string scenario) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        source.Respond = (_, _) => {
+            HttpResponseMessage response = new(HttpStatusCode.OK) { Content = new StreamContent(new TeamsGeneratedStream(2 * TeamsAttachmentCaptureService.ChunkBytes, scenario == "interrupt" ? TeamsAttachmentCaptureService.ChunkBytes : long.MaxValue)) };
+            if (scenario == "length") response.Content.Headers.ContentLength = 9;
+            if (scenario == "encoding") response.Content.Headers.ContentEncoding.Add("gzip");
+            if (scenario == "declared-over") response.Content.Headers.ContentLength = TeamsAttachmentCaptureService.MaxBytes + 1;
+            return Task.FromResult(response);
+        };
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        long id = await Post(fixture, Document());
+        await Service(fixture).CaptureNextAsync(default);
+        if (scenario == "interrupt") {
+            await database.Entities.Update<TeamsAttachmentCapture>().Set(row => row.DueAt == 0L).ExecuteAsync();
+            await Service(fixture).CaptureNextAsync(default);
+        }
+        Assert.That((await Row(fixture)).State, Is.EqualTo("unavailable"));
+        Assert.That(await database.Entities.Load<TeamsAttachmentChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+        using HttpResponseMessage response = await Content(fixture, id);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+    }
+
+    /// <summary>Exactly the local byte cap succeeds with bounded chunks, and one additional byte fails without truncation.</summary>
+    [TestCase(100_000_000L, true), TestCase(100_000_001L, false)]
+    [Parallelizable]
+    public async Task HundredMillionByteBoundaryIsMeasured(long length, bool captured) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        source.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new TeamsGeneratedStream(length)) });
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        await Post(fixture, Document());
+        await Service(fixture).CaptureNextAsync(default);
+        TeamsAttachmentCapture row = await Row(fixture);
+        Assert.That(row.State, Is.EqualTo(captured ? "captured" : "unavailable"));
+        long measured = 0;
+        await foreach (TeamsAttachmentChunk chunk in database.Entities.Load<TeamsAttachmentChunk>().ExecuteEntitiesAsync()) {
+            Assert.That(chunk.Bytes.Length, Is.InRange(1, TeamsAttachmentCaptureService.ChunkBytes));
+            measured += chunk.Bytes.Length;
+        }
+        Assert.That(measured, Is.EqualTo(captured ? length : 0));
+        if (captured) Assert.That(row.Size, Is.EqualTo(length));
+        else Assert.That(row.Reason, Is.EqualTo("size-limit"));
+    }
+
+    /// <summary>Restart reconciliation seeds retained step1 raw once, with no later mutation of completed bytes.</summary>
+    [Test, Parallelizable]
+    public async Task ReconcileSeedsRetainedRawOnceAndCapturedBytesAreImmutable() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        long id = await Post(fixture, Embedded([7, 8, 9]));
+        await database.Entities.Delete<TeamsAttachmentCapture>().ExecuteAsync();
+        await database.Entities.Update<TeamsActivityObservation>().Set(row => row.AttachmentCapturesSeeded == false).ExecuteAsync();
+        await Service(fixture).ReconcileAsync(default);
+        Assert.That((await Row(fixture)).State, Is.EqualTo("pending"));
+        await Service(fixture).CaptureNextAsync(default);
+        TeamsAttachmentCapture captured = await Row(fixture);
+        await Service(fixture).ReconcileAsync(default);
+        Assert.That(await Service(fixture).CaptureNextAsync(default), Is.False);
+        Assert.That((await Row(fixture)).AttemptId, Is.EqualTo(captured.AttemptId));
+        Assert.That(await database.Entities.Load<TeamsAttachmentCapture>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+        Assert.That(captured.MessageId, Is.EqualTo(id));
+    }
+
+    /// <summary>Expired parents cannot authorize an otherwise successful in-flight publication.</summary>
+    [Test, Parallelizable]
+    public async Task ExpiryDuringCaptureCannotPublish() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        source.Respond = async (_, _) => {
+            await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ExpiresAt == 1L).ExecuteAsync();
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([4, 5, 6]) };
+        };
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        long id = await Post(fixture, Document());
+        await Service(fixture).CaptureNextAsync(default);
+        Assert.That(source.Requests.Count, Is.EqualTo(1));
+        Assert.That((await Row(fixture)).State, Is.Not.EqualTo("captured"));
+        Assert.That(await database.Entities.Load<TeamsAttachmentChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+        using HttpResponseMessage expired = await Content(fixture, id);
+        Assert.That(expired.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+
+
+    /// <summary>Explicit embedded content bytes use the retained file route while safe content discloses the omission.</summary>
+    [Test, Parallelizable]
+    public async Task EmbeddedContentBytesStayPrivateAndDownloadExactly() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        byte[] bytes = Encoding.UTF8.GetBytes("private encoded file sentinel");
+        string encoded = Convert.ToBase64String(bytes);
+        long id = await Post(fixture, new Dictionary<string, object> { ["name"] = "bytes.md", ["contentType"] = "text/markdown",
+            ["content"] = new Dictionary<string, object> { ["encoding"] = "base64", ["data"] = encoded } });
+        await Service(fixture).CaptureNextAsync(default);
+        using HttpResponseMessage detail = await fixture.Host.Send(HttpMethod.Get, $"api/messages/{id}/teams/activity", fixture.UserToken(database.RecipientId));
+        string publicBody = await detail.Content.ReadAsStringAsync();
+        Assert.Multiple(() => { Assert.That(detail.StatusCode, Is.EqualTo(HttpStatusCode.OK)); Assert.That(publicBody, Does.Contain("private-file-bytes").And.Not.Contain(encoded)); });
+        using HttpResponseMessage response = await Content(fixture, id);
+        Assert.That(await response.Content.ReadAsByteArrayAsync(), Is.EqualTo(bytes));
+        Assert.That(Encoding.UTF8.GetString((await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync()).RawActivity), Does.Contain(encoded));
+    }
+
+    /// <summary>An image URL is not an inline Bot API credential audience merely because it shares a service origin.</summary>
+    [TestCase("https://smba.trafficmanager.net/emea/not-an-image")]
+    [TestCase("https://smba.trafficmanager.net/emea/../outside/v3/attachments/id/views/original")]
+    [TestCase("https://evil.example/emea/v3/attachments/id/views/original")]
+    [Parallelizable]
+    public async Task ArbitraryImagesNeverAcquireBotToken(string url) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        await Post(fixture, new Dictionary<string, object> { ["contentType"] = "image/png", ["contentUrl"] = url });
+        Assert.That((await Row(fixture)).State, Is.EqualTo("unavailable"));
+        Assert.That(await Service(fixture).CaptureNextAsync(default), Is.False);
+        Assert.That(source.Requests, Is.Empty);
+    }
+
+    /// <summary>A live claim cannot be duplicated, and an expired older attempt cannot replace the reclaimed snapshot.</summary>
+    [Test, Parallelizable]
+    public async Task ConcurrentClaimAndStaleAttemptPublishOneImmutableSnapshot() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.Respond = async (_, ct) => {
+            if (source.Requests.Count == 1) {
+                entered.SetResult();
+                await release.Task.WaitAsync(ct);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 1, 1]) };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([9, 9]) };
+        };
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        long id = await Post(fixture, Document());
+        Task<bool> first = Service(fixture).CaptureNextAsync(default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        TeamsAttachmentCapture active = await Row(fixture);
+        Assert.That(active.State, Is.EqualTo("capturing"));
+        Assert.That(await Service(fixture).CaptureNextAsync(default), Is.False);
+        using HttpResponseMessage pending = await Content(fixture, id);
+        Assert.That(pending.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
+        await database.Entities.Update<TeamsAttachmentCapture>().Set(row => row.LeaseUntil == 0L).ExecuteAsync();
+        Assert.That(await Service(fixture).CaptureNextAsync(default), Is.True);
+        TeamsAttachmentCapture completed = await Row(fixture);
+        Assert.That(completed.State, Is.EqualTo("captured"));
+        Assert.That(completed.AttemptId, Is.Not.EqualTo(active.AttemptId));
+        release.SetResult();
+        await first;
+        TeamsAttachmentCapture final = await Row(fixture);
+        Assert.Multiple(() => { Assert.That(final.AttemptId, Is.EqualTo(completed.AttemptId)); Assert.That(final.Sha256, Is.EqualTo(completed.Sha256)); Assert.That(final.Attempts, Is.EqualTo(2)); Assert.That(source.Requests.Count, Is.EqualTo(2)); });
+        using HttpResponseMessage bytes = await Content(fixture, id);
+        Assert.That(await bytes.Content.ReadAsByteArrayAsync(), Is.EqualTo(new byte[] { 9, 9 }));
+        Assert.That(await database.Entities.Load<TeamsAttachmentChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+    }
+
+    /// <summary>Crash recovery deletes isolated abandoned chunks and counts the abandoned read against the two-attempt bound.</summary>
+    [TestCase(1, "captured", 1), TestCase(2, "unavailable", 0)]
+    [Parallelizable]
+    public async Task CrashReclaimedAttemptsStayBounded(int attempts, string expected, int calls) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        long id = await Post(fixture, Document());
+        await database.Entities.Update<TeamsAttachmentCapture>().Set(row => row.State == "capturing", row => row.AttemptId == "crashed", row => row.Attempts == attempts, row => row.LeaseUntil == 0L).ExecuteAsync();
+        await database.Entities.Insert<TeamsAttachmentChunk>().Columns(chunk => chunk.Key, chunk => chunk.MessageId, chunk => chunk.NativeIndex, chunk => chunk.AttemptId, chunk => chunk.Ordinal, chunk => chunk.Bytes)
+            .Values($"{id}:0:crashed:0", id, 0, "crashed", 0, new byte[] { 5, 6, 7 }).ExecuteAsync();
+        await Service(fixture).CaptureNextAsync(default);
+        Assert.That((await Row(fixture)).State, Is.EqualTo(expected));
+        Assert.That(source.Requests.Count, Is.EqualTo(calls));
+        Assert.That(await database.Entities.Load<TeamsAttachmentChunk>(DB.Count()).Where(chunk => chunk.AttemptId == "crashed").ExecuteScalarAsync<long>(), Is.Zero);
+        Assert.That(await Service(fixture).CaptureNextAsync(default), Is.False);
+    }
+
+    /// <summary>Actual Retry-After controls the durable due time instead of immediate request repetition.</summary>
+    [Test, Parallelizable]
+    public async Task ActualRetryAfterIsHonored() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        source.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(120)) } });
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        await Post(fixture, Document());
+        long start = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await Service(fixture).CaptureNextAsync(default);
+        TeamsAttachmentCapture pending = await Row(fixture);
+        Assert.Multiple(() => { Assert.That(pending.State, Is.EqualTo("pending")); Assert.That(pending.SourceStatus, Is.EqualTo(429)); Assert.That(pending.DueAt, Is.GreaterThanOrEqualTo(start + 120)); });
+        Assert.That(await Service(fixture).CaptureNextAsync(default), Is.False);
+        Assert.That(source.Requests.Count, Is.EqualTo(1));
+    }
+
+    /// <summary>Cancellation is visible as a bounded safe-read retry, never a completed byte result.</summary>
+    [Test, Parallelizable]
+    public async Task TimeoutUsesTwoAttemptsAndLeavesNoChunks() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        source.Respond = (_, ct) => {
+            Assert.That(ct.CanBeCanceled, Is.True);
+            throw new OperationCanceledException(ct);
+        };
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        await Post(fixture, Document());
+        await Service(fixture).CaptureNextAsync(default);
+        Assert.That((await Row(fixture)).State, Is.EqualTo("pending"));
+        await database.Entities.Update<TeamsAttachmentCapture>().Set(row => row.DueAt == 0L).ExecuteAsync();
+        await Service(fixture).CaptureNextAsync(default);
+        TeamsAttachmentCapture final = await Row(fixture);
+        Assert.Multiple(() => { Assert.That(final.State, Is.EqualTo("unavailable")); Assert.That(final.Reason, Is.EqualTo("timeout")); Assert.That(final.Attempts, Is.EqualTo(2)); Assert.That(source.Requests.Count, Is.EqualTo(2)); });
+        Assert.That(await database.Entities.Load<TeamsAttachmentChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+    }
+
+    /// <summary>Revoked current transport authority prevents even starting a private source read.</summary>
+    [TestCase("recipient"), TestCase("bot"), TestCase("tenant")]
+    [Parallelizable]
+    public async Task CurrentAuthorityIsRecheckedBeforeClaim(string changed) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        long id = await Post(fixture, Document());
+        if (changed == "recipient") await database.Entities.Update<Backend.Models.Users.User>().Set(user => user.Enabled == false).Where(user => user.Id == database.RecipientId).ExecuteAsync();
+        if (changed == "bot") await database.Entities.Update<TeamsActivityObservation>().Set(row => row.BotAppId == "another-bot").ExecuteAsync();
+        if (changed == "tenant") await database.Entities.Update<TeamsActivityObservation>().Set(row => row.TenantId == "invalid-tenant").ExecuteAsync();
+        await Service(fixture).CaptureNextAsync(default);
+        Assert.That((await Row(fixture)).State, Is.EqualTo("unavailable"));
+        Assert.That((await Row(fixture)).Reason, Is.EqualTo("authority-unavailable"));
+        Assert.That(source.Requests, Is.Empty);
+        using HttpResponseMessage response = await Content(fixture, id);
+        Assert.That(response.StatusCode, Is.Not.EqualTo(HttpStatusCode.OK));
+    }
+
+    /// <summary>Public destination classification excludes private and special-use network addresses.</summary>
+    [TestCase("127.0.0.1", false), TestCase("10.1.1.1", false), TestCase("172.16.0.1", false), TestCase("192.168.0.1", false)]
+    [TestCase("169.254.169.254", false), TestCase("100.64.0.1", false), TestCase("224.0.0.1", false), TestCase("::1", false)]
+    [TestCase("fc00::1", false), TestCase("fe80::1", false), TestCase("::ffff:127.0.0.1", false)]
+    [TestCase("8.8.8.8", true), TestCase("2606:4700:4700::1111", true)]
+    [Parallelizable]
+    public void UnsafeAddressCannotBeConnected(string address, bool expected) => Assert.That(TeamsAttachmentNetwork.IsPublic(IPAddress.Parse(address)), Is.EqualTo(expected));
+}

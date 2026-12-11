@@ -247,6 +247,8 @@ public class Startup
         services.AddTeamsWebhook(Configuration);
 
         services.AddHostedService<DatabaseModelService>();
+        if (Configuration.GetValue<bool>("Teams:Enabled"))
+            services.AddHostedService<TeamsAttachmentCaptureWorker>();
         services.AddHostedService<EmbeddingModelGuardService>();
         services.AddHostedService<StartupWarningService>();
     }

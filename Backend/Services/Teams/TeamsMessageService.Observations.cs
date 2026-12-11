@@ -26,7 +26,9 @@ public sealed partial class TeamsMessageService {
         for (int attempt = 0; ; ++attempt) {
             cancellationToken.ThrowIfCancellationRequested();
             try {
-                return await MessageService.Transact(database, action);
+                T result = await MessageService.Transact(database, action);
+                TeamsAttachmentCaptureWorker.Wake();
+                return result;
             } catch (Exception exception) when (attempt < 3 &&
                 (exception is System.Data.DBConcurrencyException || IsUniqueViolation(exception))) {
             }

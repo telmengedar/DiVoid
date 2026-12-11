@@ -1,0 +1,272 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Backend.Models.Messages;
+using Backend.Models.Users;
+using Backend.Services.Messages;
+using Pooshit.Ocelot.Clients;
+using Pooshit.Ocelot.Entities;
+using Pooshit.Ocelot.Tokens;
+
+namespace Backend.Services.Teams;
+
+/// <summary>Durable bounded safe-GET capture with atomic complete-byte publication.</summary>
+public sealed class TeamsAttachmentCaptureService(IEntityManager database, TeamsRoutingOptions options, IHttpClientFactory clients) {
+    /// <summary>The initial local per-file byte bound.</summary>
+    public const long MaxBytes = 100_000_000;
+    /// <summary>The private chunk bound.</summary>
+    public const int ChunkBytes = 1024 * 1024;
+    static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+    static string Text(JsonElement element, string property) => element.ValueKind == JsonValueKind.Object &&
+        element.TryGetProperty(property, out JsonElement field) && field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+
+    /// <summary>Seeds descriptors in the same transaction as the private raw observation.</summary>
+    internal static async Task SeedAsync(IEntityManager database, long messageId, byte[] raw, Transaction transaction) {
+        using JsonDocument document = JsonDocument.Parse(raw);
+        JsonElement activity = document.RootElement;
+        string service = Text(activity, "serviceUrl");
+        string scope = activity.TryGetProperty("conversation", out JsonElement conversation) ? Text(conversation, "conversationType") : null;
+        int slots = 0;
+        if (activity.TryGetProperty("attachments", out JsonElement attachments) && attachments.ValueKind == JsonValueKind.Array) {
+            int index = 0;
+            foreach (JsonElement descriptor in attachments.EnumerateArray()) {
+                string contentType = Text(descriptor, "contentType");
+                string locator = Text(descriptor, "contentUrl");
+                string fetch = null;
+                string reason = "non-file";
+                string measuredType = "application/octet-stream";
+                bool eligible = contentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true || contentType == "application/vnd.microsoft.teams.file.download.info";
+                if (locator?.StartsWith("data:", StringComparison.OrdinalIgnoreCase) == true) {
+                    eligible = true;
+                    int comma = locator.IndexOf(',');
+                    if (comma > 5 && locator[..comma].EndsWith(";base64", StringComparison.OrdinalIgnoreCase)) {
+                        measuredType = Mime(locator[5..(comma - 7)]);
+                        locator = locator[(comma + 1)..];
+                        fetch = "embedded";
+                    } else reason = "unsupported-encoding";
+                } else if (descriptor.ValueKind == JsonValueKind.Object && descriptor.TryGetProperty("content", out JsonElement embedded) &&
+                    Text(embedded, "encoding") == "base64" && Text(embedded, "data") is string base64) {
+                    eligible = true;
+                    fetch = "embedded";
+                    locator = base64;
+                    measuredType = Mime(contentType);
+                } else if (contentType == "application/vnd.microsoft.teams.file.download.info") {
+                    reason = "invalid-descriptor";
+                    if (scope != "personal") reason = "unsupported-scope";
+                    else if (descriptor.TryGetProperty("content", out JsonElement content) && Text(content, "downloadUrl") is string download) {
+                        locator = download;
+                        if (!Uri.TryCreate(locator, UriKind.Absolute, out Uri uri) || !TeamsAttachmentNetwork.IsHttpsDns(uri) || !TeamsAttachmentNetwork.UnderHost(uri.IdnHost, "sharepoint.com")) reason = "unqualified-host";
+                        else if (!HasTempauth(uri)) reason = "auth-unavailable";
+                        else fetch = "personal";
+                    }
+                } else if (eligible) {
+                    reason = "invalid-descriptor";
+                    if (Uri.TryCreate(locator, UriKind.Absolute, out Uri uri) && Uri.TryCreate(service, UriKind.Absolute, out Uri serviceUri)) {
+                        if (TeamsAttachmentNetwork.UnderService(uri, serviceUri) && Regex.IsMatch(uri.AbsolutePath, @"/v3/attachments/[A-Za-z0-9_.-]+/views/original$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) fetch = "inline";
+                        else reason = "unqualified-host";
+                    }
+                }
+                if (eligible && ++slots > 10) { fetch = null; reason = "count-limit"; }
+                string name = SafeName(Text(descriptor, "name"), index);
+                await database.Insert<TeamsAttachmentCapture>().Columns(row => row.Key, row => row.MessageId, row => row.NativeIndex,
+                    row => row.FetchClass, row => row.Locator, row => row.ServiceUrl, row => row.State, row => row.Reason,
+                    row => row.DownloadName, row => row.ContentType, row => row.DueAt)
+                    .Values($"{messageId}:{index}", messageId, index, fetch, locator, service, fetch == null ? "unavailable" : "pending",
+                        fetch == null ? reason : null, name, measuredType, Now).ExecuteAsync(transaction);
+                index++;
+            }
+        }
+        await database.Update<TeamsActivityObservation>().Set(row => row.AttachmentCapturesSeeded == true)
+            .Where(row => row.MessageId == messageId).ExecuteAsync(transaction);
+    }
+
+    internal static string Mime(string value) => MediaTypeHeaderValue.TryParse(value, out MediaTypeHeaderValue type) && type.MediaType?.Contains('*') == false ? type.MediaType : "application/octet-stream";
+    internal static string SafeName(string name, int index) {
+        name = TeamsPublicText.PublicText(name ?? "", "/attachment/name", new List<TeamsContentOmission>());
+        string safe = new string(name.Where(character => !char.IsControl(character) && character != '/' && character != '\\').Take(200).ToArray()).Trim();
+        return safe is "" or "." or ".." ? $"attachment-{index}" : safe;
+    }
+    static bool HasTempauth(Uri uri) => uri.Query.TrimStart('?').Split('&').Any(part => {
+        string[] pair = part.Split('=', 2);
+        return Uri.UnescapeDataString(pair[0]).Equals("tempauth", StringComparison.OrdinalIgnoreCase) && pair.Length == 2 && !string.IsNullOrWhiteSpace(Uri.UnescapeDataString(pair[1]));
+    });
+
+    async Task<bool> EntitledAsync(long id, Transaction transaction = null) {
+        TeamsActivityObservation parent = await database.Load<TeamsActivityObservation>().Where(row => row.MessageId == id).ExecuteEntityAsync(transaction);
+        return options.Enabled && parent != null && parent.BotAppId == options.BotAppId &&
+            Guid.TryParse(parent.TenantId, out Guid tenant) && tenant != Guid.Empty &&
+            (options.AllowedTenantIds.Count == 0 || options.AllowedTenantIds.Contains(tenant)) &&
+            (!parent.ExpiresAt.HasValue || parent.ExpiresAt > Now) &&
+            await database.Load<User>(DB.Count()).Where(user => user.Id == parent.RecipientId && user.Enabled).ExecuteScalarAsync<long>(transaction) == 1;
+    }
+
+    /// <summary>Reconciles one bounded retained-observation batch without fabricating historical content.</summary>
+    public async Task ReconcileAsync(CancellationToken ct) {
+        await foreach (TeamsActivityObservation parent in database.Load<TeamsActivityObservation>().Where(row => !row.AttachmentCapturesSeeded).Limit(64).ExecuteEntitiesAsync()) {
+            ct.ThrowIfCancellationRequested();
+            await MessageService.Transact(database, async transaction => {
+                long claimed = await database.Update<TeamsActivityObservation>().Set(row => row.AttachmentCapturesSeeded == true)
+                    .Where(row => row.MessageId == parent.MessageId && !row.AttachmentCapturesSeeded).ExecuteAsync(transaction);
+                if (claimed == 1 && parent.RawActivity != null) await SeedAsync(database, parent.MessageId, parent.RawActivity, transaction);
+                return true;
+            });
+        }
+    }
+
+    /// <summary>Captures at most one due file; all IO is outside the claim transaction.</summary>
+    public async Task<bool> CaptureNextAsync(CancellationToken ct) {
+        long now = Now;
+        TeamsAttachmentCapture row = await database.Load<TeamsAttachmentCapture>()
+            .Where(item => (item.State == "pending" && item.DueAt <= now) || (item.State == "capturing" && item.LeaseUntil <= now))
+            .OrderBy(item => item.MessageId, item => item.NativeIndex).Limit(1).ExecuteEntityAsync();
+        if (row == null) return false;
+        string priorAttempt = row.AttemptId;
+        string attempt = Guid.NewGuid().ToString("N");
+        bool claimed = await MessageService.Transact(database, async transaction => {
+            if (!await EntitledAsync(row.MessageId, transaction) || row.Attempts >= 2) {
+                string reason = row.Attempts >= 2 ? "timeout" : "authority-unavailable";
+                long removed = await database.Update<TeamsAttachmentCapture>().Set(item => item.State == "unavailable", item => item.Reason == reason, item => item.Locator == null)
+                    .Where(item => item.Key == row.Key && item.Attempts == row.Attempts &&
+                        ((item.State == "pending" && item.DueAt <= now) || (item.State == "capturing" && item.LeaseUntil <= now))).ExecuteAsync(transaction);
+                if (removed == 1) await DeleteAttempt(row, priorAttempt, transaction);
+                return false;
+            }
+            long updated = await database.Update<TeamsAttachmentCapture>().Set(item => item.State == "capturing", item => item.AttemptId == attempt,
+                item => item.Attempts == row.Attempts + 1, item => item.LeaseUntil == now + 115)
+                .Where(item => item.Key == row.Key && item.Attempts == row.Attempts &&
+                    ((item.State == "pending" && item.DueAt <= now) || (item.State == "capturing" && item.LeaseUntil <= now))).ExecuteAsync(transaction);
+            if (updated == 1) await DeleteAttempt(row, priorAttempt, transaction);
+            return updated == 1;
+        });
+        if (!claimed) return true;
+        row.AttemptId = attempt;
+        row.Attempts++;
+        using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(100));
+        string reason = null;
+        bool retry = false;
+        long due = Now + 1;
+        try {
+            if (row.FetchClass == "embedded") {
+                byte[] embedded = Convert.FromBase64String(row.Locator);
+                using MemoryStream stream = new(embedded, writable: false);
+                await StoreAsync(row, stream, embedded.LongLength, row.ContentType, budget.Token);
+            } else {
+                using HttpResponseMessage response = await OpenAsync(row, budget.Token);
+                row.SourceStatus = (int)response.StatusCode;
+                if (response.StatusCode != HttpStatusCode.OK) {
+                    reason = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? "source-denied" : "source-error";
+                    retry = row.SourceStatus == 429 || row.SourceStatus >= 500;
+                    RetryConditionHeaderValue after = response.Headers.RetryAfter;
+                    due = after?.Date?.ToUnixTimeSeconds() ?? (after?.Delta is TimeSpan delay ? Now + (long)Math.Ceiling(delay.TotalSeconds) : Now + 1);
+                } else if (response.Content.Headers.ContentEncoding.Any(encoding => !encoding.Equals("identity", StringComparison.OrdinalIgnoreCase))) reason = "unsupported-encoding";
+                else {
+                    using Stream stream = await response.Content.ReadAsStreamAsync(budget.Token);
+                    await StoreAsync(row, stream, response.Content.Headers.ContentLength, Mime(response.Content.Headers.ContentType?.ToString()), budget.Token);
+                }
+            }
+        } catch (OperationCanceledException) { reason = "timeout"; retry = true; }
+        catch (IOException) { reason = "transport-error"; retry = true; }
+        catch (FormatException) { reason = "invalid-descriptor"; }
+        catch (InvalidDataException error) { reason = error.Message; }
+        catch (HttpRequestException error) { reason = error.Message == "unqualified-host" ? "unqualified-host" : "transport-error"; retry = reason == "transport-error"; }
+        catch (Exception) { reason = "storage-error"; }
+        if (reason != null) {
+            string nextState = retry && row.Attempts < 2 ? "pending" : "unavailable";
+            await MessageService.Transact(database, async transaction => {
+                await DeleteAttempt(row, attempt, transaction);
+                await database.Update<TeamsAttachmentCapture>().Set(item => item.State == nextState,
+                    item => item.Reason == reason, item => item.SourceStatus == row.SourceStatus, item => item.DueAt == due)
+                    .Where(item => item.Key == row.Key && item.State == "capturing" && item.AttemptId == attempt).ExecuteAsync(transaction);
+                return true;
+            });
+        }
+        return true;
+    }
+
+    Task<long> DeleteAttempt(TeamsAttachmentCapture row, string attempt, Transaction transaction = null) => database.Delete<TeamsAttachmentChunk>()
+        .Where(chunk => chunk.MessageId == row.MessageId && chunk.NativeIndex == row.NativeIndex && chunk.AttemptId == attempt).ExecuteAsync(transaction);
+
+    async Task<HttpResponseMessage> OpenAsync(TeamsAttachmentCapture row, CancellationToken ct) {
+        if (!Uri.TryCreate(row.Locator, UriKind.Absolute, out Uri uri) || !TeamsAttachmentNetwork.IsHttpsDns(uri)) throw new InvalidDataException("unqualified-host");
+        Uri service = row.FetchClass == "inline" ? new Uri(row.ServiceUrl) : null;
+        string initialHost = uri.IdnHost;
+        HttpClient client = clients.CreateClient(row.FetchClass == "inline" ? "TeamsAttachmentInline" : "TeamsAttachmentFile");
+        for (int hop = 0; hop <= 21; hop++) {
+            bool allowed = row.FetchClass == "inline" ? TeamsAttachmentNetwork.UnderService(uri, service) :
+                (hop == 0 ? TeamsAttachmentNetwork.UnderHost(uri.IdnHost, "sharepoint.com") && HasTempauth(uri) :
+                    uri.IdnHost.Equals(initialHost, StringComparison.OrdinalIgnoreCase) || new[] { "sharepoint.com", "sharepointonline.com", "files.1drv.com" }.Any(suffix => TeamsAttachmentNetwork.UnderHost(uri.IdnHost, suffix)));
+            if (!allowed || !TeamsAttachmentNetwork.IsHttpsDns(uri)) throw new InvalidDataException(hop == 0 ? "unqualified-host" : "unqualified-redirect");
+            using HttpRequestMessage request = new(HttpMethod.Get, uri);
+            using CancellationTokenSource headers = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            headers.CancelAfter(TimeSpan.FromSeconds(15));
+            HttpResponseMessage response;
+            try {
+                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headers.Token);
+            } catch (Exception error) when (row.FetchClass == "inline" && error is not HttpRequestException && error is not OperationCanceledException && error is not IOException) {
+                throw new InvalidDataException("auth-unavailable");
+            }
+            row.SourceStatus = (int)response.StatusCode;
+            if ((int)response.StatusCode < 300 || (int)response.StatusCode >= 400) return response;
+            Uri location = response.Headers.Location;
+            response.Dispose();
+            if (hop == 21 || location == null || !Uri.TryCreate(uri, location, out Uri next)) throw new InvalidDataException("unqualified-redirect");
+            uri = next;
+        }
+        throw new InvalidDataException("unqualified-redirect");
+    }
+
+    async Task StoreAsync(TeamsAttachmentCapture row, Stream source, long? declared, string type, CancellationToken ct) {
+        if (declared > MaxBytes) throw new InvalidDataException("size-limit");
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[ChunkBytes];
+        int filled = 0;
+        int ordinal = 0;
+        long size = 0;
+        while (true) {
+            int read = await source.ReadAsync(buffer.AsMemory(filled, Math.Min(64 * 1024, buffer.Length - filled)), ct);
+            if (read == 0) break;
+            size += read;
+            if (size > MaxBytes) throw new InvalidDataException("size-limit");
+            hash.AppendData(buffer, filled, read);
+            filled += read;
+            if (filled == buffer.Length) { await WriteChunk(row, ordinal++, buffer, ct); filled = 0; }
+        }
+        if (declared.HasValue && size != declared) throw new InvalidDataException("length-mismatch");
+        if (filled > 0) await WriteChunk(row, ordinal++, buffer[..filled], ct);
+        string digest = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        ct.ThrowIfCancellationRequested();
+        await MessageService.Transact(database, async transaction => {
+            if (!await EntitledAsync(row.MessageId, transaction)) {
+                await DeleteAttempt(row, row.AttemptId, transaction);
+                await database.Update<TeamsAttachmentCapture>().Set(item => item.State == "unavailable", item => item.Reason == "authority-unavailable", item => item.Locator == null)
+                    .Where(item => item.Key == row.Key && item.State == "capturing" && item.AttemptId == row.AttemptId).ExecuteAsync(transaction);
+                return false;
+            }
+            ct.ThrowIfCancellationRequested();
+            long changed = await database.Update<TeamsAttachmentCapture>().Set(item => item.State == "captured", item => item.Size == size,
+                item => item.Sha256 == digest, item => item.ChunkCount == ordinal, item => item.ContentType == type,
+                item => item.Reason == null, item => item.SourceStatus == row.SourceStatus, item => item.Locator == null)
+                .Where(item => item.Key == row.Key && item.State == "capturing" && item.AttemptId == row.AttemptId && item.LeaseUntil > Now).ExecuteAsync(transaction);
+            ct.ThrowIfCancellationRequested();
+            if (changed != 1) await DeleteAttempt(row, row.AttemptId, transaction);
+            return changed == 1;
+        });
+    }
+
+    async Task WriteChunk(TeamsAttachmentCapture row, int ordinal, byte[] bytes, CancellationToken ct) {
+        ct.ThrowIfCancellationRequested();
+        await MessageService.Transact(database, async transaction => {
+            long active = await database.Update<TeamsAttachmentCapture>().Set(item => item.LeaseUntil == item.LeaseUntil)
+                .Where(item => item.Key == row.Key && item.State == "capturing" && item.AttemptId == row.AttemptId && item.LeaseUntil > Now).ExecuteAsync(transaction);
+            if (active != 1 || !await EntitledAsync(row.MessageId, transaction)) throw new InvalidDataException("authority-unavailable");
+            await database.Insert<TeamsAttachmentChunk>().Columns(chunk => chunk.Key, chunk => chunk.MessageId, chunk => chunk.NativeIndex, chunk => chunk.AttemptId, chunk => chunk.Ordinal, chunk => chunk.Bytes)
+                .Values($"{row.Key}:{row.AttemptId}:{ordinal}", row.MessageId, row.NativeIndex, row.AttemptId, ordinal, bytes).ExecuteAsync(transaction);
+            ct.ThrowIfCancellationRequested();
+            return true;
+        });
+    }
+}

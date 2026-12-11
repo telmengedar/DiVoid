@@ -49,11 +49,13 @@ public sealed partial class TeamsMessageService {
                 string child = Pointer(path, field.Key);
                 bool route = path.Length == 0 && field.Key.Equals("serviceUrl", StringComparison.OrdinalIgnoreCase);
                 bool capability = (path.StartsWith("/attachments/", StringComparison.Ordinal) || path.StartsWith("/value/uploadInfo", StringComparison.Ordinal)) && new[] { "contentUrl", "downloadUrl", "uploadUrl", "thumbnailUrl" }.Contains(field.Key, StringComparer.OrdinalIgnoreCase);
+                bool embeddedBytes = path.StartsWith("/attachments/", StringComparison.Ordinal) && path.EndsWith("/content", StringComparison.Ordinal) &&
+                    fields.GetValueOrDefault("encoding") as string == "base64" && field.Key == "data";
                 bool credential = new[] { "authorization", "accessToken", "refreshToken", "clientSecret" }.Contains(field.Key, StringComparer.OrdinalIgnoreCase);
                 bool signInState = signIn && path == "/value" &&
                     new[] { "token", "state", "verificationCode", "code" }.Contains(field.Key, StringComparer.OrdinalIgnoreCase);
-                result[field.Key] = route || capability || credential || signInState
-                    ? Withhold(child, credential || signInState ? "private-credential-or-proof" : "private-route-or-file-capability", omissions)
+                result[field.Key] = route || capability || credential || signInState || embeddedBytes
+                    ? Withhold(child, embeddedBytes ? "private-file-bytes" : credential || signInState ? "private-credential-or-proof" : "private-route-or-file-capability", omissions)
                     : PublicContent(field.Value, child, omissions, signIn);
             }
             return result;
@@ -119,8 +121,9 @@ public sealed partial class TeamsMessageService {
         return body.ToString();
     }
 
-    Task<long> SaveActivity(long messageId, string key, long recipientId, string tenantId, string type, byte[] raw,
-        bool replyable, int status, Transaction transaction, TeamsActivity activity, long? originalMessageId = null) => database.Insert<TeamsActivityObservation>()
+    async Task<long> SaveActivity(long messageId, string key, long recipientId, string tenantId, string type, byte[] raw,
+        bool replyable, int status, Transaction transaction, TeamsActivity activity, long? originalMessageId = null) {
+        long inserted = await database.Insert<TeamsActivityObservation>()
         .Columns(row => row.MessageId, row => row.Key, row => row.BotAppId, row => row.TenantId, row => row.RecipientId,
             row => row.Type, row => row.RawActivity, row => row.Replyable, row => row.ProtocolStatus, row => row.OriginalMessageId,
             row => row.ReceiptCount, row => row.LastReceivedAt, row => row.ObservedAt, row => row.ConversationId, row => row.NativeActivityId,
@@ -128,6 +131,9 @@ public sealed partial class TeamsMessageService {
         .Values(messageId, key, options.BotAppId, tenantId, recipientId, type, raw, replyable, status, originalMessageId,
             1L, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ActivityFields(raw).GetValueOrDefault("conversation") is Dictionary<string, object> conversation ? conversation.GetValueOrDefault("id") as string : null, ActivityFields(raw).GetValueOrDefault("id") as string,
             ObservationKind(activity.Type, replyable, originalMessageId), Outcome(activity.Type), activity.Properties.ContainsKey("divoidUninterpreted") ? "uninterpreted" : "typed").ExecuteAsync(transaction);
+        await TeamsAttachmentCaptureService.SeedAsync(database, messageId, raw, transaction);
+        return inserted;
+    }
 
     static string ObservationKind(string type, bool replyable, long? originalMessageId) => replyable ? "original-message" :
         type == "message" && originalMessageId.HasValue ? "message-redelivery-variant" : "event";
@@ -182,19 +188,11 @@ public sealed partial class TeamsMessageService {
         }, ct);
     }
 
-    /// <summary>Reads untrusted retained content for its original recipient.</summary>
-    /// <param name="callerId">The authenticated reader.</param>
-    /// <param name="messageId">The owning inbox observation identifier.</param>
-    /// <returns>The safe content envelope, never the private raw bytes.</returns>
-    public async Task<TeamsActivityDetails> GetActivityAsync(long callerId, long messageId) {
+    async Task<TeamsActivityObservation> AuthorizedObservation(long callerId, long messageId) {
         if (!options.Enabled || callerId <= 0)
             throw new NotFoundException<Message>(messageId);
         TeamsActivityObservation row = await database.Load<TeamsActivityObservation>().Where(activity => activity.MessageId == messageId && activity.RecipientId == callerId).ExecuteEntityAsync();
-        await CleanupAsync();
-        if (row == null) {
-            await AuthorizedOrigin(callerId, messageId);
-            return new TeamsActivityDetails { MessageId = messageId, Availability = "not-captured", Replyable = true, Attachments = [] };
-        }
+        if (row == null) return null;
         if (row.BotAppId != options.BotAppId || !Guid.TryParse(row.TenantId, out Guid tenant) || tenant == Guid.Empty ||
             (options.AllowedTenantIds.Count > 0 && !options.AllowedTenantIds.Contains(tenant)) ||
             row.ExpiresAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() ||
@@ -202,6 +200,21 @@ public sealed partial class TeamsMessageService {
             throw new NotFoundException<Message>(messageId);
         if (row.Replyable)
             await AuthorizedOrigin(callerId, messageId);
+        return row;
+    }
+
+    /// <summary>Reads untrusted retained content for its original recipient.</summary>
+    /// <param name="callerId">The authenticated reader.</param>
+    /// <param name="messageId">The owning inbox observation identifier.</param>
+    /// <returns>The safe content envelope, never the private raw bytes.</returns>
+    public async Task<TeamsActivityDetails> GetActivityAsync(long callerId, long messageId) {
+        if (!options.Enabled || callerId <= 0) throw new NotFoundException<Message>(messageId);
+        await CleanupAsync();
+        TeamsActivityObservation row = await AuthorizedObservation(callerId, messageId);
+        if (row == null) {
+            await AuthorizedOrigin(callerId, messageId);
+            return new TeamsActivityDetails { MessageId = messageId, Availability = "not-captured", Replyable = true, Attachments = [] };
+        }
         Dictionary<string, object> content = ContentView(row.RawActivity, out TeamsContentOmission[] omissions);
         return new TeamsActivityDetails { MessageId = messageId, Availability = "captured", ActivityType = content.GetValueOrDefault("type") as string, Replyable = row.Replyable,
             OriginalMessageId = row.OriginalMessageId, ReceiptCount = row.ReceiptCount, LastReceivedAt = row.LastReceivedAt,
@@ -210,7 +223,7 @@ public sealed partial class TeamsMessageService {
             ConversationId = (content.GetValueOrDefault("conversation") as Dictionary<string, object>)?.GetValueOrDefault("id") as string, ActivityName = content.GetValueOrDefault("name") as string,
             ReplyToId = content.GetValueOrDefault("replyToId") as string, Timestamp = content.GetValueOrDefault("timestamp") as string,
             ObservationKind = row.ObservationKind, Protocol = new TeamsActivityProtocol { Status = row.ProtocolStatus, Outcome = row.ProtocolOutcome },
-            Activity = content, Omissions = omissions, ReadableText = ReadableContent(content), Attachments = AttachmentIndex(content) };
+            Activity = content, Omissions = omissions, ReadableText = ReadableContent(content), Attachments = await AttachmentAvailability(messageId, AttachmentIndex(content)) };
     }
 
     /// <summary>Reads one native-position attachment descriptor without fetching bytes.</summary>

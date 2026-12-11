@@ -39,6 +39,7 @@ public static class TeamsExtensions {
         if (!configuration.GetValue<bool>("Teams:Enabled"))
             return services;
 
+        services.AddTransient<TeamsAttachmentCaptureService>();
         ValidateConfiguration(configuration);
         AllowedTenants(configuration);
         string clientId = configuration["AzureAd:ClientId"];
@@ -89,6 +90,11 @@ public static class TeamsExtensions {
         services.AddHttpClient("TeamsConnectorDiagnosis", client => client.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
+        services.AddBotHttpClient("TeamsAttachmentInline", botConfig);
+        services.AddHttpClient("TeamsAttachmentInline", client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
+        services.AddHttpClient("TeamsAttachmentFile", client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
         services.AddBotClient<UserTokenClient>(nameof(UserTokenClient), botConfig);
         services.AddBotHttpClient(nameof(ApiClient), botConfig);
         services.AddTeamsApiClient(nameof(ApiClient));

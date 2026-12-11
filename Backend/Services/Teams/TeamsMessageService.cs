@@ -553,12 +553,7 @@ public sealed partial class TeamsMessageService {
 
     async Task CleanupAsync() {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        List<long> observations = new();
-        await foreach (TeamsActivityObservation observation in database.Load<TeamsActivityObservation>()
-            .Where(activity => activity.ExpiresAt != null && activity.ExpiresAt <= now).Limit(64).ExecuteEntitiesAsync())
-            observations.Add(observation.MessageId);
-        foreach (long id in observations)
-            await database.Delete<TeamsActivityObservation>().Where(activity => activity.MessageId == id && activity.ExpiresAt <= now).ExecuteAsync();
+        await CleanupAttachmentsAsync();
         List<long> ids = new();
         await foreach (TeamsMessageOrigin origin in database.Load<TeamsMessageOrigin>()
             .Where(route => route.ExpiresAt != null && route.ExpiresAt <= now).Limit(64).ExecuteEntitiesAsync())
