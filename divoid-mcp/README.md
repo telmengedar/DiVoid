@@ -164,10 +164,13 @@ destination before publication and remove only the attempt's unpublished tempora
 parents are created only when writing a verified HTTP-200 response starts, not for 202/409 metadata.
 Do not treat an error, package version or descriptor as local file success.
 
-Windows primitive qualification has passed its bounded seven-case fixture. Full registered Windows
-download/staging qualification is still pending; the shared implementation is not an installed or
-provider-qualified capability. Use the reviewed source and actual platform results when assessing
-adoption.
+Registered download and staging were exercised with pinned sources and synthetic HTTP on Windows 11,
+Python 3.14.2, 64-bit local NTFS: **25 planned cases, 24 passed, 0 failures, 0 errors, 1 unverified**.
+The file-symlink refusal case could not run because symlink creation lacked privilege (WinError 1314);
+it is not a pass. The 8.3-alias and competing parent/write/reparse branches did run. This qualifies
+the tested local-NTFS scope, not every volume or privileged file-link population. Nothing was installed
+or restarted; live Teams/provider behavior remains unverified. These source increments remain Draft
+until review and Ready publication; a test result does not activate an installed MCP server.
 
 ## Prerequisites
 
