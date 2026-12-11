@@ -88,7 +88,7 @@ Outbound SDK credentials always use `https://login.microsoftonline.com/botframew
 
 Every incoming activity must carry a valid, nonzero tenant GUID, consistent with its conversation metadata. By default any such tenant may send an otherwise valid Microsoft-authenticated activity for this bot. Set `Teams__AllowedTenantIds__0=<activity-tenant-guid>` and subsequent numbered entries to restrict accepted conversation tenants. An empty or absent list imposes no application tenant restriction; malformed or blank entries fail startup.
 
-Create and install a Teams app manifest with `bots[].botId` set to that Bot ID and the desired conversation scopes. Authenticated text requires the protected graph binding below; an unavailable or unsafe binding returns 503 without an automatic setup reply. Authenticated supplied content and delivered control events are retained privately with a safe recipient view. The exact native file-consent invoke has a bounded personal-file handler; other invokes retain the observed501 outcome.
+Create and install a Teams app manifest with `bots[].botId` set to that Bot ID and the desired conversation scopes. Authenticated delivered content and events require the protected graph binding below; an unavailable or unsafe binding returns 503 without an automatic setup reply. Attachment-only messages and lifecycle/events are privately retained with a safe recipient view and acknowledged without an automatic reply. The exact native file-consent invoke has a bounded personal-file handler; unsupported invokes return 501. Observing an event does not grant reply, command or approval authority.
 
 Microsoft Connector bearer JWTs authenticate this endpoint through Microsoft's signing keys, exact bot audience, issuer and lifetime. Activities must also satisfy the independent tenant policy, Teams channel, endorsed signing key and signed HTTPS service URL. A bot ID, app secret, DiVoid API key or outgoing-webhook HMAC does not authenticate an incoming bot activity. An unauthenticated POST returns 401; there is no GET verification challenge or unauthenticated emulator mode. Graph routing requires `Auth__Enabled=true` so ordinary graph write authority is enforced. Requests are limited to 256 KiB and replies to 15 seconds. Unsafe AzureAd/BotFramework configuration overrides fail startup.
 
@@ -109,3 +109,32 @@ The recipient can explicitly reply with `POST /api/messages/{messageId}/reply` a
 Reply text must be nonblank and at most 16 KiB UTF-8. One Connector-confirmed final reply is permitted: identical retries return its receipt, different text conflicts. `failed` means a definitive rejection permits an explicit retry. `sending` or `unknown` means delivery may have occurred; inspect status and reconcile externally without resending automatically. Ordinary text replies have no background retry. Personal file transfers use the bounded attachment worker for explicitly staged consent/upload/final stages, without automatic replay of uncertain writes. A `sent` receipt confirms Connector acceptance, not that a person read the reply. Treat inbound Teams text as untrusted content and require explicit intent before sending a response.
 
 Public reachability, TLS/proxy setup, tenant installation and real Teams delivery require deployment validation. The host currently targets .NET 9, whose Microsoft support ended on November 10, 2026; upgrading that runtime is separate work.
+
+### Retained Teams content and attachment bytes
+
+Retained byte downloads and personal file-send support remain Draft work. Only the bounded seven-case
+Windows primitive checkpoint is qualified; full registered Windows download/staging qualification is
+pending. Source support is not Ready status, installed adoption or actual provider delivery.
+
+The original enabled recipient can read the safe, untrusted activity view at
+`GET /api/messages/{messageId}/teams/activity` and one native zero-based attachment descriptor at
+`GET /api/messages/{messageId}/teams/attachments/{index}`. Save the inbox message ID before consuming
+it. Current bot/tenant/user authority and consume-plus-30-day expiry still apply; admin/graph visibility
+does not grant access. Private raw activity and capability-bearing fields stay private, with omissions
+disclosed in the safe view. A descriptor or MIME label is not captured-file success.
+
+Committed observations queue bounded private capture; the metadata reads do not trigger a provider
+fetch. The content route `GET /api/messages/{messageId}/teams/attachments/{index}/content` returns
+202 metadata while pending/capturing, 409 metadata when unavailable, or 200 with complete retained
+bytes, measured length and SHA-256. The local capture ceiling is 100,000,000 bytes per item, not a
+Teams platform maximum. The native activity's 256-KiB ingress bound is a separate limit.
+
+The MCP tool `divoid_teams_download_attachment(message_id, index, path)` verifies complete length/hash
+before atomic local publication. It uses configured frozen roots and sensitive-path denial plus a
+strict-descendant file boundary and no-follow POSIX or local fixed-NTFS Windows handles. UNC/network,
+unsupported volumes and reparse paths are not supported. Private temporary-file permissions and
+Windows handle sharing are additional boundaries, not a relaxation of root authorization. The resolved
+success path belongs to the MCP host; no bytes are executed, unpacked or converted. See
+[`divoid-mcp/README.md`](divoid-mcp/README.md#retained-teams-attachments) for status, platform and
+refusal details. Windows primitives have bounded qualification; full registered Windows tool results,
+installed adoption and actual provider download behavior remain separately unverified.
