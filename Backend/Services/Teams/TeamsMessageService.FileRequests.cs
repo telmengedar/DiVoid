@@ -33,7 +33,7 @@ public sealed partial class TeamsMessageService {
         string actor = route.UserId ?? target.PersonalUserId;
         if (string.IsNullOrWhiteSpace(actor) || (route.NativeConversationId != null && target.Type != "personal"))
             throw SendError(HttpStatusCode.Conflict, "unsupported-file-target", "Native files require a qualified personal target and actor.");
-        FileData data = PrepareFile(file, route, actor, request.Text, hash);
+        TeamsFileData data = PrepareFile(file, route, actor, request.Text, hash);
         data.AadId = (await database.Load<TeamsPerson>().Where(x => x.RecipientId == caller && x.BotAppId == route.BotAppId &&
             x.TenantId == route.TenantId && x.UserId == actor).ExecuteEntityAsync())?.AadObjectId;
         route.Key = SendKey(caller, parsed.ToString("D")); route.CallerId = caller; route.SendId = parsed.ToString("D");
@@ -67,7 +67,7 @@ public sealed partial class TeamsMessageService {
             throw SendError(HttpStatusCode.Conflict, "unsupported-file-target", "Native files require an observed personal original message.");
         TeamsSend route = new() { CallerId = caller, BotAppId = origin.BotAppId, TenantId = origin.TenantId, ServiceUrl = origin.ServiceUrl,
             BotId = origin.BotId, NativeConversationId = origin.ConversationId, ResolvedConversationId = origin.ConversationId, UserId = origin.SenderId };
-        FileData data = PrepareFile(file, route, origin.SenderId, request.Body, hash);
+        TeamsFileData data = PrepareFile(file, route, origin.SenderId, request.Body, hash);
         data.AadId = (raw.GetValueOrDefault("from") as Dictionary<string, object>)?.GetValueOrDefault("aadObjectId") as string;
         ct.ThrowIfCancellationRequested();
         try {
@@ -95,8 +95,8 @@ public sealed partial class TeamsMessageService {
         return row;
     }
 
-    FileData PrepareFile(TeamsFileTransfer row, TeamsSend route, string actor, string description, string hash) {
-        FileData data = FileState(row);
+    TeamsFileData PrepareFile(TeamsFileTransfer row, TeamsSend route, string actor, string description, string hash) {
+        TeamsFileData data = FileState(row);
         data.Route = route; data.ActorId = actor; data.Description = description;
         data.Context = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         row.ContextHash = Digest(data.Context); row.BodyHash = hash;
@@ -107,7 +107,7 @@ public sealed partial class TeamsMessageService {
         return data;
     }
 
-    async Task FileEligible(TeamsFileTransfer row, FileData data) {
+    async Task FileEligible(TeamsFileTransfer row, TeamsFileData data) {
         if (row.ExpiresAt <= FileNow || !options.Enabled || data.Route.BotAppId != options.BotAppId)
             throw SendError(HttpStatusCode.Conflict, "file-expired", "File authority or deadline is unavailable.");
         if (row.MessageId == 0) {
@@ -135,7 +135,7 @@ public sealed partial class TeamsMessageService {
         _ => TeamsReplyState.Pending
     };
 
-    async Task SaveFileOutcome(TeamsFileTransfer row, FileData data, string stage, string previous) {
+    async Task SaveFileOutcome(TeamsFileTransfer row, TeamsFileData data, string stage, string previous) {
         TeamsReplyState logical = FileLogicalState(stage);
         long? started = logical == TeamsReplyState.Sending ? FileNow : data.Route?.AttemptStartedAt;
         if (data.Route != null && logical == TeamsReplyState.Sending) data.Route.AttemptStartedAt = started;

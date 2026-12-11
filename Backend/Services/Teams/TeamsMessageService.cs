@@ -15,6 +15,7 @@ using Microsoft.Teams.Core.Schema;
 using Npgsql;
 using Pooshit.AspNetCore.Services.Errors.Exceptions;
 using Pooshit.Json;
+using Pooshit.Http;
 using Pooshit.Http.Paths;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
@@ -33,6 +34,8 @@ public sealed partial class TeamsMessageService {
     readonly ITeamsGraphBindingService binding;
     readonly ILogger<TeamsMessageService> logger;
     readonly IHttpClientFactory httpClients;
+
+    readonly IHttpService fileUploads;
     readonly TeamsApprovalOptions approvalOptions;
     readonly TimeProvider approvalTime;
 
@@ -46,9 +49,11 @@ public sealed partial class TeamsMessageService {
     /// <param name="httpClients">The separately bounded diagnostic HTTP client factory.</param>
     /// <param name="approvalOptions">The optional protected approval bindings.</param>
     /// <param name="approvalTime">The native approval clock.</param>
+    /// <param name="fileUploads">The optional qualified tokenless file-write HTTP service.</param>
     public TeamsMessageService(IEntityManager database, MessageService messages, TeamsRoutingOptions options, ITeamsGraphBindingService binding, ILogger<TeamsMessageService> logger,
         ConversationClient connector = null, IHttpClientFactory httpClients = null,
-        TeamsApprovalOptions approvalOptions = null, TimeProvider approvalTime = null) {
+        TeamsApprovalOptions approvalOptions = null, TimeProvider approvalTime = null,
+        [FromKeyedServices("TeamsFileUpload")] IHttpService fileUploads = null) {
         this.database = database;
         this.messages = messages;
         this.options = options;
@@ -56,6 +61,7 @@ public sealed partial class TeamsMessageService {
         this.binding = binding;
         this.logger = logger;
         this.httpClients = httpClients;
+        this.fileUploads = fileUploads;
         this.approvalOptions = approvalOptions;
         this.approvalTime = approvalTime ?? TimeProvider.System;
     }

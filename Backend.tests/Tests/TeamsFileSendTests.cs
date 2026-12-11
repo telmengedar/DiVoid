@@ -7,7 +7,9 @@ using Backend.Services.Teams;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Logging;
 using Pooshit.Json;
+using Pooshit.Http.Paths;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Tokens;
 
@@ -17,6 +19,7 @@ namespace Backend.tests.Tests;
 [TestFixture, Parallelizable]
 public sealed class TeamsFileSendTests {
     static readonly byte[] Bytes = Encoding.UTF8.GetBytes("%PDF binary\0 ß Markdown\n");
+
     const string UploadUrl = "https://tenant.sharepoint.com/a%2Fb?tempauth=exact%2B%2F%3D&x=%2520";
 
     static TeamsFileDescriptor Descriptor(byte[]? bytes = null) => new() { Name = "report.pdf", ContentType = "application/pdf", Size = (bytes ?? Bytes).Length,
@@ -42,7 +45,7 @@ public sealed class TeamsFileSendTests {
         form.Add(new StringContent(Json.WriteString(descriptor ?? Descriptor()), Encoding.UTF8, "application/json"), "metadata");
         form.Add(new ByteArrayContent(bytes ?? Bytes), "file", "ignored-native-name");
         if (extra) form.Add(new StringContent("extra"), "unexpected");
-        return fixture.Host.Send(HttpMethod.Put, message == 0 ? $"api/teams/messages/{id:D}/file" : $"api/messages/{message}/replies/{id:D}/file",
+        return fixture.Host.Send(HttpMethod.Put, message == 0 ? Rest.Path("api/teams/messages", id.ToString("D"), "file") : Rest.Path("api/messages", message, "replies", id.ToString("D"), "file"),
             fixture.UserToken(caller ?? fixture.Database.RecipientId), form);
     }
 
@@ -83,6 +86,7 @@ public sealed class TeamsFileSendTests {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
         byte[]? uploaded = null; string? range = null; string? mime = null; long? length = null;
         using TeamsAttachmentSourceHandler provider = new() { Respond = async (request, ct) => {
+            Assert.That(request.Headers.Authorization, Is.Null);
             uploaded = await request.Content!.ReadAsByteArrayAsync(ct); range = request.Content.Headers.ContentRange!.ToString();
             mime = request.Content.Headers.ContentType!.MediaType; length = request.Content.Headers.ContentLength;
             return new HttpResponseMessage(HttpStatusCode.Created);
@@ -189,7 +193,11 @@ public sealed class TeamsFileSendTests {
     [TestCase(302), TestCase(202), TestCase(500)]
     public async Task UploadNonconfirmationNeverResends(int status) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsAttachmentSourceHandler provider = new() { Respond = (_, _) => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)) };
+        using TeamsAttachmentSourceHandler provider = new() { Respond = (_, _) => {
+            HttpResponseMessage response = new((HttpStatusCode)status);
+            response.Headers.Location = new Uri("https://other.invalid/write?tempauth=redirect-private");
+            return Task.FromResult(response);
+        } };
         using TeamsRoutingFixture fixture = Fixture(db, provider); Guid id = Guid.NewGuid(); await Start(fixture, id);
         await Service(fixture).ProcessFileTransferAsync(default); string context = Context(fixture);
         await Ok(await Callback(fixture, Consent(context))); await Service(fixture).ProcessFileTransferAsync(default);
@@ -223,14 +231,15 @@ public sealed class TeamsFileSendTests {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = new(db);
         long message = await Seed(fixture); Guid id = Guid.NewGuid(); await Ok(await Stage(fixture, id, message));
         MessageReplyRequest request = new() { ReplyId = id.ToString("D"), Format = "file", File = Descriptor(), Body = "report" };
-        using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Post, $"api/messages/{message}/replies", fixture.UserToken(db.RecipientId), new StringContent(Json.WriteString(request),Encoding.UTF8,"application/json"));
+        using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "replies"), fixture.UserToken(db.RecipientId), new StringContent(Json.WriteString(request),Encoding.UTF8,"application/json"));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
         await Service(fixture).ProcessFileTransferAsync(default);
         Assert.That((await Service(fixture).GetReplyAsync(db.RecipientId,message,id)).File.Stage, Is.EqualTo("awaiting-consent"));
-        using HttpResponseMessage singular = await fixture.Host.Send(HttpMethod.Post, $"api/messages/{message}/reply", fixture.UserToken(db.RecipientId), new StringContent(Json.WriteString(request),Encoding.UTF8,"application/json"));
+        using HttpResponseMessage singular = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "reply"), fixture.UserToken(db.RecipientId), new StringContent(Json.WriteString(request),Encoding.UTF8,"application/json"));
         Assert.That(singular.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         using HttpResponseMessage other = await Stage(fixture, Guid.NewGuid(), message, caller: db.OtherId); Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
+
     /// <summary>Claimed writes become Unknown after restart, while unclaimed uploaded work resumes once.</summary>
     /// <param name="stage">The synthetic case variant.</param>
     /// <returns>The asynchronous boundary check.</returns>
@@ -432,6 +441,93 @@ public sealed class TeamsFileSendTests {
         using HttpResponseMessage response = await Callback(fixture,callback);
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         Assert.That((await Receipt(fixture,id)).File.Stage, Is.EqualTo("awaiting-consent"));
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+    }
+
+    /// <summary>Ordinary native HTTP failures retain their original exception object and safe message.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    public async Task OrdinaryFileHttpFailurePreservesExceptionAndMessage() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsLogCapture capture = new();
+        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
+            services => services.AddLogging(builder => builder.AddProvider(capture)));
+        Guid id = Guid.NewGuid(); await Start(fixture, id);
+        HttpRequestException expected = new("synthetic safe file-stage cause", null, HttpStatusCode.BadGateway);
+        fixture.Host.Connector.Failure = expected;
+        await Service(fixture).ProcessFileTransferAsync(default);
+        Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("unknown"));
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That(capture.Entries.Any(entry => ReferenceEquals(entry.Exception, expected)), Is.True);
+        Assert.That(string.Join("\n", capture.Messages), Does.Contain(expected.Message));
+    }
+
+    /// <summary>The native SDK response-quoting cause remains locatable without logging its capability-bearing input.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    public async Task KnownQuotingFileSdkFailureRetainsSafeFramesWithoutCapability() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsLogCapture capture = new();
+        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
+            services => services.AddLogging(builder => builder.AddProvider(capture)));
+        Guid id = Guid.NewGuid(); await Start(fixture, id);
+        const string PrivateInput = "https://tenant.sharepoint.com/file?tempauth=synthetic-file-log-private";
+        fixture.Host.Connector.Status = HttpStatusCode.Forbidden;
+        fixture.Host.Connector.ResponseBody = "{\"error\":{\"message\":\"" + PrivateInput + "\"}}";
+        await Service(fixture).ProcessFileTransferAsync(default);
+        Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("unknown"));
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That(capture.Entries.Any(entry => entry.Level == LogLevel.Warning && entry.Exception == null &&
+            entry.Fields.GetValueOrDefault("Stage") as string == "consent-sending"), Is.True);
+        string logged = string.Join("\n", capture.Messages);
+        Assert.That(logged, Does.Contain("BotHttpClient").And.Contain("HandleResponseAsync"));
+        Assert.That(logged, Does.Not.Contain(PrivateInput).And.Not.Contain("synthetic-file-log-private"));
+    }
+
+    /// <summary>A known input-quoting inner cause suppresses the complete unsafe exception chain only.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    public async Task KnownQuotingFileInnerCauseDoesNotLeakThroughOuterException() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsLogCapture capture = new();
+        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
+            services => services.AddLogging(builder => builder.AddProvider(capture)));
+        Guid id = Guid.NewGuid(); await Start(fixture, id);
+        const string PrivateInput = "https://tenant.sharepoint.com/file?tempauth=synthetic-inner-file-private";
+        fixture.Host.Connector.Failure = new InvalidOperationException("ordinary wrapper", new FormatException(PrivateInput));
+        await Service(fixture).ProcessFileTransferAsync(default);
+        Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("unknown"));
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That(capture.Entries.Any(entry => entry.Level == LogLevel.Warning && entry.Exception == null &&
+            entry.Fields.GetValueOrDefault("Stage") as string == "consent-sending"), Is.True);
+        string logged = string.Join("\n", capture.Messages);
+        Assert.That(logged, Does.Contain(typeof(FormatException).FullName));
+        Assert.That(logged, Does.Not.Contain(PrivateInput).And.Not.Contain("synthetic-inner-file-private"));
+    }
+
+    /// <summary>The pinned IHttpService route forwards cancellation through the qualified upload handler without replay.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    public async Task FileUploadBudgetCancelsQualifiedHttpServiceWrite() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using TeamsAttachmentSourceHandler provider = new() { Respond = async (request, ct) => {
+            Assert.That(request.Headers.Authorization, Is.Null);
+            Assert.That(ct.CanBeCanceled, Is.True);
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new HttpResponseMessage(HttpStatusCode.Created);
+        } };
+        using TeamsRoutingFixture fixture = Fixture(db, provider); Guid id = Guid.NewGuid(); await Start(fixture, id);
+        await Service(fixture).ProcessFileTransferAsync(default);
+        await Ok(await Callback(fixture, Consent(Context(fixture))));
+        using CancellationTokenSource cancel = new();
+        Task<bool> write = Service(fixture).ProcessFileTransferAsync(cancel.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10)); cancel.Cancel();
+        Assert.That(await write.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+        Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("unknown"));
+        Assert.That(await Service(fixture).ProcessFileTransferAsync(default), Is.False);
+        Assert.That(provider.Requests, Has.Count.EqualTo(1));
         Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
     }
 

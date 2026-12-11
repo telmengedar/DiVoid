@@ -30,7 +30,7 @@ public sealed partial class TeamsMessageService {
         return status;
     }
 
-    async Task<int> ApplyFileConsent(TeamsFileTransfer row, FileData data, Dictionary<string, object> fields) {
+    async Task<int> ApplyFileConsent(TeamsFileTransfer row, TeamsFileData data, Dictionary<string, object> fields) {
         Dictionary<string, object> value = fields.GetValueOrDefault("value") as Dictionary<string, object>;
         string context = value?.GetValueOrDefault("context") as string;
         if (context == null || data.Context == null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(context), Encoding.UTF8.GetBytes(data.Context))) return 403;

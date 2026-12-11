@@ -84,7 +84,7 @@ public sealed class TeamsWebhookFixture : IDisposable {
                     if (builder.Name == nameof(Microsoft.Teams.Core.ConversationClient))
                         ReplyRedirectsEnabled = builder.PrimaryHandler is SocketsHttpHandler { AllowAutoRedirect: true } or HttpClientHandler { AllowAutoRedirect: true };
                     if (!preserveOutboundAuthentication)
-                        foreach (DelegatingHandler handler in builder.AdditionalHandlers.Where(handler => handler is not Backend.Services.Teams.TeamsSendObservationHandler).ToArray())
+                        foreach (DelegatingHandler handler in builder.AdditionalHandlers.Where(handler => handler is not Backend.Services.Teams.TeamsSendObservationHandler and not Backend.Services.Teams.TeamsFileCancellationHandler).ToArray())
                             builder.AdditionalHandlers.Remove(handler);
                     builder.PrimaryHandler = Connector;
                 }));

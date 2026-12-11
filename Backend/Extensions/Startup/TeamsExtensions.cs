@@ -5,6 +5,7 @@ using Backend.Auth;
 using Backend.Models.Teams;
 using System.Text;
 using Pooshit.Json;
+using Pooshit.Http;
 using Backend.Services.Teams;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Routing;
@@ -95,8 +96,14 @@ public static class TeamsExtensions {
             .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
         services.AddHttpClient("TeamsAttachmentFile", client => client.Timeout = Timeout.InfiniteTimeSpan)
             .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
+        services.AddTransient<TeamsFileCancellationHandler>();
         services.AddHttpClient("TeamsFileUpload", client => client.Timeout = Timeout.InfiniteTimeSpan)
-            .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
+            .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler)
+            .AddHttpMessageHandler<TeamsFileCancellationHandler>().RemoveAllLoggers();
+        services.AddKeyedSingleton<IHttpService>("TeamsFileUpload", (provider, _) =>
+            new HttpService(provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler("TeamsFileUpload")) {
+                Timeout = Timeout.InfiniteTimeSpan
+            });
         services.AddBotClient<UserTokenClient>(nameof(UserTokenClient), botConfig);
         services.AddBotHttpClient(nameof(ApiClient), botConfig);
         services.AddTeamsApiClient(nameof(ApiClient));

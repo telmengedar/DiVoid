@@ -8,6 +8,7 @@ using Microsoft.Teams.Core;
 using Microsoft.Teams.Core.Http;
 using Microsoft.Teams.Core.Schema;
 using Pooshit.Json;
+using Pooshit.Http;
 using Pooshit.Ocelot.Clients;
 
 namespace Backend.Services.Teams;
@@ -25,7 +26,7 @@ public sealed partial class TeamsMessageService {
             ((x.Stage == "personal-sending" || x.Stage == "consent-sending" || x.Stage == "upload-sending" || x.Stage == "final-sending" || x.Stage == "staging") && x.LeaseUntil <= now))
             .Limit(1).ExecuteEntityAsync();
         if (row == null) return false;
-        FileData data = FileState(row);
+        TeamsFileData data = FileState(row);
         string previous = row.Stage;
         if (previous.EndsWith("-sending", StringComparison.Ordinal) || previous == "staging") {
             data.ErrorStage = previous; data.ErrorCode = previous == "staging" ? "staging-interrupted" : "write-outcome-unknown";
@@ -83,13 +84,13 @@ public sealed partial class TeamsMessageService {
                 }
             }
         } catch (Exception exception) {
-            if (FailureCauses(exception).Any(cause => cause is HttpRequestException || QuotesInput(cause)))
+            if (FailureCauses(exception).Any(QuotesInput))
                 logger.LogWarning("Teams file native stage failed operation={Operation} stage={Stage} details={Details}", row.OperationId, claimed,
                     string.Join("\n", FailureCauses(exception).Select(MessageFreeStack)));
             else logger.LogWarning(exception, "Teams file native stage failed operation={Operation} stage={Stage}", row.OperationId, claimed);
             TeamsFileTransfer latest = await LoadFile(row.CallerId, row.MessageId, Guid.Parse(row.OperationId));
             if (latest?.Stage == claimed) {
-                FileData saved = FileState(latest);
+                TeamsFileData saved = FileState(latest);
                 saved.ErrorStage = claimed;
                 saved.ErrorCode = "write-outcome-unknown";
                 await SaveFileOutcome(latest, saved, "unknown", claimed);
@@ -98,7 +99,7 @@ public sealed partial class TeamsMessageService {
         return true;
     }
 
-    static MessageActivityInput NativeFilePayload(FileData data, bool consent) {
+    static MessageActivityInput NativeFilePayload(TeamsFileData data, bool consent) {
         MessageActivityInput payload = new() { Recipient = new ChannelAccount { Id = data.ActorId } };
         payload.Properties["from"] = new ChannelAccount { Id = data.Route.BotId };
         object content;
@@ -119,7 +120,7 @@ public sealed partial class TeamsMessageService {
         return payload;
     }
 
-    async Task UploadFile(TeamsFileTransfer row, FileData data, CancellationToken ct) {
+    async Task UploadFile(TeamsFileTransfer row, TeamsFileData data, CancellationToken ct) {
         await FileEligible(row, data);
         if (!QualifiedFileUrl(data.UploadUrl, true)) throw new IOException("File upload authentication is unavailable.");
         using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -133,7 +134,9 @@ public sealed partial class TeamsMessageService {
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         request.Content.Headers.ContentLength = data.File.Size;
         request.Content.Headers.ContentRange = new ContentRangeHeaderValue(0, data.File.Size - 1, data.File.Size);
-        using HttpResponseMessage response = await httpClients.CreateClient("TeamsFileUpload").SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
+        request.Options.Set(TeamsFileCancellationHandler.Budget, budget.Token);
+        using HttpResponseMessage response = await fileUploads.Send<HttpResponseMessage>(request,
+            new HttpOptions { CompletionOption = HttpCompletionOption.ResponseHeadersRead, FollowRedirects = false });
         if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.Created))
             throw new HttpRequestException("File PUT did not confirm completion.", null, response.StatusCode);
     }
@@ -148,7 +151,7 @@ public sealed partial class TeamsMessageService {
         });
     }
 
-    async Task ClearFileCapabilities(TeamsFileTransfer row, FileData data) {
+    async Task ClearFileCapabilities(TeamsFileTransfer row, TeamsFileData data) {
         data.UploadUrl = null; data.ContentUrl = null; data.EarlyCallback = null;
         data.ConsentPayload = null; data.Chunks = 0;
         await MoveFile(row, data, row.Stage, row.Stage);
@@ -159,7 +162,7 @@ public sealed partial class TeamsMessageService {
         List<TeamsFileTransfer> rows = new();
         await foreach (TeamsFileTransfer row in database.Load<TeamsFileTransfer>().Where(x => x.ExpiresAt <= now && x.LeaseUntil != 0).Limit(64).ExecuteEntitiesAsync()) rows.Add(row);
         foreach (TeamsFileTransfer row in rows) {
-            FileData data = FileState(row);
+            TeamsFileData data = FileState(row);
             string previous = row.Stage;
             string stage = previous is "completed" or "unknown" or "declined" or "failed" ? previous :
                 previous.EndsWith("-sending", StringComparison.Ordinal) ? "unknown" : "expired";
