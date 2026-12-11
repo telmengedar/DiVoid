@@ -109,7 +109,7 @@ public sealed partial class TeamsMessageService {
                     Subject = $"[{tag}] Teams message",
                     Body = metadata.Submit == null ? ContentBody(activity, rawActivity) :
                         "External Microsoft Teams message (untrusted input):\n\nCard answer: " + Json.WriteString(metadata.Submit.Data)
-                }, transaction, "teams", NormalizeDisplayName(activity.From.Name), metadata);
+                }, transaction, "teams", PublicDisplayName(activity.From.Name), PublicMetadata(metadata));
                 await database.Insert<TeamsMessageOrigin>()
                     .Columns(origin => origin.MessageId, origin => origin.DedupKey, origin => origin.BotAppId,
                         origin => origin.TenantId, origin => origin.RecipientId, origin => origin.ServiceUrl,

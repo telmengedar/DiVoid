@@ -260,7 +260,7 @@ public static class TeamsExtensions {
             if (fields.GetValueOrDefault("channelData") is Dictionary<string, object> channelData)
                 envelope["channelData"] = new Dictionary<string, object> { ["tenant"] = channelData.GetValueOrDefault("tenant") };
             if (fields.GetValueOrDefault("conversation") is Dictionary<string, object> conversation)
-                envelope["conversation"] = new Dictionary<string, object> { ["id"] = conversation.GetValueOrDefault("id"), ["tenantId"] = conversation.GetValueOrDefault("tenantId") };
+                envelope["conversation"] = new Dictionary<string, object> { ["tenantId"] = conversation.GetValueOrDefault("tenantId") };
             activity = TeamsActivity.FromActivity(CoreActivity.FromJsonString(Json.WriteString(envelope)));
             activity.Type = typeName;
         } catch (Exception exception) when (exception is JsonException or FormatException or ArgumentException or InvalidOperationException) {

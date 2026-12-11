@@ -1,3 +1,4 @@
+using static Backend.Services.Teams.TeamsPublicText;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -19,40 +20,27 @@ namespace Backend.Services.Teams;
 public sealed partial class TeamsMessageService {
     static Dictionary<string, object> ActivityFields(byte[] raw) => Json.Read<Dictionary<string, object>>(new UTF8Encoding(false, true).GetString(raw));
 
-    string ActivityKey(TeamsActivity activity, byte[] raw) => Digest(options.BotAppId,
-        Guid.Parse(activity.ChannelData.Tenant.Id).ToString("D"), activity.Conversation?.Id ?? "", Convert.ToHexString(SHA256.HashData(raw)));
+    string ActivityKey(TeamsActivity activity, byte[] raw) {
+        Dictionary<string, object> fields = ActivityFields(raw);
+        string conversationId = (fields.GetValueOrDefault("conversation") as Dictionary<string, object>)?.GetValueOrDefault("id") as string;
+        return Digest(options.BotAppId, Guid.Parse(activity.ChannelData.Tenant.Id).ToString("D"), conversationId ?? "", Convert.ToHexString(SHA256.HashData(raw)));
+    }
 
     static string ReadableHtml(string html) {
-        string images = Regex.Replace(html, @"<img\b[^>]*>", match => {
-            foreach (string attribute in new[] { "alt", "title", "name" }) {
-                Match label = Regex.Match(match.Value, @"\b" + attribute + @"\s*=\s*(?:""(?<value>[^""]*)""|'(?<value>[^']*)'|(?<value>[^\s>]+))",
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-                if (label.Success && !string.IsNullOrWhiteSpace(label.Groups["value"].Value))
-                    return label.Groups["value"].Value;
-            }
+        string images = Regex.Replace(html, @"<img\b(?:[^>""']|""[^""]*""|'[^']*')*>", match => {
+            Dictionary<string, string> attributes = new(StringComparer.OrdinalIgnoreCase);
+            foreach (Match attribute in Regex.Matches(match.Value,
+                @"(?<name>[^\s=/'""<>]+)\s*=\s*(?:""(?<value>[^""]*)""|'(?<value>[^']*)'|(?<value>[^\s>]+))", RegexOptions.CultureInvariant))
+                attributes.TryAdd(attribute.Groups["name"].Value, attribute.Groups["value"].Value);
+            foreach (string name in new[] { "alt", "title", "name" })
+                if (attributes.TryGetValue(name, out string value) && !string.IsNullOrWhiteSpace(value))
+                    return value;
             return "[image: meaning not supplied]";
         }, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         return WebUtility.HtmlDecode(Regex.Replace(images, @"<[^>]*>", "", RegexOptions.CultureInvariant));
     }
 
     static string Pointer(string path, string field) => path + "/" + field.Replace("~", "~0").Replace("/", "~1");
-
-    static string Withhold(string path, string reason, List<TeamsContentOmission> omissions) {
-        const string replacement = "[private capability withheld]";
-        omissions.Add(new TeamsContentOmission { Path = path, Reason = reason, Replacement = replacement });
-        return replacement;
-    }
-
-    static string PublicText(string text, string path, List<TeamsContentOmission> omissions) {
-        string safe = Regex.Replace(text, @"(<img\b[^>]*?\s)(src|srcset)\s*=\s*(?:""[^""]*""|'[^']*'|[^\s>]+)", match =>
-            match.Groups[1].Value + match.Groups[2].Value + "=\"" + Withhold(path + "@img." + match.Groups[2].Value, "private-image-reference", omissions) + "\"",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        return Regex.Replace(safe, @"https?://[^\s<>""']+", match => {
-            string url = Uri.UnescapeDataString(WebUtility.HtmlDecode(match.Value));
-            return (Uri.TryCreate(url, UriKind.Absolute, out Uri parsed) && !string.IsNullOrEmpty(parsed.UserInfo)) || Regex.IsMatch(url, @"[?&#](?:sig|signature|token|access_token|auth|tempauth|sastoken)=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-                ? Withhold(path, "capability-url", omissions) : match.Value;
-        }, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    }
 
     static object PublicContent(object value, string path, List<TeamsContentOmission> omissions, bool signIn) {
         if (value is Dictionary<string, object> fields) {
@@ -83,6 +71,17 @@ public sealed partial class TeamsMessageService {
         Dictionary<string, object> content = (Dictionary<string, object>)PublicContent(fields, "", paths, signIn);
         omissions = paths.ToArray();
         return content;
+    }
+
+    static TeamsMessageMetadata PublicMetadata(TeamsMessageMetadata metadata) {
+        Dictionary<string, object> fields = Json.Read<Dictionary<string, object>>(Json.WriteString(metadata));
+        object safe = PublicContent(fields, "", new List<TeamsContentOmission>(), false);
+        return Json.Read<TeamsMessageMetadata>(Json.WriteString(safe));
+    }
+
+    static string PublicDisplayName(string label) {
+        string normalized = NormalizeDisplayName(label);
+        return normalized == null ? null : PublicText(normalized, "/from/name", new List<TeamsContentOmission>());
     }
 
     static TeamsAttachmentMetadata[] AttachmentIndex(Dictionary<string, object> content) =>
@@ -153,12 +152,12 @@ public sealed partial class TeamsMessageService {
         metadata.ProtocolOutcome = Outcome(activity.Type);
         Dictionary<string, object> content = ContentView(raw, out _);
         string name = content.GetValueOrDefault("name") as string;
-        string kind = originalMessageId.HasValue && activity.Type == "message" ? "message redelivery variant" : activity.Type;
+        string kind = originalMessageId.HasValue && activity.Type == "message" ? "message redelivery variant" : content.GetValueOrDefault("type") as string;
         long messageId = await messages.Insert(0, new MessageDetails { RecipientId = recipientId,
             Subject = $"[{tag}] Teams event",
             Body = "External Microsoft Teams event (untrusted input):\n\n" + kind + (name == null ? "" : "/" + name) +
                 "\nReplyable: false\nProtocol HTTP outcome: " + status + "\n\n" + Json.WriteString(content)
-        }, transaction, "teams", NormalizeDisplayName(activity.From?.Name), metadata);
+        }, transaction, "teams", PublicDisplayName(activity.From?.Name), PublicMetadata(metadata));
         await SaveActivity(messageId, key, recipientId, tenantId, activity.Type, raw, false, status, transaction, activity, originalMessageId);
         return messageId;
     }
@@ -204,10 +203,11 @@ public sealed partial class TeamsMessageService {
         if (row.Replyable)
             await AuthorizedOrigin(callerId, messageId);
         Dictionary<string, object> content = ContentView(row.RawActivity, out TeamsContentOmission[] omissions);
-        return new TeamsActivityDetails { MessageId = messageId, Availability = "captured", ActivityType = row.Type, Replyable = row.Replyable,
+        return new TeamsActivityDetails { MessageId = messageId, Availability = "captured", ActivityType = content.GetValueOrDefault("type") as string, Replyable = row.Replyable,
             OriginalMessageId = row.OriginalMessageId, ReceiptCount = row.ReceiptCount, LastReceivedAt = row.LastReceivedAt,
             ObservedAt = row.ObservedAt, ExpiresAt = row.ExpiresAt, RawRetained = true, Interpretation = row.Interpretation,
-            NativeActivityId = row.NativeActivityId, ConversationId = row.ConversationId, ActivityName = content.GetValueOrDefault("name") as string,
+            NativeActivityId = content.GetValueOrDefault("id") as string,
+            ConversationId = (content.GetValueOrDefault("conversation") as Dictionary<string, object>)?.GetValueOrDefault("id") as string, ActivityName = content.GetValueOrDefault("name") as string,
             ReplyToId = content.GetValueOrDefault("replyToId") as string, Timestamp = content.GetValueOrDefault("timestamp") as string,
             ObservationKind = row.ObservationKind, Protocol = new TeamsActivityProtocol { Status = row.ProtocolStatus, Outcome = row.ProtocolOutcome },
             Activity = content, Omissions = omissions, ReadableText = ReadableContent(content), Attachments = AttachmentIndex(content) };
