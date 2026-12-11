@@ -8,6 +8,9 @@ using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Identity.Abstractions;
+using Moq;
 using Pooshit.Json;
 using Pooshit.Http.Paths;
 using Pooshit.Ocelot.Clients;
@@ -240,6 +243,34 @@ public sealed class TeamsFileSendTests {
         using HttpResponseMessage other = await Stage(fixture, Guid.NewGuid(), message, caller: db.OtherId); Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
 
+    /// <summary>A background file reply uses the native SDK app credential handler and serialized consent without an inbound HTTP context.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    public async Task BackgroundFileReplyUsesNativeAppAuthentication() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        Mock<IAuthorizationHeaderProvider> provider = new(MockBehavior.Strict);
+        provider.Setup(auth => auth.CreateAuthorizationHeaderForAppAsync("https://api.botframework.com/.default",
+                It.Is<AuthorizationHeaderProviderOptions>(value => value.AcquireTokenOptions.AuthenticationOptionsName == "AzureAd"),
+                It.IsAny<CancellationToken>())).ReturnsAsync("Bearer synthetic-file-sdk-credential");
+        using TeamsRoutingFixture fixture = new(db, configureServices: services => {
+            services.RemoveAll<IAuthorizationHeaderProvider>();
+            services.AddSingleton(provider.Object);
+        }, preserveOutboundAuthentication: true);
+        long message = await Seed(fixture);
+        Guid id = Guid.NewGuid();
+        await Ok(await Stage(fixture, id, message));
+        MessageReplyRequest request = new() { ReplyId = id.ToString("D"), Format = "file", File = Descriptor(), Body = "Bericht ß für Toni 📄" };
+        await Ok(await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "replies"), fixture.UserToken(db.RecipientId),
+            new StringContent(Json.WriteString(request), Encoding.UTF8, "application/json")));
+        Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
+        Assert.That(fixture.Host.Services.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>().HttpContext, Is.Null);
+        await Service(fixture).ProcessFileTransferAsync(default);
+        Assert.That(fixture.Host.Connector.HasBearerAuthorization, Is.True);
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That((await Service(fixture).GetReplyAsync(db.RecipientId, message, id)).File.Stage, Is.EqualTo("awaiting-consent"));
+        provider.VerifyAll();
+    }
+
     /// <summary>Claimed writes become Unknown after restart, while unclaimed uploaded work resumes once.</summary>
     /// <param name="stage">The synthetic case variant.</param>
     /// <returns>The asynchronous boundary check.</returns>
@@ -462,26 +493,113 @@ public sealed class TeamsFileSendTests {
         Assert.That(string.Join("\n", capture.Messages), Does.Contain(expected.Message));
     }
 
-    /// <summary>The native SDK response-quoting cause remains locatable without logging its capability-bearing input.</summary>
+    /// <summary>Native Connector stage rejections retain safe status and code without logging capability-bearing input.</summary>
+    /// <param name="stage">The claimed native Connector stage.</param>
     /// <returns>The asynchronous boundary check.</returns>
-    [Test]
-    public async Task KnownQuotingFileSdkFailureRetainsSafeFramesWithoutCapability() {
+    [TestCase("consent-sending"), TestCase("personal-sending"), TestCase("final-sending")]
+    public async Task KnownQuotingFileSdkFailureRetainsSafeFramesWithoutCapability(string stage) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsLogCapture capture = new();
         using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
             services => services.AddLogging(builder => builder.AddProvider(capture)));
-        Guid id = Guid.NewGuid(); await Start(fixture, id);
+        Guid id = Guid.NewGuid();
+        if (stage == "personal-sending") {
+            await Seed(fixture, "channel");
+            await Ok(await Stage(fixture, id));
+            TeamsPerson person = await db.Entities.Load<TeamsPerson>().ExecuteEntityAsync();
+            TeamsSendRequest request = Request(id);
+            request.Target = new() { UserId = person.UserId };
+            await Ok(await Send(fixture, request));
+        } else {
+            await Start(fixture, id);
+            if (stage == "final-sending") {
+                await Service(fixture).ProcessFileTransferAsync(default);
+                await Ok(await Callback(fixture, Consent(Context(fixture))));
+                await Service(fixture).ProcessFileTransferAsync(default);
+            }
+        }
+        int priorRequests = fixture.Host.Connector.Bodies.Count;
         const string PrivateInput = "https://tenant.sharepoint.com/file?tempauth=synthetic-file-log-private";
         fixture.Host.Connector.Status = HttpStatusCode.Forbidden;
-        fixture.Host.Connector.ResponseBody = "{\"error\":{\"message\":\"" + PrivateInput + "\"}}";
+        fixture.Host.Connector.ResponseBody = "{\"error\":{\"code\":\"ForbiddenFileConsent\",\"message\":\"" + PrivateInput + "\"}}";
         await Service(fixture).ProcessFileTransferAsync(default);
         Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("unknown"));
-        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(priorRequests + 1));
         Assert.That(capture.Entries.Any(entry => entry.Level == LogLevel.Warning && entry.Exception == null &&
-            entry.Fields.GetValueOrDefault("Stage") as string == "consent-sending"), Is.True);
+            entry.Fields.GetValueOrDefault("Stage") as string == stage), Is.True);
         string logged = string.Join("\n", capture.Messages);
+        Assert.That(capture.Entries.Any(entry => entry.Level == LogLevel.Warning && entry.Exception == null &&
+            entry.Fields.GetValueOrDefault("HttpStatus") is 403 && entry.Fields.GetValueOrDefault("TeamsStatus") is 403 &&
+            entry.Fields.GetValueOrDefault("TeamsCode") as string == "ForbiddenFileConsent"), Is.True);
         Assert.That(logged, Does.Contain("BotHttpClient").And.Contain("HandleResponseAsync"));
         Assert.That(logged, Does.Not.Contain(PrivateInput).And.Not.Contain("synthetic-file-log-private"));
+    }
+
+    /// <summary>A native credential failure records its HTTP cause without claiming a received Connector rejection.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    public async Task FileCredentialFailureDoesNotClaimConnectorResponse() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsLogCapture capture = new();
+        HttpRequestException expected = new("synthetic safe credential failure", null, HttpStatusCode.Unauthorized);
+        Mock<IAuthorizationHeaderProvider> provider = new(MockBehavior.Strict);
+        provider.Setup(auth => auth.CreateAuthorizationHeaderForAppAsync(It.IsAny<string>(),
+            It.IsAny<AuthorizationHeaderProviderOptions>(), It.IsAny<CancellationToken>())).ThrowsAsync(expected);
+        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() }, services => {
+            services.RemoveAll<IAuthorizationHeaderProvider>();
+            services.AddSingleton(provider.Object);
+            services.AddLogging(builder => builder.AddProvider(capture));
+        }, preserveOutboundAuthentication: true);
+        Guid id = Guid.NewGuid();
+        await Start(fixture, id);
+        await Service(fixture).ProcessFileTransferAsync(default);
+        provider.VerifyAll();
+        Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
+        Assert.That(capture.Entries.Any(entry => ReferenceEquals(entry.Exception, expected) &&
+            entry.Fields.GetValueOrDefault("HttpStatus") is 401 && entry.Fields.GetValueOrDefault("TeamsStatus") == null &&
+            entry.Fields.GetValueOrDefault("TeamsCode") == null), Is.True);
+        Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("unknown"));
+        Assert.That(await Service(fixture).ProcessFileTransferAsync(default), Is.False);
+    }
+
+    /// <summary>Concurrent native file stages retain only their own bounded Connector response metadata.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    public async Task ConcurrentFileStagesDoNotShareResponseObservation() {
+        using TeamsRoutingDatabase firstDb = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingDatabase secondDb = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsLogCapture firstLog = new();
+        using TeamsLogCapture secondLog = new();
+        using TeamsRoutingFixture first = new(firstDb, new() { ["Teams:AllowedSenderIds:0"] = firstDb.RecipientId.ToString() },
+            services => services.AddLogging(builder => builder.AddProvider(firstLog)));
+        using TeamsRoutingFixture second = new(secondDb, new() { ["Teams:AllowedSenderIds:0"] = secondDb.RecipientId.ToString() },
+            services => services.AddLogging(builder => builder.AddProvider(secondLog)));
+        Guid firstId = Guid.NewGuid();
+        Guid secondId = Guid.NewGuid();
+        await Start(first, firstId);
+        await Start(second, secondId);
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        first.Host.Connector.ResponseBarrier = release.Task;
+        second.Host.Connector.ResponseBarrier = release.Task;
+        first.Host.Connector.Status = HttpStatusCode.Forbidden;
+        second.Host.Connector.Status = HttpStatusCode.TooManyRequests;
+        first.Host.Connector.ResponseBody = "{\"error\":{\"code\":\"FirstFileRejected\"}}";
+        second.Host.Connector.ResponseBody = "{\"error\":{\"code\":\"SecondFileThrottled\"}}";
+        Task firstAttempt = Service(first).ProcessFileTransferAsync(default);
+        Task secondAttempt = Service(second).ProcessFileTransferAsync(default);
+        await Task.WhenAll(first.Host.Connector.Started.Task, second.Host.Connector.Started.Task).WaitAsync(TimeSpan.FromSeconds(10));
+        release.SetResult();
+        await Task.WhenAll(firstAttempt, secondAttempt);
+        Assert.That(first.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That(second.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That(firstLog.Entries.Any(entry => entry.Fields.GetValueOrDefault("TeamsStatus") is 403 &&
+            entry.Fields.GetValueOrDefault("TeamsCode") as string == "FirstFileRejected"), Is.True);
+        Assert.That(secondLog.Entries.Any(entry => entry.Fields.GetValueOrDefault("TeamsStatus") is 429 &&
+            entry.Fields.GetValueOrDefault("TeamsCode") as string == "SecondFileThrottled"), Is.True);
+        Assert.That(string.Join("\n", firstLog.Messages), Does.Not.Contain("SecondFileThrottled"));
+        Assert.That(string.Join("\n", secondLog.Messages), Does.Not.Contain("FirstFileRejected"));
+        Assert.That((await Receipt(first, firstId)).State, Is.EqualTo("unknown"));
+        Assert.That((await Receipt(second, secondId)).State, Is.EqualTo("unknown"));
     }
 
     /// <summary>A known input-quoting inner cause suppresses the complete unsafe exception chain only.</summary>
