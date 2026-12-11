@@ -14,6 +14,9 @@ public sealed class TeamsSendRequest {
     /// <summary>The markdown or adaptiveCard payload format.</summary>
     public string Format { get; set; }
 
+    /// <summary>The exact previously staged file descriptor for format=file.</summary>
+    public TeamsFileDescriptor File { get; set; }
+
     /// <summary>The exact markdown body.</summary>
     public string Text { get; set; }
 

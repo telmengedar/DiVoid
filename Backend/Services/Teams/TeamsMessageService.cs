@@ -271,6 +271,7 @@ public sealed partial class TeamsMessageService {
     /// <returns>The confirmed or previously accepted receipt.</returns>
     public async Task<MessageReplyReceipt> ReplyAsync(long callerId, long messageId, MessageReplyBody reply, CancellationToken cancellationToken) {
         TeamsMessageOrigin origin = await AuthorizedOrigin(callerId, messageId);
+        if (reply?.Format == "file") throw SendError(HttpStatusCode.BadRequest, "invalid-body", "Files require an explicit reply UUID.");
         string hash = ReplyHash(reply);
         if (origin.ReplyState == TeamsReplyState.Sent) {
             if (origin.ReplyBodyHash != hash)
@@ -313,7 +314,9 @@ public sealed partial class TeamsMessageService {
             .Where(row => row.MessageId == messageId && row.ReplyId == key).ExecuteEntityAsync();
         if (reply == null)
             throw new NotFoundException<Message>(messageId);
-        return Receipt(reply);
+        MessageReplyDetails receipt = Receipt(reply);
+        receipt.File = await FileReceiptAsync(callerId, messageId, replyId);
+        return receipt;
     }
 
     /// <summary>Claims and attempts one independently idempotent logical response.</summary>
@@ -336,6 +339,9 @@ public sealed partial class TeamsMessageService {
     public async Task<MessageReplyDetails> CreateReplyAsync(long callerId, long messageId, Guid replyId, MessageReplyBody reply, CancellationToken cancellationToken) {
         TeamsMessageOrigin origin = await AuthorizedOrigin(callerId, messageId);
         string key = ReplyKey(replyId);
+        if (reply?.Format == "file") return await ReplyFileAsync(callerId, messageId, replyId, reply, cancellationToken);
+        if (await LoadFile(callerId, messageId, replyId) != null)
+            throw SendError(HttpStatusCode.Conflict, "file-conflict", "The UUID identifies a staged file operation.");
         string hash = ReplyHash(reply);
         bool formatted = FormattedReply(reply);
         if (formatted) {

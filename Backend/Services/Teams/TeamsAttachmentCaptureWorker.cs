@@ -16,6 +16,8 @@ public sealed class TeamsAttachmentCaptureWorker(IServiceScopeFactory scopes, IL
             try {
                 using IServiceScope scope = scopes.CreateScope();
                 TeamsAttachmentCaptureService captures = scope.ServiceProvider.GetRequiredService<TeamsAttachmentCaptureService>();
+                TeamsMessageService teams = scope.ServiceProvider.GetRequiredService<TeamsMessageService>();
+                if (await teams.ProcessFileTransferAsync(stoppingToken)) continue;
                 await captures.ReconcileAsync(stoppingToken);
                 await scope.ServiceProvider.GetRequiredService<TeamsMessageService>().CleanupAttachmentsAsync();
                 if (await captures.CaptureNextAsync(stoppingToken)) continue;

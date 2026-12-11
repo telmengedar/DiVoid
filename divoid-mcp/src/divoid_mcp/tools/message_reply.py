@@ -15,7 +15,7 @@ from ..errors import make_error_content, map_http_error, map_unreachable
 async def _execute(
     message_id: int, config: DivoidConfig, body: str | None = None, reply_id: str | None = None,
     *, send: bool = False, format: str | None = None, card: dict[str, Any] | None = None,
-    mentions: list[dict[str, str]] | None = None,
+    mentions: list[dict[str, str]] | None = None, file: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
         return {"isError": True, "content": make_error_content(
@@ -24,9 +24,11 @@ async def _execute(
     formatted = format is not None or card is not None or mentions is not None
     if send and formatted:
         effective_format = "markdown" if format is None else format
-        valid = effective_format in ("markdown", "adaptiveCard")
+        valid = effective_format in ("markdown", "adaptiveCard", "file")
         if effective_format == "markdown":
             valid = valid and isinstance(body, str) and bool(body.strip()) and card is None
+        elif effective_format == "file":
+            valid = valid and isinstance(file, dict) and reply_id is not None and card is None and mentions is None
         else:
             valid = valid and isinstance(card, dict) and body is None
         if valid and isinstance(body, str):
@@ -60,7 +62,7 @@ async def _execute(
             )}
     route = f"messages/{message_id}/reply" if key is None else f"messages/{message_id}/replies"
     payload: dict[str, Any] = {} if key is None else {"replyId": key}
-    for name, value in (("body", body), ("format", format), ("card", card), ("mentions", mentions)):
+    for name, value in (("body", body), ("format", format), ("card", card), ("mentions", mentions), ("file", file)):
         if value is not None:
             payload[name] = value
     if key is not None and not send:
@@ -114,13 +116,31 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         "key for a retry or omit it as fallback on an old server. Failed permits only an understood "
         "explicit retry, never an automatic retry. Sending/Unknown may have been "
         "accepted externally: inspect status and reconcile, never resend automatically. "
+        "For format=file require reply_id and contained file_path; optional file_name/file_content_type, max62586880bytes. "
+        "Personal native consent is separate from upload and final Connector acceptance; file failures never auto-replay. "
         "Per #435, save message_id in authorized work before consuming/deleting the inbox item; "
         "its private return route remains eligible for 30 days after consumption."
     ))
     async def divoid_reply_message(message_id: int, body: str | None = None, reply_id: str | None = None,
                                    format: str | None = None, card: dict[str, Any] | None = None,
-                                   mentions: list[dict[str, str]] | None = None) -> dict[str, Any]:
-        return await _execute(message_id, config, body, reply_id, send=True, format=format, card=card, mentions=mentions)
+                                   mentions: list[dict[str, str]] | None = None, file_path: str | None = None,
+                                   file_name: str | None = None, file_content_type: str | None = None) -> dict[str, Any]:
+        file = None
+        if format == "file":
+            try:
+                key = str(UUID(reply_id))
+                if not UUID(key).int or isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0 or file_path is None or card is not None or mentions is not None:
+                    raise ValueError()
+            except (ValueError, TypeError, AttributeError):
+                return {"isError": True, "content": make_error_content("invalid-body", "File replies require the original message_id, saved nonzero reply_id and file_path.")}
+            from .teams_stage_file import stage
+            staged = await stage(f"messages/{message_id}/replies/{key}/file", file_path, file_name, file_content_type)
+            if staged.get("isError"):
+                return staged
+            file = staged["file"]
+        elif any(value is not None for value in (file_path, file_name, file_content_type)):
+            return {"isError": True, "content": make_error_content("invalid-body", "File arguments require format=file.")}
+        return await _execute(message_id, config, body, reply_id, send=True, format=format, card=card, mentions=mentions, file=file)
 
     @mcp_server.tool(description=(
         "Without reply_id, inspect the legacy ONE-final receipt; with reply_id, inspect that saved "

@@ -22,6 +22,7 @@ public sealed partial class TeamsMessageService {
             (request.Target.UserId != null && string.IsNullOrWhiteSpace(request.Target.UserId)) ||
             (request.ThreadRootActivityId != null && string.IsNullOrWhiteSpace(request.ThreadRootActivityId)))
             throw SendError(HttpStatusCode.BadRequest, "invalid-body", "Supply a UUIDv4, one known target and one supported payload.");
+        if (request.File != null) throw SendError(HttpStatusCode.BadRequest, "invalid-body", "A staged file requires format=file.");
         ValidateContent(request.Format, request.Text, request.Card);
         Dictionary<string, object> fields = Json.Read<Dictionary<string, object>>(Json.WriteString(request));
         fields.Remove(nameof(TeamsSendRequest.SendId));

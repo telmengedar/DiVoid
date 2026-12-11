@@ -1,0 +1,131 @@
+"""File tools stage exact binary bytes without granting filesystem or native replay authority."""
+import hashlib
+import json
+from uuid import uuid4
+
+import httpx
+import pytest
+import respx
+from mcp.server.fastmcp import FastMCP
+
+from divoid_mcp import http_client, paths
+from divoid_mcp.config import DivoidConfig
+from divoid_mcp.tools import register_tools
+from divoid_mcp.tools.teams_stage_file import stage
+
+
+@pytest.fixture
+def server(tmp_path):
+    paths.init({"DIVOID_MCP_FILE_ROOT": str(tmp_path)})
+    http_client.init("http://divoid.test", "dummy")
+    server = FastMCP("files")
+    server.config = DivoidConfig(base_url="http://divoid.test", api_key="dummy", source="env")
+    register_tools(server)
+    return server
+
+
+@pytest.mark.parametrize("reply", [False, True])
+@respx.mock
+async def test_exact_bytes_staged_before_same_uuid_json(server, tmp_path, reply):
+    content = b"%PDF-1.7\x00\xff\xfe\n exact Markdown"
+    source = tmp_path / "sample.pdf"
+    source.write_bytes(content)
+    key = str(uuid4())
+    descriptor = {"name": "sample.pdf", "contentType": "application/pdf", "size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+    staging_path = f"messages/7/replies/{key}/file" if reply else f"teams/messages/{key}/file"
+
+    async def staged(request):
+        body = await request.aread()
+        assert request.headers["authorization"] == "Bearer dummy"
+        assert int(request.headers["content-length"]) == len(body)
+        assert content in body
+        assert json.dumps(descriptor).encode() in body
+        assert str(source).encode() not in body
+        assert body.count(b'name="file"') == 1
+        return httpx.Response(200, json={**descriptor, "stage": "ready"})
+
+    route = respx.put("http://divoid.test/" + staging_path).mock(side_effect=staged)
+    sent = respx.post("http://divoid.test/" + ("messages/7/replies" if reply else "teams/messages")).mock(return_value=httpx.Response(200, json={"state": "pending", "file": {"stage": "consent-pending"}}))
+    args = {"format": "file", "file_path": str(source)}
+    args.update({"message_id": 7, "reply_id": key} if reply else {"send_id": key, "target": {"conversationId": "personal"}})
+    result = await server._tool_manager.call_tool("divoid_reply_message" if reply else "divoid_teams_send", args)
+    assert result["state"] == "pending"
+    assert route.call_count == sent.call_count == 1
+    payload = json.loads(sent.calls[0].request.content)
+    assert payload["file"] == descriptor
+    assert payload["replyId" if reply else "sendId"] == key
+    assert "base64" not in str(result) and str(source) not in str(result)
+
+
+@pytest.mark.parametrize("kind", ["sensitive", "outside", "symlink", "empty", "directory", "filename"])
+@respx.mock
+async def test_refused_sources_never_stage_or_send(server, tmp_path, kind):
+    source = tmp_path / "file.md"
+    source.write_bytes(b"abc")
+    name = None
+    if kind == "sensitive":
+        source = tmp_path / ".env"; source.write_bytes(b"secret")
+    elif kind == "outside":
+        source = tmp_path.parent / "outside.md"; source.write_bytes(b"outside")
+    elif kind == "symlink":
+        target = tmp_path.parent / "outside.md"; target.write_bytes(b"outside")
+        source.unlink(); source.symlink_to(target)
+    elif kind == "empty":
+        source.write_bytes(b"")
+    elif kind == "directory":
+        source = tmp_path
+    elif kind == "filename":
+        name = "../bad.md"
+    result = await stage("teams/messages/key/file", str(source), name, None)
+    assert result["isError"]
+    assert not respx.calls
+
+
+@pytest.mark.parametrize("status", [302, 400, 409, 500])
+@respx.mock
+async def test_staging_failure_never_posts_and_does_not_follow_redirect(server, tmp_path, status):
+    source = tmp_path / "file.md"; source.write_bytes(b"hello")
+    key = str(uuid4())
+    route = respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(return_value=httpx.Response(status, headers={"Location": "https://untrusted.invalid/capability?token=private"}))
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+    assert result["isError"] and route.call_count == 1 and len(respx.calls) == 1
+    assert "private" not in str(result) and "untrusted" not in str(result)
+
+
+@respx.mock
+async def test_file_reply_requires_saved_uuid_before_read(server, tmp_path):
+    result = await server._tool_manager.call_tool("divoid_reply_message", {"message_id": 7, "format": "file", "file_path": str(tmp_path / "missing.md")})
+    assert result["isError"] and not respx.calls
+
+
+@respx.mock
+async def test_file_change_after_hash_does_not_bind_new_bytes_or_send(server, tmp_path, monkeypatch):
+    source = tmp_path / "file.md"; source.write_bytes(b"first")
+    key = str(uuid4())
+
+    original_stream = http_client._assert_ready().stream
+
+    def changed_before_stream(*args, **kwargs):
+        source.write_bytes(b"other")
+        return original_stream(*args, **kwargs)
+
+    monkeypatch.setattr(http_client._assert_ready(), "stream", changed_before_stream)
+
+    async def changed(request):
+        body = await request.aread()
+        assert hashlib.sha256(b"first").hexdigest().encode() in body
+        assert b"other" in body
+        return httpx.Response(400, json={"code": "invalid-file"})
+
+    route = respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(side_effect=changed)
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+    assert result["isError"] and route.call_count == len(respx.calls) == 1
+
+
+@respx.mock
+async def test_unqualified_platform_is_explicit_and_never_opens_source(server, tmp_path, monkeypatch):
+    import os
+    monkeypatch.delattr(os, "O_NOFOLLOW")
+    result = await stage("teams/messages/key/file", str(tmp_path / "not-opened.md"), None, None)
+    assert result["isError"] and "file-platform-unavailable" in str(result["content"])
+    assert not respx.calls

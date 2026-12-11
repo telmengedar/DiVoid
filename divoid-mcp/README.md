@@ -182,3 +182,35 @@ Key decisions:
 
 On startup the server fetches the health endpoint and computes a SHA-256 of node #8's content, comparing it against a constant pinned in `src/divoid_mcp/version.py`. A mismatch logs a `WARNING` but does not block startup. See `docs/drift-policy.md` for the update procedure.
 
+
+## Personal Teams file sends
+
+`divoid_teams_send(format="file", send_id=<saved UUIDv4>, target=..., file_path=...)`
+and `divoid_reply_message(format="file", message_id=..., reply_id=<saved nonzero UUID>, file_path=...)`
+stage one contained, non-sensitive local file and then initiate native personal file consent. File input
+currently requires the qualified no-follow directory-descriptor APIs (tested on Linux); unsupported
+platforms return `file-platform-unavailable` before a file read or request. Windows file-input support is
+not claimed. Optional
+`file_name` and `file_content_type` override the basename and MIME fallback; optional text/body is a plain
+purpose. File arguments cannot be combined with cards, mentions or channel thread roots. Singular legacy
+replies do not send files. Bytes stream as binary, never as base64 tool text, and are not converted or executed.
+
+REST staging is `PUT /api/teams/messages/{sendId}/file` or
+`PUT /api/messages/{messageId}/replies/{replyId}/file`, under ordinary write/sender or original-recipient
+authority before body processing. Multipart parts are `metadata` JSON `{name,contentType,size,sha256}`
+followed by exactly one binary `file`. Use the same exact descriptor in the existing JSON operation with
+`format="file"`. Staging alone performs no native send. The measured size and SHA256 must match at EOF;
+name/type/size/hash, purpose and target become immutable under the UUID.
+
+The local single-PUT ceiling is **62,586,880 bytes** (191×320KiB, below the documented60MiB fragment ceiling),
+a compatibility limit rather than a platform maximum. Native consent is personal-only. Manifest
+`supportsFiles`/personal scope and actual provider display, consent, upload and recipient opening still need
+separate live qualification. Current December2026 native SharePoint upload URLs require nonempty tempauth;
+uploads carry no bot/Graph/DiVoid bearer credential, follow no redirects and use no Graph upload-session API.
+
+`receipt.file` reports consent, upload and final file-info stages independently. Top-level Sent requires final
+Connector file-info acceptance; it does not prove opening/display. Awaiting consent stays Pending. Decline,
+expiry, duplicate callbacks and repeated UUID requests never reprompt; ambiguous claimed writes become
+Unknown and never automatically replay. Inspect the same saved receipt after interruption. Pending bytes
+expire at most30days after staging, earlier for an expiring reply origin; decline/completion discards local
+outbound bytes. Cleanup retains logical UUID receipts and never extends inbound attachment retention.
