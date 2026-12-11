@@ -1,6 +1,8 @@
 namespace Backend.Services.Teams;
 
 /// <summary>One process-local capture loop; durable rows provide cross-instance recovery.</summary>
+/// <param name="scopes">The application service scopes.</param>
+/// <param name="logger">The worker failure logger.</param>
 public sealed class TeamsAttachmentCaptureWorker(IServiceScopeFactory scopes, ILogger<TeamsAttachmentCaptureWorker> logger) : BackgroundService {
     static readonly SemaphoreSlim wake = new(0, 1);
 
@@ -13,15 +15,24 @@ public sealed class TeamsAttachmentCaptureWorker(IServiceScopeFactory scopes, IL
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         while (!stoppingToken.IsCancellationRequested) {
+            string stage = "scope";
             try {
                 using IServiceScope scope = scopes.CreateScope();
                 TeamsAttachmentCaptureService captures = scope.ServiceProvider.GetRequiredService<TeamsAttachmentCaptureService>();
+                stage = "reconcile";
                 await captures.ReconcileAsync(stoppingToken);
+                stage = "cleanup";
                 await scope.ServiceProvider.GetRequiredService<TeamsMessageService>().CleanupAttachmentsAsync();
+                stage = "capture";
                 if (await captures.CaptureNextAsync(stoppingToken)) continue;
             } catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception) {
-                logger.LogWarning("Teams attachment capture scan failed; durable work remains pending.");
+            catch (Exception exception) {
+                Exception[] causes = TeamsMessageService.FailureCauses(exception).ToArray();
+                if (causes.Any(TeamsMessageService.QuotesInput))
+                    logger.LogError("Teams attachment capture failure stage={Stage} exceptions={ExceptionDetails}; durable work remains pending.",
+                        stage, string.Join("\n", causes.Select(TeamsMessageService.MessageFreeStack)));
+                else
+                    logger.LogError(exception, "Teams attachment capture failure stage={Stage}; durable work remains pending.", stage);
             }
             try { await wake.WaitAsync(TimeSpan.FromSeconds(1), stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }

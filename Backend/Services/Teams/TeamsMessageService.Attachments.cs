@@ -5,6 +5,7 @@ using Pooshit.Ocelot.Clients;
 
 namespace Backend.Services.Teams;
 
+/// <summary>Reads recipient-private completed attachments and removes expired child attempts.</summary>
 public sealed partial class TeamsMessageService {
     async Task<TeamsAttachmentMetadata[]> AttachmentAvailability(long messageId, TeamsAttachmentMetadata[] items) {
         await foreach (TeamsAttachmentCapture row in database.Load<TeamsAttachmentCapture>().Where(item => item.MessageId == messageId).ExecuteEntitiesAsync()) {

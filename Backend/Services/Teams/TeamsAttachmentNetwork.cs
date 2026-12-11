@@ -6,18 +6,28 @@ namespace Backend.Services.Teams;
 /// <summary>Qualifies file destinations and connects directly to the checked public DNS address.</summary>
 public static class TeamsAttachmentNetwork {
     /// <summary>Whether a URI has the permitted HTTPS DNS authority shape.</summary>
+    /// <param name="uri">The supplied destination.</param>
+    /// <returns>Whether the URI has an eligible public-cloud authority shape.</returns>
     public static bool IsHttpsDns(Uri uri) => uri is { IsAbsoluteUri: true, Scheme: "https", Port: 443, HostNameType: UriHostNameType.Dns } &&
         string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Fragment) && !uri.IsLoopback;
 
     /// <summary>Whether a host is strictly beneath the given DNS suffix.</summary>
+    /// <param name="host">The destination DNS host.</param>
+    /// <param name="suffix">The qualified storage namespace.</param>
+    /// <returns>Whether the host is strictly beneath the namespace.</returns>
     public static bool UnderHost(string host, string suffix) => host.EndsWith("." + suffix, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether a URI remains within the signed service base, resolving dot segments first.</summary>
+    /// <param name="uri">The supplied destination.</param>
+    /// <param name="service">The authenticated service base.</param>
+    /// <returns>Whether the destination remains under the service origin and base path.</returns>
     public static bool UnderService(Uri uri, Uri service) => IsHttpsDns(uri) && IsHttpsDns(service) &&
         uri.IdnHost.Equals(service.IdnHost, StringComparison.OrdinalIgnoreCase) &&
         uri.AbsolutePath.StartsWith(service.AbsolutePath.TrimEnd('/') + "/", StringComparison.Ordinal);
 
     /// <summary>Whether an IP address is globally routable for this public-cloud byte path.</summary>
+    /// <param name="address">The resolved destination address.</param>
+    /// <returns>Whether the address is eligible for the public-cloud connection.</returns>
     public static bool IsPublic(IPAddress address) {
         if (address.IsIPv4MappedToIPv6)
             address = address.MapToIPv4();
@@ -35,6 +45,7 @@ public static class TeamsAttachmentNetwork {
     }
 
     /// <summary>Creates a credential-free, nonredirecting handler with DNS pinning and ordinary TLS validation.</summary>
+    /// <returns>The qualified socket handler.</returns>
     public static SocketsHttpHandler CreateHandler() => new() {
         AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
         AutomaticDecompression = DecompressionMethods.None, ConnectTimeout = TimeSpan.FromSeconds(15),
