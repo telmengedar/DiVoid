@@ -57,6 +57,7 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Committed observation acknowledges without starting network IO and remains due in a fresh service instance.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task ObservationCommitDoesNotAwaitFileIoAndPendingSurvivesFreshService() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -74,6 +75,8 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Embedded PDF, Markdown and ZIP bytes are complete, hashed and recipient-private after consumption.</summary>
+    /// <param name="mime">The mime fixture input.</param>
+    /// <returns>The asynchronous qualification.</returns>
     [TestCase("application/pdf"), TestCase("text/markdown"), TestCase("application/zip")]
     [Parallelizable]
     public async Task CapturedBytesMatchAndRemainPrivateAfterConsumption(string mime) {
@@ -101,6 +104,7 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>The hosted loop starts over native Startup and publishes a retained file without a read-triggered fetch.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task HostedWorkerCapturesCommittedObservation() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -114,6 +118,7 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Personal tempauth request preserves escaping and never invokes the native bot credential.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task PersonalTempauthReadHasNoBearerAndPreservesEscaping() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -128,6 +133,7 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Native bot credentials apply to qualified canonical inline paths, and an unsafe redirect is refused before send.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task InlineBotTokenNeverLeavesSignedServicePath() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -144,6 +150,7 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Unsupported and overflow descriptors retain their native indexes and explicit outcomes.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task NativeIndexAndRawSurviveUnsupportedAndEleventhFile() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -161,6 +168,9 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Unsafe initial URLs never reach an injected provider or trigger a credential fallback.</summary>
+    /// <param name="url">The url fixture input.</param>
+    /// <param name="reason">The reason fixture input.</param>
+    /// <returns>The asynchronous qualification.</returns>
     [TestCase("https://tenant.sharepoint.com/a", "auth-unavailable")]
     [TestCase("https://tenant.sharepoint.com.evil.example/a?tempauth=x", "unqualified-host")]
     [TestCase("http://tenant.sharepoint.com/a?tempauth=x", "unqualified-host")]
@@ -180,6 +190,9 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Qualified tokenless storage redirects never copy the initial query capability to the next URL.</summary>
+    /// <param name="next">The next fixture input.</param>
+    /// <param name="allowed">The allowed fixture input.</param>
+    /// <returns>The asynchronous qualification.</returns>
     [TestCase("https://storage.files.1drv.com/file?other=own", true)]
     [TestCase("https://tenant.sharepointonline.com/file", true)]
     [TestCase("https://tenant.sharepoint.com/file", true)]
@@ -202,6 +215,10 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Provider failure retries are bounded, while definitive denial and encoding failures are terminal.</summary>
+    /// <param name="status">The status fixture input.</param>
+    /// <param name="attempts">The attempts fixture input.</param>
+    /// <param name="reason">The reason fixture input.</param>
+    /// <returns>The asynchronous qualification.</returns>
     [TestCase(503, 2, "source-error"), TestCase(429, 2, "source-error"), TestCase(403, 1, "source-denied"), TestCase(404, 1, "source-error")]
     [Parallelizable]
     public async Task SafeGetRetriesAreBounded(int status, int attempts, string reason) {
@@ -219,6 +236,8 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Partial provider bytes and malformed lengths never become readable complete snapshots.</summary>
+    /// <param name="scenario">The scenario fixture input.</param>
+    /// <returns>The asynchronous qualification.</returns>
     [TestCase("interrupt"), TestCase("length"), TestCase("encoding"), TestCase("declared-over")]
     [Parallelizable]
     public async Task PartialChunksNeverPublish(string scenario) {
@@ -245,6 +264,9 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Exactly the local byte cap succeeds with bounded chunks, and one additional byte fails without truncation.</summary>
+    /// <param name="length">The length fixture input.</param>
+    /// <param name="captured">The captured fixture input.</param>
+    /// <returns>The asynchronous qualification.</returns>
     [TestCase(100_000_000L, true), TestCase(100_000_001L, false)]
     [Parallelizable]
     public async Task HundredMillionByteBoundaryIsMeasured(long length, bool captured) {
@@ -267,6 +289,7 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Restart reconciliation seeds retained step1 raw once, with no later mutation of completed bytes.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task ReconcileSeedsRetainedRawOnceAndCapturedBytesAreImmutable() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -286,6 +309,7 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Expired parents cannot authorize an otherwise successful in-flight publication.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task ExpiryDuringCaptureCannotPublish() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -307,6 +331,7 @@ public sealed class TeamsAttachmentCaptureTests {
 
 
     /// <summary>Explicit embedded content bytes use the retained file route while safe content discloses the omission.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task EmbeddedContentBytesStayPrivateAndDownloadExactly() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -325,6 +350,8 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>An image URL is not an inline Bot API credential audience merely because it shares a service origin.</summary>
+    /// <param name="url">The url fixture input.</param>
+    /// <returns>The asynchronous qualification.</returns>
     [TestCase("https://smba.trafficmanager.net/emea/not-an-image")]
     [TestCase("https://smba.trafficmanager.net/emea/../outside/v3/attachments/id/views/original")]
     [TestCase("https://evil.example/emea/v3/attachments/id/views/original")]
@@ -339,7 +366,25 @@ public sealed class TeamsAttachmentCaptureTests {
         Assert.That(source.Requests, Is.Empty);
     }
 
+    /// <summary>An expired observation cannot fall back to a separately retained original reply origin.</summary>
+    /// <returns>The asynchronous qualification.</returns>
+    [Test, Parallelizable]
+    public async Task GetActivity_ExpiredObservationWithLiveOrigin_ReturnsNotFound() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        long id = await Post(fixture, Embedded([1, 2, 3]));
+        TeamsActivityObservation observation = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
+        TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
+        Assert.Multiple(() => { Assert.That(observation.Replyable, Is.True); Assert.That(origin.MessageId, Is.EqualTo(id)); Assert.That(origin.ExpiresAt, Is.Null); });
+        await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ExpiresAt == 1L).ExecuteAsync();
+        using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Get, $"api/messages/{id}/teams/activity", fixture.UserToken(database.RecipientId));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await database.Entities.Load<TeamsActivityObservation>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+        Assert.That(await database.Entities.Load<TeamsMessageOrigin>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+    }
+
     /// <summary>A live claim cannot be duplicated, and an expired older attempt cannot replace the reclaimed snapshot.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task ConcurrentClaimAndStaleAttemptPublishOneImmutableSnapshot() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -378,6 +423,10 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Crash recovery deletes isolated abandoned chunks and counts the abandoned read against the two-attempt bound.</summary>
+    /// <param name="attempts">The attempts fixture input.</param>
+    /// <param name="expected">The expected fixture input.</param>
+    /// <param name="calls">The calls fixture input.</param>
+    /// <returns>The asynchronous qualification.</returns>
     [TestCase(1, "captured", 1), TestCase(2, "unavailable", 0)]
     [Parallelizable]
     public async Task CrashReclaimedAttemptsStayBounded(int attempts, string expected, int calls) {
@@ -396,6 +445,7 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Actual Retry-After controls the durable due time instead of immediate request repetition.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task ActualRetryAfterIsHonored() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -412,6 +462,7 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Cancellation is visible as a bounded safe-read retry, never a completed byte result.</summary>
+    /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]
     public async Task TimeoutUsesTwoAttemptsAndLeavesNoChunks() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
@@ -432,6 +483,8 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Revoked current transport authority prevents even starting a private source read.</summary>
+    /// <param name="changed">The changed fixture input.</param>
+    /// <returns>The asynchronous qualification.</returns>
     [TestCase("recipient"), TestCase("bot"), TestCase("tenant")]
     [Parallelizable]
     public async Task CurrentAuthorityIsRecheckedBeforeClaim(string changed) {
@@ -451,6 +504,8 @@ public sealed class TeamsAttachmentCaptureTests {
     }
 
     /// <summary>Public destination classification excludes private and special-use network addresses.</summary>
+    /// <param name="address">The address fixture input.</param>
+    /// <param name="expected">The expected fixture input.</param>
     [TestCase("127.0.0.1", false), TestCase("10.1.1.1", false), TestCase("172.16.0.1", false), TestCase("192.168.0.1", false)]
     [TestCase("169.254.169.254", false), TestCase("100.64.0.1", false), TestCase("224.0.0.1", false), TestCase("::1", false)]
     [TestCase("fc00::1", false), TestCase("fe80::1", false), TestCase("::ffff:127.0.0.1", false)]

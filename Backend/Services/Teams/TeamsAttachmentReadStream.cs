@@ -6,8 +6,11 @@ namespace Backend.Services.Teams;
 /// <summary>Reads only complete captured chunks, keeping at most one chunk in memory.</summary>
 public sealed class TeamsAttachmentReadStream : Stream {
     readonly long length;
+
     readonly int chunkCount;
+
     readonly Func<int, Task<byte[]>> load;
+
     readonly Func<Task> authorize;
 
     /// <summary>Creates an inbound owner-authorized reader.</summary>
@@ -33,9 +36,13 @@ public sealed class TeamsAttachmentReadStream : Stream {
     }
 
     byte[] chunk;
+
     int ordinal;
+
     int offset;
+
     long position;
+
     bool disposed;
 
     /// <inheritdoc />

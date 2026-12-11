@@ -1,11 +1,12 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
-using System.Text.Json;
+using System.Text;
 using System.Text.RegularExpressions;
 using Backend.Models.Messages;
 using Backend.Models.Users;
 using Backend.Services.Messages;
+using Pooshit.Json;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Tokens;
@@ -13,26 +14,34 @@ using Pooshit.Ocelot.Tokens;
 namespace Backend.Services.Teams;
 
 /// <summary>Durable bounded safe-GET capture with atomic complete-byte publication.</summary>
+/// <param name="database">The private application database.</param>
+/// <param name="options">The configured transport authority.</param>
+/// <param name="clients">The qualified provider HTTP clients.</param>
 public sealed class TeamsAttachmentCaptureService(IEntityManager database, TeamsRoutingOptions options, IHttpClientFactory clients) {
     /// <summary>The initial local per-file byte bound.</summary>
     public const long MaxBytes = 100_000_000;
+
     /// <summary>The private chunk bound.</summary>
     public const int ChunkBytes = 1024 * 1024;
+
     static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-    static string Text(JsonElement element, string property) => element.ValueKind == JsonValueKind.Object &&
-        element.TryGetProperty(property, out JsonElement field) && field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+    static string Text(object element, string property) => (element as Dictionary<string, object>)?.GetValueOrDefault(property) as string;
 
     /// <summary>Seeds descriptors in the same transaction as the private raw observation.</summary>
+    /// <param name="database">The private application database.</param>
+    /// <param name="messageId">The parent observation.</param>
+    /// <param name="raw">The authenticated raw activity.</param>
+    /// <param name="transaction">The observation transaction.</param>
+    /// <returns>The descriptor persistence operation.</returns>
     internal static async Task SeedAsync(IEntityManager database, long messageId, byte[] raw, Transaction transaction) {
-        using JsonDocument document = JsonDocument.Parse(raw);
-        JsonElement activity = document.RootElement;
+        Dictionary<string, object> activity = Json.Read<Dictionary<string, object>>(new UTF8Encoding(false, true).GetString(raw));
         string service = Text(activity, "serviceUrl");
-        string scope = activity.TryGetProperty("conversation", out JsonElement conversation) ? Text(conversation, "conversationType") : null;
+        string scope = Text(activity.GetValueOrDefault("conversation"), "conversationType");
         int slots = 0;
-        if (activity.TryGetProperty("attachments", out JsonElement attachments) && attachments.ValueKind == JsonValueKind.Array) {
+        if (activity.GetValueOrDefault("attachments") is IEnumerable<object> attachments) {
             int index = 0;
-            foreach (JsonElement descriptor in attachments.EnumerateArray()) {
+            foreach (object descriptor in attachments) {
                 string contentType = Text(descriptor, "contentType");
                 string locator = Text(descriptor, "contentUrl");
                 string fetch = null;
@@ -47,7 +56,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
                         locator = locator[(comma + 1)..];
                         fetch = "embedded";
                     } else reason = "unsupported-encoding";
-                } else if (descriptor.ValueKind == JsonValueKind.Object && descriptor.TryGetProperty("content", out JsonElement embedded) &&
+                } else if (descriptor is Dictionary<string, object> fields && fields.GetValueOrDefault("content") is object embedded &&
                     Text(embedded, "encoding") == "base64" && Text(embedded, "data") is string base64) {
                     eligible = true;
                     fetch = "embedded";
@@ -56,7 +65,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
                 } else if (contentType == "application/vnd.microsoft.teams.file.download.info") {
                     reason = "invalid-descriptor";
                     if (scope != "personal") reason = "unsupported-scope";
-                    else if (descriptor.TryGetProperty("content", out JsonElement content) && Text(content, "downloadUrl") is string download) {
+                    else if (Text((descriptor as Dictionary<string, object>)?.GetValueOrDefault("content"), "downloadUrl") is string download) {
                         locator = download;
                         if (!Uri.TryCreate(locator, UriKind.Absolute, out Uri uri) || !TeamsAttachmentNetwork.IsHttpsDns(uri) || !TeamsAttachmentNetwork.UnderHost(uri.IdnHost, "sharepoint.com")) reason = "unqualified-host";
                         else if (!HasTempauth(uri)) reason = "auth-unavailable";
@@ -84,11 +93,13 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
     }
 
     internal static string Mime(string value) => MediaTypeHeaderValue.TryParse(value, out MediaTypeHeaderValue type) && type.MediaType?.Contains('*') == false ? type.MediaType : "application/octet-stream";
+
     internal static string SafeName(string name, int index) {
         name = TeamsPublicText.PublicText(name ?? "", "/attachment/name", new List<TeamsContentOmission>());
         string safe = new string(name.Where(character => !char.IsControl(character) && character != '/' && character != '\\').Take(200).ToArray()).Trim();
         return safe is "" or "." or ".." ? $"attachment-{index}" : safe;
     }
+
     static bool HasTempauth(Uri uri) => uri.Query.TrimStart('?').Split('&').Any(part => {
         string[] pair = part.Split('=', 2);
         return Uri.UnescapeDataString(pair[0]).Equals("tempauth", StringComparison.OrdinalIgnoreCase) && pair.Length == 2 && !string.IsNullOrWhiteSpace(Uri.UnescapeDataString(pair[1]));
@@ -104,6 +115,8 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
     }
 
     /// <summary>Reconciles one bounded retained-observation batch without fabricating historical content.</summary>
+    /// <param name="ct">The shutdown cancellation.</param>
+    /// <returns>The bounded reconciliation operation.</returns>
     public async Task ReconcileAsync(CancellationToken ct) {
         await foreach (TeamsActivityObservation parent in database.Load<TeamsActivityObservation>().Where(row => !row.AttachmentCapturesSeeded).Limit(64).ExecuteEntitiesAsync()) {
             ct.ThrowIfCancellationRequested();
@@ -117,6 +130,8 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
     }
 
     /// <summary>Captures at most one due file; all IO is outside the claim transaction.</summary>
+    /// <param name="ct">The shutdown cancellation.</param>
+    /// <returns>Whether a due file was processed.</returns>
     public async Task<bool> CaptureNextAsync(CancellationToken ct) {
         long now = Now;
         TeamsAttachmentCapture row = await database.Load<TeamsAttachmentCapture>()
