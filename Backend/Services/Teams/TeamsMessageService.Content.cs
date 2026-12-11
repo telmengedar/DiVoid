@@ -173,10 +173,11 @@ public sealed partial class TeamsMessageService {
         }, ct);
     }
 
-    async Task<TeamsActivityObservation> AuthorizedObservation(long callerId, long messageId) {
+    async Task<TeamsActivityObservation> AuthorizedObservation(long callerId, long messageId, bool cleanup = false) {
         if (!options.Enabled || callerId <= 0)
             throw new NotFoundException<Message>(messageId);
         TeamsActivityObservation row = await database.Load<TeamsActivityObservation>().Where(activity => activity.MessageId == messageId && activity.RecipientId == callerId).ExecuteEntityAsync();
+        if (cleanup) await CleanupAsync();
         if (row == null) return null;
         if (row.BotAppId != options.BotAppId || !Guid.TryParse(row.TenantId, out Guid tenant) || tenant == Guid.Empty ||
             (options.AllowedTenantIds.Count > 0 && !options.AllowedTenantIds.Contains(tenant)) ||
@@ -193,9 +194,7 @@ public sealed partial class TeamsMessageService {
     /// <param name="messageId">The owning inbox observation identifier.</param>
     /// <returns>The safe content envelope, never the private raw bytes.</returns>
     public async Task<TeamsActivityDetails> GetActivityAsync(long callerId, long messageId) {
-        if (!options.Enabled || callerId <= 0) throw new NotFoundException<Message>(messageId);
-        await CleanupAsync();
-        TeamsActivityObservation row = await AuthorizedObservation(callerId, messageId);
+        TeamsActivityObservation row = await AuthorizedObservation(callerId, messageId, cleanup: true);
         if (row == null) {
             await AuthorizedOrigin(callerId, messageId);
             return new TeamsActivityDetails { MessageId = messageId, Availability = "not-captured", Replyable = true, Attachments = [] };

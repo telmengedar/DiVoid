@@ -339,6 +339,22 @@ public sealed class TeamsAttachmentCaptureTests {
         Assert.That(source.Requests, Is.Empty);
     }
 
+    /// <summary>An expired observation cannot fall back to a separately retained original reply origin.</summary>
+    [Test, Parallelizable]
+    public async Task GetActivity_ExpiredObservationWithLiveOrigin_ReturnsNotFound() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        long id = await Post(fixture, Embedded([1, 2, 3]));
+        TeamsActivityObservation observation = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
+        TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
+        Assert.Multiple(() => { Assert.That(observation.Replyable, Is.True); Assert.That(origin.MessageId, Is.EqualTo(id)); Assert.That(origin.ExpiresAt, Is.Null); });
+        await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ExpiresAt == 1L).ExecuteAsync();
+        using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Get, $"api/messages/{id}/teams/activity", fixture.UserToken(database.RecipientId));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await database.Entities.Load<TeamsActivityObservation>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+        Assert.That(await database.Entities.Load<TeamsMessageOrigin>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+    }
+
     /// <summary>A live claim cannot be duplicated, and an expired older attempt cannot replace the reclaimed snapshot.</summary>
     [Test, Parallelizable]
     public async Task ConcurrentClaimAndStaleAttemptPublishOneImmutableSnapshot() {
