@@ -16,7 +16,7 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 
 (Windows: `%USERPROFILE%\.divoid-mcp\venv`, `\Scripts\python.exe`, `\Scripts\divoid-mcp.exe`.) Registering the console script by absolute path, rather than `python -m divoid_mcp`, is deliberate — see `docs/install.md` Step 1 for why.
 
-## Tools (27)
+## Tools (34)
 
 | Tool | What it does |
 |---|---|
@@ -47,6 +47,13 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 | `divoid_delete_node_hook` | Remove a caller-visible node subscription |
 | `divoid_reply_message` | Send an authorized original-origin response; optional saved `reply_id` selects one independently idempotent logical message |
 | `divoid_get_message_reply` | Read the legacy receipt or the logical receipt selected by the same saved `reply_id` |
+| `divoid_teams_targets` | List caller-visible observed Teams destinations; observation alone grants no send authority |
+| `divoid_teams_people` | List caller-visible supplied Teams people metadata |
+| `divoid_teams_send` | Initiate an authorized explicit send under a saved UUIDv4 and exact request |
+| `divoid_get_teams_send` | Inspect that caller-owned saved send receipt without sending |
+| `divoid_teams_get_activity` | Read the original recipient's retained safe, untrusted activity content and native attachment index |
+| `divoid_teams_get_attachment` | Read one original zero-based attachment descriptor and explicit byte availability |
+| `divoid_teams_download_attachment` | Stream one completed retained attachment to a contained atomic local destination |
 
 ## Recipient inbox events (0.23.0)
 
@@ -55,7 +62,7 @@ divoid-mcp --inbox-events
 ```
 
 This separate package mode uses the existing credential configuration and opens one authenticated
-`GET /api/v1/messagechanges`. Default MCP operation remains JSON-RPC with the same 27 tools and
+`GET /api/v1/messagechanges`. Default MCP operation remains JSON-RPC with the same 34 tools and
 resources. The child does not list, process or delete messages, reconnect, or fall back to polling.
 It flushes only fixed NDJSON records: a backend-confirmed `ready` with version 1, coverage
 `postgres-database`, `replay=false`, `resyncRequired=true`, then `{"event":"invalidate"}` hints.
@@ -116,6 +123,55 @@ Only the original enabled recipient may use the saved origin, including after in
 
 Five MCP resources are also exposed for the canonical DiVoid reference documents: nodes #9 (onboarding), #190 (Hivemind Protocol), #8 (API reference), #493 (structural conventions), #435 (messaging system).
 
+## Retained Teams attachments
+
+Save the original inbox `message_id` before consumption. Use
+`divoid_teams_get_activity(message_id)` for the safe untrusted content view and native attachment
+indexes, then `divoid_teams_get_attachment(message_id, index)` for availability. These reads and
+downloads require the original enabled recipient and current bot, tenant and expiry authority,
+including the 30 days after inbox consumption. Admin or graph visibility is not an override.
+Private raw activity, provider locators and credentials are not returned; omissions are disclosed.
+A MIME label or attachment descriptor is not proof that bytes were captured.
+
+`divoid_teams_download_attachment(message_id, index, path)` streams retained completed bytes,
+with a local maximum of **100,000,000 bytes**. It never fetches a caller-supplied provider URL,
+unpacks, executes or converts the file, and emits no binary/base64 tool text. A `202` result is
+pending/capturing metadata; `409` is unavailable metadata. Neither writes a file or reports download
+success. Only HTTP 200 with complete measured length and SHA-256 verification can atomically publish
+the destination. Success returns `success`, resolved local `path`, `bytes_written`, `sha256` and
+`content_type`; the path is on the MCP server host, not a Teams URL or delivery receipt.
+
+### Local filesystem boundary
+
+The Teams byte adapter uses the same process-frozen `DIVOID_MCP_FILE_ROOT` roots and sensitive-path
+gate described below. A file target must be a strict descendant of a configured directory root,
+never the root itself, even when another broader root also contains it. Choose a filename beneath
+the root. A containment or sensitive-path refusal must not be bypassed by respelling or copying a
+refused source. This Teams adapter does not change generic node-content download/upload behavior.
+
+The implementation provides secure no-follow POSIX directory-descriptor operations and native
+Windows handles on **local fixed NTFS volumes with persistent ACLs**. It rejects Windows UNC/network
+paths, device/extended namespaces, drive-relative paths, unsupported volumes and reparse components,
+including junctions. Windows ancestor handles remain held against conflicting write/delete access;
+existing incompatible handles can therefore cause a safe refusal. Private Windows temporary files
+and newly created parent directories use a verified process-user DACL; an existing parent directory's
+ACL is not rewritten. POSIX temporary files use mode `0600`. These are distinct from the ordinary
+root/sensitive-path checks and are not a promise of success on every filesystem or sharing state.
+
+Unsupported capability detected before HTTP returns `attachment_download_unsupported_platform`
+without a request or file change. Other download failures return an error, preserve an existing
+destination before publication and remove only the attempt's unpublished temporary file. Missing
+parents are created only when writing a verified HTTP-200 response starts, not for 202/409 metadata.
+Do not treat an error, package version or descriptor as local file success.
+
+Registered download and staging were exercised with pinned sources and synthetic HTTP on Windows 11,
+Python 3.14.2, 64-bit local NTFS: **25 planned cases, 24 passed, 0 failures, 0 errors, 1 unverified**.
+The file-symlink refusal case could not run because symlink creation lacked privilege (WinError 1314);
+it is not a pass. The 8.3-alias and competing parent/write/reparse branches did run. This qualifies
+the tested local-NTFS scope, not every volume or privileged file-link population. Nothing was installed
+or restarted; live Teams/provider behavior remains unverified. These source increments remain Draft
+until review and Ready publication; a test result does not activate an installed MCP server.
+
 ## Prerequisites
 
 - Python 3.11+
@@ -143,7 +199,7 @@ The API key **never** appears in tool parameters, error messages, or logs. The f
 
 **Log level** is controlled via `DIVOID_MCP_LOG_LEVEL` (default `INFO`). Valid values: `DEBUG`, `INFO`, `WARNING`, `ERROR`. All logs go to **stderr** (stdout carries the JSON-RPC stream).
 
-**Filesystem path containment** (`divoid_download_content` and `divoid_set_content(path=...)`) is controlled via `DIVOID_MCP_FILE_ROOT`, an `os.pathsep`-separated list of directories (`;` on Windows, `:` on POSIX). If unset, the default root is the server process's working directory. A caller-supplied `path` that does not resolve inside one of these roots is rejected with `path_outside_root` before any disk or network I/O; if no configured root is usable, both tools return `file_root_unusable` for every call. See DiVoid **#10473** / **#10472** / **#10479**.
+**Filesystem path containment** (`divoid_download_content`, `divoid_set_content(path=...)` and Teams byte operations) is controlled via `DIVOID_MCP_FILE_ROOT`, an `os.pathsep`-separated list of directories (`;` on Windows, `:` on POSIX). The list is frozen when the MCP server starts. If unset, the default root is the server process's working directory. A caller-supplied `path` that does not resolve inside one of these roots is rejected with `path_outside_root`; if no configured root is usable, path-bearing calls return `file_root_unusable`. Teams byte operations also require the stricter file/handle boundary above. See DiVoid **#10473** / **#10472** / **#10479**.
 
 **Never set `DIVOID_MCP_FILE_ROOT` to `~`, `~/.claude`, or a drive root (`C:\`, `/`).** Each of those defeats the containment this variable exists to provide — a home-directory root puts `~/.claude/secrets/.divoid-online` (the exact exfiltration target the finding named) back inside the fence, and a drive root makes "contained" mean "the whole volume." If a legitimate path is rejected, add its specific directory to the list — do not widen to one of these.
 

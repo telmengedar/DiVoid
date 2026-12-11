@@ -488,7 +488,10 @@ public sealed partial class TeamsMessageService {
                 messageId, replyId, stage, status);
     }
 
-    static bool QuotesInput(Exception exception) {
+    /// <summary>Identifies exception types and SDK throw sites known to quote private input.</summary>
+    /// <param name="exception">The observed exception cause.</param>
+    /// <returns>Whether message-free diagnostics are required.</returns>
+    internal static bool QuotesInput(Exception exception) {
         if (exception is FormatException)
             return true;
         for (Type type = exception.GetType(); type != null; type = type.BaseType)
@@ -499,7 +502,10 @@ public sealed partial class TeamsMessageService {
             origin.Name.StartsWith("<HandleResponseAsync>", StringComparison.Ordinal);
     }
 
-    static IEnumerable<Exception> FailureCauses(Exception exception) {
+    /// <summary>Enumerates an exception and its complete nested cause chain.</summary>
+    /// <param name="exception">The observed exception.</param>
+    /// <returns>The outer and nested causes.</returns>
+    internal static IEnumerable<Exception> FailureCauses(Exception exception) {
         yield return exception;
         IEnumerable<Exception> inner = exception is AggregateException aggregate ? aggregate.InnerExceptions :
             exception.InnerException == null ? [] : [exception.InnerException];
@@ -508,7 +514,10 @@ public sealed partial class TeamsMessageService {
                 yield return descendant;
     }
 
-    static string MessageFreeStack(Exception exception) {
+    /// <summary>Formats exception type and source frames without input-bearing messages.</summary>
+    /// <param name="exception">The known input-quoting cause.</param>
+    /// <returns>The type and locatable source frames.</returns>
+    internal static string MessageFreeStack(Exception exception) {
         StringBuilder details = new(exception.GetType().FullName);
         foreach (StackFrame frame in new StackTrace(exception, true).GetFrames() ?? []) {
             System.Reflection.MethodBase method = frame.GetMethod();
@@ -553,12 +562,7 @@ public sealed partial class TeamsMessageService {
 
     async Task CleanupAsync() {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        List<long> observations = new();
-        await foreach (TeamsActivityObservation observation in database.Load<TeamsActivityObservation>()
-            .Where(activity => activity.ExpiresAt != null && activity.ExpiresAt <= now).Limit(64).ExecuteEntitiesAsync())
-            observations.Add(observation.MessageId);
-        foreach (long id in observations)
-            await database.Delete<TeamsActivityObservation>().Where(activity => activity.MessageId == id && activity.ExpiresAt <= now).ExecuteAsync();
+        await CleanupAttachmentsAsync();
         List<long> ids = new();
         await foreach (TeamsMessageOrigin origin in database.Load<TeamsMessageOrigin>()
             .Where(route => route.ExpiresAt != null && route.ExpiresAt <= now).Limit(64).ExecuteEntitiesAsync())

@@ -57,7 +57,7 @@ public class TeamsActivityContentTests {
             Assert.That(view.Replyable, Is.True);
             Assert.That(view.Attachments.Select(item => item.Index), Is.EqualTo(new[] { 0, 1 }));
             Assert.That(view.Attachments[1].Name, Is.EqualTo("ready.zip"));
-            Assert.That(view.Attachments.All(item => item.Availability == "not-captured"), Is.True);
+            Assert.That(view.Attachments.All(item => item.Availability == "unavailable"), Is.True);
             Assert.That(content, Does.Contain("unfiltered ✓").And.Contain("opaque-file").And.Contain("alt='😂'"));
             Assert.That(content, Does.Not.Contain(TeamsWebhookFixture.ServiceUrl).And.Not.Contain("private.invalid").And.Not.Contain("hidden"));
             Assert.That(view.Omissions.Select(item => item.Path), Does.Contain("/serviceUrl").And.Contain("/attachments/1/content/downloadUrl"));

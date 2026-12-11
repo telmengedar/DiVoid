@@ -5,12 +5,14 @@ using Backend.Auth;
 using Backend.Models.Teams;
 using System.Text;
 using Pooshit.Json;
+using Pooshit.Http;
 using Backend.Services.Teams;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Web;
+using Microsoft.Extensions.Http;
 using Microsoft.Teams.Apps;
 using Microsoft.Teams.Apps.Clients;
 using Microsoft.Teams.Apps.Schema;
@@ -39,6 +41,7 @@ public static class TeamsExtensions {
         if (!configuration.GetValue<bool>("Teams:Enabled"))
             return services;
 
+        services.AddTransient<TeamsAttachmentCaptureService>();
         ValidateConfiguration(configuration);
         AllowedTenants(configuration);
         string clientId = configuration["AzureAd:ClientId"];
@@ -89,6 +92,20 @@ public static class TeamsExtensions {
         services.AddHttpClient("TeamsConnectorDiagnosis", client => client.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
+        services.AddBotHttpClient("TeamsAttachmentInline", botConfig);
+        services.AddHttpClient("TeamsAttachmentInline", client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
+        services.AddHttpClient("TeamsAttachmentFile", client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(TeamsAttachmentNetwork.CreateHandler).RemoveAllLoggers();
+        services.AddTransient<TeamsRequestCancellationHandler>();
+        foreach (string name in new[] { "TeamsAttachmentInline", "TeamsAttachmentFile" }) {
+            services.Configure<HttpClientFactoryOptions>(name, options => options.HttpMessageHandlerBuilderActions.Add(builder =>
+                builder.AdditionalHandlers.Insert(0, builder.Services.GetRequiredService<TeamsRequestCancellationHandler>())));
+            services.AddKeyedSingleton<IHttpService>(name, (provider, _) =>
+                new HttpService(provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(name)) {
+                    Timeout = Timeout.InfiniteTimeSpan
+                });
+        }
         services.AddBotClient<UserTokenClient>(nameof(UserTokenClient), botConfig);
         services.AddBotHttpClient(nameof(ApiClient), botConfig);
         services.AddTeamsApiClient(nameof(ApiClient));
