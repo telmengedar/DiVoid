@@ -12,42 +12,22 @@ from typing import Any
 
 import httpx
 
-from .. import http_client, paths
+from .. import http_client, paths, teams_filesystem
 from ..errors import InvariantViolation, make_error_content
 
 MAX_BYTES = 62_586_880
 
 
-def _open_source(source: str) -> int:
-    root = max((root for root in paths.roots() if os.path.commonpath((root, source)) == root), key=len)
-    if source == root:
-        raise ValueError("A source must be a regular file beneath the root")
-    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        for part in os.path.relpath(os.path.dirname(source), root).split(os.sep):
-            if part == ".":
-                continue
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
-            os.close(directory)
-            directory = child
-        return os.open(os.path.basename(source), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-    finally:
-        os.close(directory)
-
-
 async def stage(route: str, file_path: str, name: str | None, content_type: str | None) -> dict[str, Any]:
     """Use one no-follow opened file for both hashing and streaming; never return local paths or bytes."""
-    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY") or os.open not in os.supports_dir_fd:
-        return {"isError": True, "content": make_error_content("file-platform-unavailable", "This platform lacks the qualified no-follow directory-descriptor file input boundary.")}
+    open_source = getattr(teams_filesystem, "open_source", None)
+    fingerprint = getattr(teams_filesystem, "fingerprint", None)
+    if not callable(open_source) or not callable(fingerprint):
+        return {"isError": True, "content": make_error_content("file-platform-unavailable", "The qualified shared file input boundary is unavailable.")}
     try:
-        source = paths.gate(file_path)
-        fd = _open_source(source)
-    except InvariantViolation as exc:
-        return {"isError": True, "content": make_error_content(exc.code, "The source path is refused by the configured containment or sensitive-file boundary. Do not retry by moving or respelling a refused source.")}
-    except (OSError, ValueError, TypeError):
-        return {"isError": True, "content": make_error_content("invalid-file", "The contained source file could not be opened.")}
-    try:
-        with os.fdopen(fd, "rb") as stream:
+        with open_source(file_path, paths.roots(), paths.gate) as stream:
+            source = paths.gate(file_path)
+            before = fingerprint(stream)
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_BYTES:
                 raise ValueError("Invalid source size/type")
@@ -63,7 +43,7 @@ async def stage(route: str, file_path: str, name: str | None, content_type: str 
                 if measured > MAX_BYTES or measured > info.st_size:
                     raise ValueError("Changing source")
                 digest.update(chunk)
-            if measured != info.st_size:
+            if measured != info.st_size or fingerprint(stream) != before:
                 raise ValueError("Changing source")
             descriptor = {"name": filename, "contentType": mime, "size": measured, "sha256": digest.hexdigest()}
             boundary = "divoid-" + secrets.token_hex(24)
@@ -74,11 +54,24 @@ async def stage(route: str, file_path: str, name: str | None, content_type: str 
                       "Content-Type: application/octet-stream\r\n\r\n").encode()
             suffix = f"\r\n--{boundary}--\r\n".encode()
             stream.seek(0)
+            streamed_complete = False
 
             async def parts():
+                nonlocal streamed_complete
+                if fingerprint(stream) != before:
+                    raise ValueError("Changing source")
+                second = hashlib.sha256()
+                transferred = 0
                 yield prefix
                 while chunk := stream.read(65_536):
+                    transferred += len(chunk)
+                    if transferred > measured or transferred > MAX_BYTES:
+                        raise ValueError("Changing source")
+                    second.update(chunk)
                     yield chunk
+                if transferred != measured or second.hexdigest() != descriptor["sha256"] or fingerprint(stream) != before:
+                    raise ValueError("Changing source")
+                streamed_complete = True
                 yield suffix
 
             client = http_client._assert_ready()
@@ -94,10 +87,17 @@ async def stage(route: str, file_path: str, name: str | None, content_type: str 
                 if response.status_code != 200:
                     return {"isError": True, "http_status": response.status_code,
                             "content": make_error_content("file-stage-failed", "File staging was not accepted; no native send was requested.")}
+                if not streamed_complete or fingerprint(stream) != before:
+                    raise ValueError("Source stream was not completely verified")
                 result = json.loads(body)
                 if not isinstance(result, dict) or result.get("stage") == "staging" or \
                         any(result.get(key) != value for key, value in descriptor.items()):
                     return {"isError": True, "content": make_error_content("file-stage-exists", "Inspect the saved UUID receipt; the file workflow is already started or unavailable.")}
                 return {"file": descriptor}
-    except (OSError, ValueError, TypeError, httpx.HTTPError):
+    except InvariantViolation as exc:
+        return {"isError": True, "content": make_error_content(exc.code, "The source path is refused by the configured containment or sensitive-file boundary. Do not retry by moving or respelling a refused source.")}
+    except (OSError, ValueError, TypeError, httpx.HTTPError) as exc:
+        unsupported = getattr(teams_filesystem, "UnsupportedFilesystem", None)
+        if unsupported is not None and isinstance(exc, unsupported):
+            return {"isError": True, "content": make_error_content("file-platform-unavailable", "This filesystem does not support the qualified file input boundary.")}
         return {"isError": True, "content": make_error_content("file-stage-failed", "File staging did not verify; inspect the saved UUID before retrying. No native send was requested.")}

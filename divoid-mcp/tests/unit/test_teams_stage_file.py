@@ -102,24 +102,18 @@ async def test_file_reply_requires_saved_uuid_before_read(server, tmp_path):
 async def test_file_change_after_hash_does_not_bind_new_bytes_or_send(server, tmp_path, monkeypatch):
     source = tmp_path / "file.md"; source.write_bytes(b"first")
     key = str(uuid4())
-
     original_stream = http_client._assert_ready().stream
+    attempted = False
 
     def changed_before_stream(*args, **kwargs):
+        nonlocal attempted
+        attempted = True
         source.write_bytes(b"other")
         return original_stream(*args, **kwargs)
 
     monkeypatch.setattr(http_client._assert_ready(), "stream", changed_before_stream)
-
-    async def changed(request):
-        body = await request.aread()
-        assert hashlib.sha256(b"first").hexdigest().encode() in body
-        assert b"other" in body
-        return httpx.Response(400, json={"code": "invalid-file"})
-
-    route = respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(side_effect=changed)
     result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
-    assert result["isError"] and route.call_count == len(respx.calls) == 1
+    assert attempted and result["isError"] and not respx.calls
 
 
 @respx.mock
@@ -129,3 +123,114 @@ async def test_unqualified_platform_is_explicit_and_never_opens_source(server, t
     result = await stage("teams/messages/key/file", str(tmp_path / "not-opened.md"), None, None)
     assert result["isError"] and "file-platform-unavailable" in str(result["content"])
     assert not respx.calls
+
+
+@respx.mock
+async def test_shared_source_is_opened_once_and_all_fingerprints_use_same_stream(server, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from divoid_mcp import teams_filesystem
+    source = tmp_path / "file.md"; source.write_bytes(b"exact\x00\xff")
+    original_open = teams_filesystem.open_source
+    original_fingerprint = teams_filesystem.fingerprint
+    streams = []
+    fingerprints = []
+
+    @contextmanager
+    def observed_open(path, roots, gate):
+        with original_open(path, roots, gate) as stream:
+            streams.append(stream)
+            yield stream
+
+    def observed_fingerprint(stream):
+        fingerprints.append(stream)
+        return original_fingerprint(stream)
+
+    monkeypatch.setattr(teams_filesystem, "open_source", observed_open)
+    monkeypatch.setattr(teams_filesystem, "fingerprint", observed_fingerprint)
+    descriptor = {"name": source.name, "contentType": "text/markdown", "size": 7,
+                  "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
+    respx.put("http://divoid.test/teams/messages/key/file").mock(return_value=httpx.Response(200, json={**descriptor, "stage": "ready"}))
+    result = await stage("teams/messages/key/file", str(source), None, None)
+    assert result == {"file": descriptor}
+    assert len(streams) == 1 and len(fingerprints) >= 4
+    assert all(stream is streams[0] for stream in fingerprints)
+    assert streams[0].closed
+
+
+@respx.mock
+async def test_fingerprint_change_after_server_200_cannot_initiate_send(server, tmp_path, monkeypatch):
+    from divoid_mcp import teams_filesystem
+    source = tmp_path / "file.md"; source.write_bytes(b"first")
+    original = teams_filesystem.fingerprint
+    changed = False
+
+    def fingerprint(stream):
+        return (*original(stream), int(changed))
+
+    monkeypatch.setattr(teams_filesystem, "fingerprint", fingerprint)
+    key = str(uuid4())
+    descriptor = {"name": source.name, "contentType": "text/markdown", "size": 5,
+                  "sha256": hashlib.sha256(b"first").hexdigest()}
+
+    async def accepted(request):
+        nonlocal changed
+        await request.aread()
+        changed = True
+        return httpx.Response(200, json={**descriptor, "stage": "ready"})
+
+    route = respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(side_effect=accepted)
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+    assert changed and route.call_count == len(respx.calls) == 1
+    assert result["isError"]
+
+
+@respx.mock
+async def test_streamed_digest_detects_mutation_even_if_fingerprint_is_bypassed(server, tmp_path, monkeypatch):
+    import os
+    if os.name == "nt":
+        pytest.skip("Native Windows sharing exclusion is asserted by the offline staging fixture.")
+    from divoid_mcp import teams_filesystem
+    source = tmp_path / "file.md"; source.write_bytes(b"first")
+    monkeypatch.setattr(teams_filesystem, "fingerprint", lambda stream: (1, 2, 5, 3, 4))
+    original_stream = http_client._assert_ready().stream
+
+    def changed_before_stream(*args, **kwargs):
+        source.write_bytes(b"other")
+        return original_stream(*args, **kwargs)
+
+    monkeypatch.setattr(http_client._assert_ready(), "stream", changed_before_stream)
+    key = str(uuid4())
+    route = respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(return_value=httpx.Response(200, json={"stage": "ready"}))
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+    assert result["isError"]
+    assert not any(call.request.method == "POST" for call in respx.calls)
+    assert route.call_count <= 1
+
+
+async def test_response_without_consuming_source_is_not_success(server, tmp_path, monkeypatch):
+    from contextlib import asynccontextmanager
+    source = tmp_path / "file.md"; source.write_bytes(b"first")
+    descriptor = {"name": source.name, "contentType": "text/markdown", "size": 5,
+                  "sha256": hashlib.sha256(b"first").hexdigest()}
+
+    class Response:
+        status_code = 200
+
+        async def aiter_raw(self, size):
+            yield json.dumps({**descriptor, "stage": "ready"}).encode()
+
+    class Client:
+        @asynccontextmanager
+        async def stream(self, *args, **kwargs):
+            yield Response()
+
+    monkeypatch.setattr(http_client, "_assert_ready", lambda: Client())
+    result = await stage("teams/messages/key/file", str(source), None, None)
+    assert result["isError"]
+
+
+async def test_missing_shared_source_dependency_is_explicit_without_open_or_http(server, tmp_path, monkeypatch):
+    from divoid_mcp import teams_filesystem
+    monkeypatch.delattr(teams_filesystem, "open_source", raising=False)
+    result = await stage("teams/messages/key/file", str(tmp_path / "missing.md"), None, None)
+    assert result["isError"] and "file-platform-unavailable" in str(result["content"])
