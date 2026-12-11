@@ -184,27 +184,45 @@ async def test_fingerprint_change_after_server_200_cannot_initiate_send(server, 
     assert result["isError"]
 
 
+@pytest.mark.parametrize("mutate", [False, True])
 @respx.mock
-async def test_streamed_digest_detects_mutation_even_if_fingerprint_is_bypassed(server, tmp_path, monkeypatch):
+async def test_streamed_digest_detects_mutation_even_if_fingerprint_is_bypassed(server, tmp_path, monkeypatch, mutate):
     import os
-    if os.name == "nt":
+    if mutate and os.name == "nt":
         pytest.skip("Native Windows sharing exclusion is asserted by the offline staging fixture.")
     from divoid_mcp import teams_filesystem
     source = tmp_path / "file.md"; source.write_bytes(b"first")
+    descriptor = {"name": source.name, "contentType": "text/markdown", "size": 5,
+                  "sha256": hashlib.sha256(b"first").hexdigest()}
     monkeypatch.setattr(teams_filesystem, "fingerprint", lambda stream: (1, 2, 5, 3, 4))
     original_stream = http_client._assert_ready().stream
+    attempted = False
 
     def changed_before_stream(*args, **kwargs):
-        source.write_bytes(b"other")
+        nonlocal attempted
+        attempted = True
+        if mutate:
+            source.write_bytes(b"other")
         return original_stream(*args, **kwargs)
 
     monkeypatch.setattr(http_client._assert_ready(), "stream", changed_before_stream)
     key = str(uuid4())
-    route = respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(return_value=httpx.Response(200, json={"stage": "ready"}))
-    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
-    assert result["isError"]
-    assert not any(call.request.method == "POST" for call in respx.calls)
-    assert route.call_count <= 1
+    route = respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(
+        return_value=httpx.Response(200, json={**descriptor, "stage": "ready"}))
+    send = respx.post("http://divoid.test/teams/messages").mock(
+        return_value=httpx.Response(200, json={"state": "pending"}))
+    result = await server._tool_manager.call_tool("divoid_teams_send", {
+        "send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+    assert attempted and source.read_bytes() == (b"other" if mutate else b"first")
+    if mutate:
+        assert result.get("isError") is True
+        assert send.call_count == 0
+        assert str(source) not in str(result) and "other" not in str(result)
+    else:
+        assert result == {"state": "pending"}
+        assert route.call_count == send.call_count == 1
+        assert json.loads(send.calls[0].request.content)["file"] == descriptor
+        assert json.loads(send.calls[0].request.content)["sendId"] == key
 
 
 async def test_response_without_consuming_source_is_not_success(server, tmp_path, monkeypatch):

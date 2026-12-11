@@ -103,14 +103,14 @@ def test_sparse_fixture_registered_stage_and_download_use_only_pinned_sources(tm
     assert not (tmp_path / "scratch").exists()
 
 
-def test_combined_native_plan_preserves_eighteen_b_cases_and_adds_six_stage_cases(tmp_path):
+def test_combined_native_plan_preserves_nineteen_b_cases_and_adds_six_stage_cases(tmp_path):
     import unittest
     fixture = runpy.run_path(str(_PACKAGE / _FILES[0]))
     loaded = fixture["load_pinned_sources"]()
     stage_cases = loaded["native_stage_fixture"].install_stage_cases(loaded, tmp_path)
     loader = unittest.defaultTestLoader
     assert loader.loadTestsFromTestCase(fixture["PrimitiveCases"]).countTestCases() == 7
-    assert loader.loadTestsFromTestCase(fixture["DownloadCases"]).countTestCases() == 11
+    assert loader.loadTestsFromTestCase(fixture["DownloadCases"]).countTestCases() == 12
     assert loader.loadTestsFromTestCase(stage_cases).countTestCases() == 6
 
 

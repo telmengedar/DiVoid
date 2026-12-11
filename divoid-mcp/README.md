@@ -188,9 +188,11 @@ On startup the server fetches the health endpoint and computes a SHA-256 of node
 `divoid_teams_send(format="file", send_id=<saved UUIDv4>, target=..., file_path=...)`
 and `divoid_reply_message(format="file", message_id=..., reply_id=<saved nonzero UUID>, file_path=...)`
 stage one contained, non-sensitive local file and then initiate native personal file consent. File input
-currently requires the qualified no-follow directory-descriptor APIs (tested on Linux); unsupported
-platforms return `file-platform-unavailable` before a file read or request. Windows file-input support is
-not claimed. Optional
+uses the shared contained-source boundary: POSIX no-follow descriptors or retained, verified local-NTFS
+Windows handles. Both passes hash the same stream and verify its fingerprint; uploads also verify the
+streamed SHA256 and length before initiating the JSON operation. Unsupported filesystems return
+`file-platform-unavailable`. Expanded registered Windows download/staging qualification remains pending;
+source support and Linux checks alone do not establish native Windows acceptance. Optional
 `file_name` and `file_content_type` override the basename and MIME fallback; optional text/body is a plain
 purpose. File arguments cannot be combined with cards, mentions or channel thread roots. Singular legacy
 replies do not send files. Bytes stream as binary, never as base64 tool text, and are not converted or executed.
