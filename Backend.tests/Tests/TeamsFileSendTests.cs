@@ -337,6 +337,28 @@ public sealed class TeamsFileSendTests {
         Assert.That(string.Join("\n", logs.Messages), Does.Not.Contain(proof));
     }
 
+    /// <summary>Malformed raw JSON accepted by preliminary decoding returns a safe invalid-body outcome without a decision.</summary>
+    /// <param name="defect">The malformed JSON input.</param>
+    /// <returns>The asynchronous boundary check.</returns>
+    [TestCase("trailing"), TestCase("truncated"), TestCase("numeric-space")]
+    public async Task MalformedConsentJsonReturnsBadRequest(string defect) {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(db);
+        Guid id = Guid.NewGuid();
+        await Start(fixture, id);
+        await Service(fixture).ProcessFileTransferAsync(default);
+        Dictionary<string, object?> callback = Consent(Context(fixture));
+        callback["malformed"] = 12;
+        string raw = Json.WriteString(callback);
+        raw = defect == "trailing" ? raw + " true" : defect == "truncated" ? raw[..^1] : raw.Replace("\"malformed\":12", "\"malformed\":1 2", StringComparison.Ordinal);
+        Assert.That(raw, Is.Not.EqualTo(Json.WriteString(callback)));
+        using HttpResponseMessage response = await fixture.Host.PostBody(fixture.Host.Token(), new StringContent(raw, Encoding.UTF8, "application/json"));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await Receipt(fixture, id)).File.Stage, Is.EqualTo("awaiting-consent"));
+        Assert.That(await Service(fixture).ProcessFileTransferAsync(default), Is.False);
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+    }
+
     /// <summary>Wrong actor or prompt cannot use context as authority; decline and its duplicates never upload or reprompt.</summary>
     /// <returns>The asynchronous boundary check.</returns>
     [Test]

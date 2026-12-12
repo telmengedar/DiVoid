@@ -86,14 +86,28 @@ public sealed partial class TeamsMessageService {
     }
 
     static bool ValidFileConsentContext(byte[] raw) {
-        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(raw);
-        System.Text.Json.JsonProperty[] values = document.RootElement.EnumerateObject().Where(field => field.Name == "value").ToArray();
-        if (values.Length != 1 || values[0].Value.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
-        System.Text.Json.JsonProperty[] contexts = values[0].Value.EnumerateObject().Where(field => field.Name == "context").ToArray();
-        if (contexts.Length != 1) return false;
-        if (contexts[0].Value.ValueKind == System.Text.Json.JsonValueKind.String) return true;
-        if (contexts[0].Value.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
-        System.Text.Json.JsonProperty[] properties = contexts[0].Value.EnumerateObject().ToArray();
-        return properties.Length == 1 && properties[0].Name == "correlation" && properties[0].Value.ValueKind == System.Text.Json.JsonValueKind.String;
+        try {
+            System.Text.Json.Utf8JsonReader reader = new(raw);
+            int values = 0;
+            int contexts = 0;
+            while (reader.Read()) {
+                if (reader.TokenType != System.Text.Json.JsonTokenType.PropertyName || reader.CurrentDepth != 1 || !reader.ValueTextEquals("value")) continue;
+                ++values;
+                if (!reader.Read() || reader.TokenType != System.Text.Json.JsonTokenType.StartObject) return false;
+                while (reader.Read() && !(reader.TokenType == System.Text.Json.JsonTokenType.EndObject && reader.CurrentDepth == 1)) {
+                    if (reader.TokenType != System.Text.Json.JsonTokenType.PropertyName || reader.CurrentDepth != 2 || !reader.ValueTextEquals("context")) continue;
+                    ++contexts;
+                    if (!reader.Read()) return false;
+                    if (reader.TokenType == System.Text.Json.JsonTokenType.String) continue;
+                    if (reader.TokenType != System.Text.Json.JsonTokenType.StartObject) return false;
+                    if (!reader.Read() || reader.TokenType != System.Text.Json.JsonTokenType.PropertyName || !reader.ValueTextEquals("correlation")) return false;
+                    if (!reader.Read() || reader.TokenType != System.Text.Json.JsonTokenType.String) return false;
+                    if (!reader.Read() || reader.TokenType != System.Text.Json.JsonTokenType.EndObject) return false;
+                }
+            }
+            return values == 1 && contexts == 1;
+        } catch (System.Text.Json.JsonException) {
+            return false;
+        }
     }
 }
