@@ -100,9 +100,10 @@ public sealed partial class TeamsMessageService {
         data.Route = route; data.ActorId = actor; data.Description = description;
         data.Context = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         row.ContextHash = Digest(data.Context); row.BodyHash = hash;
+        Dictionary<string, object> correlation = new() { ["correlation"] = data.Context };
         data.ConsentPayload = Json.WriteString(new Dictionary<string, object> {
             ["description"] = description ?? "", ["sizeInBytes"] = data.File.Size,
-            ["acceptContext"] = data.Context, ["declineContext"] = data.Context });
+            ["acceptContext"] = correlation, ["declineContext"] = correlation });
         data.ConsentPayloadHash = Digest(NativeFilePayload(data, true).ToJson());
         return data;
     }
