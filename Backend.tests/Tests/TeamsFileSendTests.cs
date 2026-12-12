@@ -62,7 +62,8 @@ public sealed class TeamsFileSendTests {
     static string Context(TeamsRoutingFixture fixture) {
         Dictionary<string, object> wire = Json.Read<Dictionary<string, object>>(fixture.Host.Connector.Bodies.Last());
         var attachment = ((IEnumerable<object>)wire["attachments"]).Cast<Dictionary<string, object>>().Single();
-        return (string)((Dictionary<string, object>)attachment["content"])["acceptContext"];
+        object context = ((Dictionary<string, object>)attachment["content"])["acceptContext"];
+        return context is Dictionary<string, object> fields ? (string)fields["correlation"] : (string)context;
     }
 
     static Dictionary<string, object?> Consent(string context, string action = "accept", string? actor = null, string? replyTo = null) {
@@ -71,7 +72,7 @@ public sealed class TeamsFileSendTests {
         wire["conversation"] = new Dictionary<string, object> { ["id"] = "personal-1", ["conversationType"] = "personal" };
         if (actor != null) ((Dictionary<string, object>)wire["from"]!)["id"] = actor;
         if (replyTo != null) wire["replyToId"] = replyTo;
-        wire["value"] = new Dictionary<string, object> { ["action"] = action, ["type"] = "fileUpload", ["context"] = context,
+        wire["value"] = new Dictionary<string, object> { ["action"] = action, ["type"] = "fileUpload", ["context"] = new Dictionary<string, object> { ["correlation"] = context },
             ["uploadInfo"] = new Dictionary<string, object> { ["uploadUrl"] = UploadUrl, ["contentUrl"] = "https://tenant.sharepoint.com/docs/renamed.pdf", ["uniqueId"] = "provider-file", ["name"] = "renamed.pdf", ["fileType"] = "pdf" } };
         return wire;
     }
@@ -124,6 +125,238 @@ public sealed class TeamsFileSendTests {
         Assert.That(await db.Entities.Load<TeamsFileChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
         string safe = Json.WriteString(final);
         Assert.That(safe, Does.Not.Contain("tempauth").And.Not.Contain(context).And.Not.Contain("sharepoint"));
+    }
+
+    /// <summary>An authenticated native object echo resolves the existing private proof and commits the same decision.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    public async Task ObjectConsentEchoUsesExistingProofAndAuthorityChecks() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(db);
+        Guid id = Guid.NewGuid();
+        await Start(fixture, id);
+        await Service(fixture).ProcessFileTransferAsync(default);
+        string proof = Context(fixture);
+        Dictionary<string, object?> callback = Consent(proof);
+        ((Dictionary<string, object>)callback["value"]!)["context"] = new Dictionary<string, object> { ["correlation"] = proof };
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        using HttpResponseMessage response = await Callback(fixture, callback);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await Receipt(fixture, id)).File.Stage, Is.EqualTo("accepted-upload-pending"));
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+    }
+
+    /// <summary>New consent cards freeze identical singleton objects around the existing private proof.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    public async Task ConsentContextsUseSameSingletonOpaqueCorrelationObject() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(db);
+        Guid id = Guid.NewGuid();
+        await Start(fixture, id);
+        TeamsFileTransfer row = await db.Entities.Load<TeamsFileTransfer>().ExecuteEntityAsync();
+        TeamsFileData saved = Json.Read<TeamsFileData>(row.Data);
+        string frozenPayload = saved.ConsentPayload;
+        string frozenHash = saved.ConsentPayloadHash;
+        await Service(fixture).ProcessFileTransferAsync(default);
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Dictionary<string, object> wire = Json.Read<Dictionary<string, object>>(fixture.Host.Connector.Bodies.Single());
+        Dictionary<string, object> attachment = ((IEnumerable<object>)wire["attachments"]).Cast<Dictionary<string, object>>().Single();
+        Dictionary<string, object> card = (Dictionary<string, object>)attachment["content"];
+        foreach (string key in new[] { "acceptContext", "declineContext" }) {
+            Assert.That(card[key], Is.TypeOf<Dictionary<string, object>>());
+            Dictionary<string, object> envelope = (Dictionary<string, object>)card[key];
+            Assert.That(envelope.Keys, Is.EqualTo(new[] { "correlation" }));
+            Assert.That(envelope["correlation"], Is.EqualTo(saved.Context));
+        }
+        Assert.That(saved.Context, Has.Length.EqualTo(43));
+        Assert.That(attachment["contentType"], Is.EqualTo("application/vnd.microsoft.teams.card.file.consent"));
+        Assert.That(attachment["name"], Is.EqualTo(saved.File.Name));
+        saved = Json.Read<TeamsFileData>((await db.Entities.Load<TeamsFileTransfer>().ExecuteEntityAsync()).Data);
+        Assert.That(saved.ConsentPayload, Is.EqualTo(frozenPayload));
+        Assert.That(saved.ConsentPayloadHash, Is.EqualTo(frozenHash));
+        Assert.That(Json.WriteString(await Receipt(fixture, id)), Does.Not.Contain(saved.Context));
+    }
+
+    /// <summary>Already frozen scalar cards retain their payload and accept legacy or object echoes without replay after cleanup.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    public async Task LegacyScalarConsentEchoRemainsHandled() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(db);
+        Guid id = Guid.NewGuid();
+        await Start(fixture, id);
+        TeamsFileTransfer row = await db.Entities.Load<TeamsFileTransfer>().ExecuteEntityAsync();
+        TeamsFileData data = Json.Read<TeamsFileData>(row.Data);
+        data.ConsentPayload = Json.WriteString(new Dictionary<string, object> {
+            ["description"] = data.Description, ["sizeInBytes"] = data.File.Size,
+            ["acceptContext"] = data.Context, ["declineContext"] = data.Context
+        });
+        Microsoft.Teams.Apps.MessageActivityInput native = new() {
+            Recipient = new Microsoft.Teams.Core.Schema.ChannelAccount { Id = data.ActorId },
+            Attachments = [new Microsoft.Teams.Apps.Schema.TeamsAttachment {
+                Name = data.File.Name,
+                ContentType = new Microsoft.Teams.Apps.Schema.AttachmentContentType("application/vnd.microsoft.teams.card.file.consent"),
+                Content = new System.Text.Json.Nodes.JsonObject {
+                    ["description"] = data.Description, ["sizeInBytes"] = data.File.Size,
+                    ["acceptContext"] = data.Context, ["declineContext"] = data.Context
+                }
+            }]
+        };
+        native.Properties["from"] = new Microsoft.Teams.Core.Schema.ChannelAccount { Id = data.Route.BotId };
+        using MemoryStream hashInput = new();
+        using (BinaryWriter writer = new(hashInput, Encoding.UTF8, true)) writer.Write(native.ToJson());
+        data.ConsentPayloadHash = Convert.ToHexString(SHA256.HashData(hashInput.ToArray()));
+        string frozenPayload = data.ConsentPayload;
+        string frozenHash = data.ConsentPayloadHash;
+        await db.Entities.Update<TeamsFileTransfer>().Set(value => value.Data == Json.WriteString(data)).Where(value => value.Key == row.Key).ExecuteAsync();
+        await Service(fixture).ProcessFileTransferAsync(default);
+        Assert.That((await Receipt(fixture, id)).File.Stage, Is.EqualTo("awaiting-consent"));
+        Assert.That(Context(fixture), Is.EqualTo(data.Context));
+        Dictionary<string, object?> legacy = Consent(data.Context);
+        ((Dictionary<string, object>)legacy["value"]!)["context"] = data.Context;
+        await Ok(await Callback(fixture, legacy));
+        TeamsFileData accepted = Json.Read<TeamsFileData>((await db.Entities.Load<TeamsFileTransfer>().ExecuteEntityAsync()).Data);
+        Assert.That(accepted.ConsentPayload, Is.EqualTo(frozenPayload));
+        Assert.That(accepted.ConsentPayloadHash, Is.EqualTo(frozenHash));
+        Assert.That((await Receipt(fixture, id)).File.Stage, Is.EqualTo("accepted-upload-pending"));
+        await Service(fixture).ProcessFileTransferAsync(default);
+        await Service(fixture).ProcessFileTransferAsync(default);
+        Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("sent"));
+        Assert.That(Json.Read<TeamsFileData>((await db.Entities.Load<TeamsFileTransfer>().ExecuteEntityAsync()).Data).ConsentPayload, Is.Null);
+        await Ok(await Callback(fixture, legacy));
+        await Ok(await Callback(fixture, Consent(data.Context, "decline")));
+        Assert.That(await Service(fixture).ProcessFileTransferAsync(default), Is.False);
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(2));
+    }
+
+    /// <summary>Neither supported echo form can restart a consent send with an unknown outcome.</summary>
+    /// <param name="legacy">Whether the callback uses the legacy scalar proof.</param>
+    /// <returns>The asynchronous boundary check.</returns>
+    [TestCase(false), TestCase(true)]
+    public async Task ObjectConsentDuplicateConflictAndUnknownNeverReplay(bool legacy) {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler provider = new();
+        using TeamsRoutingFixture fixture = Fixture(db, provider);
+        Guid id = Guid.NewGuid();
+        await Start(fixture, id);
+        fixture.Host.Connector.CancelSend = true;
+        await Service(fixture).ProcessFileTransferAsync(default);
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("unknown"));
+        string proof = Context(fixture);
+        fixture.Host.Connector.CancelSend = false;
+        Dictionary<string, object?> callback = Consent(proof);
+        if (legacy) ((Dictionary<string, object>)callback["value"]!)["context"] = proof;
+        await Ok(await Callback(fixture, callback));
+        await Ok(await Callback(fixture, callback));
+        Dictionary<string, object?> conflict = Consent(proof, "decline");
+        if (legacy) ((Dictionary<string, object>)conflict["value"]!)["context"] = proof;
+        await Ok(await Callback(fixture, conflict));
+        await Ok(await Send(fixture, Request(id)));
+        Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("unknown"));
+        Assert.That(await Service(fixture).ProcessFileTransferAsync(default), Is.False);
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That(provider.Requests, Is.Empty);
+    }
+
+    /// <summary>Safe observations, receipts and logs omit either supported encoding of the private proof.</summary>
+    /// <param name="legacy">Whether the callback uses the legacy scalar proof.</param>
+    /// <returns>The asynchronous boundary check.</returns>
+    [TestCase(false), TestCase(true)]
+    public async Task ConsentContextProofIsOmittedFromSafeObservations(bool legacy) {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsLogCapture logs = new();
+        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
+            services => services.AddLogging(builder => builder.AddProvider(logs)));
+        Guid id = Guid.NewGuid();
+        await Start(fixture, id);
+        await Service(fixture).ProcessFileTransferAsync(default);
+        string proof = Context(fixture);
+        Dictionary<string, object?> callback = Consent(proof);
+        if (legacy) ((Dictionary<string, object>)callback["value"]!)["context"] = proof;
+        await Ok(await Callback(fixture, callback));
+        List<TeamsActivityObservation> observations = new();
+        await foreach (TeamsActivityObservation item in db.Entities.Load<TeamsActivityObservation>().ExecuteEntitiesAsync()) observations.Add(item);
+        TeamsActivityObservation received = observations.Single(item => Encoding.UTF8.GetString(item.RawActivity).Contains("fileConsent/invoke"));
+        Assert.That(Encoding.UTF8.GetString(received.RawActivity), Does.Contain(proof));
+        TeamsActivityDetails safe = await Service(fixture).GetActivityAsync(db.RecipientId, received.MessageId);
+        Assert.That(safe.Omissions.Any(item => item.Path == "/value/context"), Is.True);
+        Assert.That(Json.WriteString(safe), Does.Not.Contain(proof));
+        Assert.That(Json.WriteString(await Receipt(fixture, id)), Does.Not.Contain(proof));
+        Assert.That(string.Join("\n", logs.Messages), Does.Not.Contain(proof));
+    }
+
+    /// <summary>Malformed raw context encodings cannot decide or trigger a native operation.</summary>
+    /// <param name="defect">The malformed representation.</param>
+    /// <returns>The asynchronous boundary check.</returns>
+    [TestCase("missing"), TestCase("extra"), TestCase("case"), TestCase("number"), TestCase("null"), TestCase("nested"),
+        TestCase("short"), TestCase("long"), TestCase("array"), TestCase("absent"), TestCase("context-null"), TestCase("scalar-short"), TestCase("duplicate"), TestCase("escaped-duplicate"), TestCase("duplicate-context"), TestCase("altered")]
+    public async Task MalformedObjectConsentContextDoesNotDecideOrWrite(string defect) {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsLogCapture logs = new();
+        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
+            services => services.AddLogging(builder => builder.AddProvider(logs)));
+        Guid id = Guid.NewGuid();
+        await Start(fixture, id);
+        await Service(fixture).ProcessFileTransferAsync(default);
+        string proof = Context(fixture);
+        Dictionary<string, object?> callback = Consent(proof);
+        Dictionary<string, object> value = (Dictionary<string, object>)callback["value"]!;
+        value["context"] = defect switch {
+            "missing" => new Dictionary<string, object>(),
+            "extra" => new Dictionary<string, object> { ["correlation"] = proof, ["extra"] = proof },
+            "case" => new Dictionary<string, object> { ["Correlation"] = proof },
+            "number" => new Dictionary<string, object> { ["correlation"] = 43 },
+            "null" => new Dictionary<string, object> { ["correlation"] = null! },
+            "nested" => new Dictionary<string, object> { ["correlation"] = new Dictionary<string, object> { ["correlation"] = proof } },
+            "short" => new Dictionary<string, object> { ["correlation"] = proof[..42] },
+            "long" => new Dictionary<string, object> { ["correlation"] = proof + "x" },
+            "array" => new object[] { proof },
+            "context-null" => null!,
+            "scalar-short" => proof[..42],
+            "altered" => new Dictionary<string, object> { ["correlation"] = new string(proof[0] == 'a' ? 'b' : 'a', 43) },
+            _ => value["context"]
+        };
+        if (defect == "absent") value.Remove("context");
+        string raw = Json.WriteString(callback);
+        if (defect is "duplicate" or "escaped-duplicate" or "duplicate-context") {
+            string encoded = Json.WriteString(proof);
+            string singleton = Json.WriteString(new Dictionary<string, object> { ["correlation"] = proof });
+            Assert.That(raw, Does.Contain(singleton));
+            string duplicate = defect == "duplicate-context" ? singleton + ",\"context\":" + singleton :
+                "{\"correlation\":" + encoded + ",\"" + (defect == "escaped-duplicate" ? "correlatio\\u006e" : "correlation") + "\":" + encoded + "}";
+            raw = raw.Replace(singleton, duplicate, StringComparison.Ordinal);
+        }
+        Assert.That(raw, Does.Contain("fileConsent/invoke"));
+        using HttpResponseMessage response = await fixture.Host.PostBody(fixture.Host.Token(), new StringContent(raw, Encoding.UTF8, "application/json"));
+        Assert.That(response.StatusCode, Is.EqualTo(defect == "altered" ? HttpStatusCode.NotFound : HttpStatusCode.BadRequest));
+        Assert.That((await Receipt(fixture, id)).File.Stage, Is.EqualTo("awaiting-consent"));
+        Assert.That(await Service(fixture).ProcessFileTransferAsync(default), Is.False);
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That(string.Join("\n", logs.Messages), Does.Not.Contain(proof));
+    }
+
+    /// <summary>Malformed raw JSON accepted by preliminary decoding returns a safe invalid-body outcome without a decision.</summary>
+    /// <param name="defect">The malformed JSON input.</param>
+    /// <returns>The asynchronous boundary check.</returns>
+    [TestCase("trailing"), TestCase("truncated"), TestCase("numeric-space")]
+    public async Task MalformedConsentJsonReturnsBadRequest(string defect) {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(db);
+        Guid id = Guid.NewGuid();
+        await Start(fixture, id);
+        await Service(fixture).ProcessFileTransferAsync(default);
+        Dictionary<string, object?> callback = Consent(Context(fixture));
+        callback["malformed"] = 12;
+        string raw = Json.WriteString(callback);
+        raw = defect == "trailing" ? raw + " true" : defect == "truncated" ? raw[..^1] : raw.Replace("\"malformed\":12", "\"malformed\":1 2", StringComparison.Ordinal);
+        Assert.That(raw, Is.Not.EqualTo(Json.WriteString(callback)));
+        using HttpResponseMessage response = await fixture.Host.PostBody(fixture.Host.Token(), new StringContent(raw, Encoding.UTF8, "application/json"));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await Receipt(fixture, id)).File.Stage, Is.EqualTo("awaiting-consent"));
+        Assert.That(await Service(fixture).ProcessFileTransferAsync(default), Is.False);
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
     }
 
     /// <summary>Wrong actor or prompt cannot use context as authority; decline and its duplicates never upload or reprompt.</summary>

@@ -18,8 +18,8 @@ public sealed partial class TeamsMessageService {
     internal async Task<int> ReceiveFileConsentAsync(TeamsActivity activity, byte[] raw, CancellationToken ct) {
         Dictionary<string, object> fields = ActivityFields(raw);
         int status = 400;
-        if (fields.GetValueOrDefault("value") is Dictionary<string, object> value && value.GetValueOrDefault("context") is string context &&
-            context.Length == 43 && value.GetValueOrDefault("action") as string is "accept" or "decline") {
+        if (ValidFileConsentContext(raw) && fields.GetValueOrDefault("value") is Dictionary<string, object> value &&
+            FileConsentProof(value.GetValueOrDefault("context")) is string context && value.GetValueOrDefault("action") as string is "accept" or "decline") {
             string hash = Digest(context);
             TeamsFileTransfer row = await database.Load<TeamsFileTransfer>().Where(x => x.ContextHash == hash).ExecuteEntityAsync();
             status = row == null ? 404 : await ApplyFileConsent(row, FileState(row), fields);
@@ -32,7 +32,7 @@ public sealed partial class TeamsMessageService {
 
     async Task<int> ApplyFileConsent(TeamsFileTransfer row, TeamsFileData data, Dictionary<string, object> fields) {
         Dictionary<string, object> value = fields.GetValueOrDefault("value") as Dictionary<string, object>;
-        string context = value?.GetValueOrDefault("context") as string;
+        string context = FileConsentProof(value?.GetValueOrDefault("context"));
         if (context == null || data.Context == null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(context), Encoding.UTF8.GetBytes(data.Context))) return 403;
         Dictionary<string, object> from = fields.GetValueOrDefault("from") as Dictionary<string, object>;
         Dictionary<string, object> recipient = fields.GetValueOrDefault("recipient") as Dictionary<string, object>;
@@ -77,5 +77,37 @@ public sealed partial class TeamsMessageService {
         catch (Backend.Errors.Exceptions.MessageReplyException) { return 200; }
         if (action == "decline") { await DeleteFileChunks(row); await ClearFileCapabilities(row, data); }
         return 200;
+    }
+
+    static string FileConsentProof(object context) {
+        object proof = context is Dictionary<string, object> fields
+            ? fields.Count == 1 ? fields.GetValueOrDefault("correlation") : null : context;
+        return proof is string { Length: 43 } text ? text : null;
+    }
+
+    static bool ValidFileConsentContext(byte[] raw) {
+        try {
+            System.Text.Json.Utf8JsonReader reader = new(raw);
+            int values = 0;
+            int contexts = 0;
+            while (reader.Read()) {
+                if (reader.TokenType != System.Text.Json.JsonTokenType.PropertyName || reader.CurrentDepth != 1 || !reader.ValueTextEquals("value")) continue;
+                ++values;
+                if (!reader.Read() || reader.TokenType != System.Text.Json.JsonTokenType.StartObject) return false;
+                while (reader.Read() && !(reader.TokenType == System.Text.Json.JsonTokenType.EndObject && reader.CurrentDepth == 1)) {
+                    if (reader.TokenType != System.Text.Json.JsonTokenType.PropertyName || reader.CurrentDepth != 2 || !reader.ValueTextEquals("context")) continue;
+                    ++contexts;
+                    if (!reader.Read()) return false;
+                    if (reader.TokenType == System.Text.Json.JsonTokenType.String) continue;
+                    if (reader.TokenType != System.Text.Json.JsonTokenType.StartObject) return false;
+                    if (!reader.Read() || reader.TokenType != System.Text.Json.JsonTokenType.PropertyName || !reader.ValueTextEquals("correlation")) return false;
+                    if (!reader.Read() || reader.TokenType != System.Text.Json.JsonTokenType.String) return false;
+                    if (!reader.Read() || reader.TokenType != System.Text.Json.JsonTokenType.EndObject) return false;
+                }
+            }
+            return values == 1 && contexts == 1;
+        } catch (System.Text.Json.JsonException) {
+            return false;
+        }
     }
 }
