@@ -132,6 +132,43 @@ public class NodeChangeFeedTests {
         Dirty(sub);
     }
 
+    /// <summary>Checks disposing a graph-feed fixture leaves the pooled connections of an unrelated SQLite database populated.</summary>
+    /// <param name="sharedCache">Whether the disposed fixture uses SQLite shared-cache mode.</param>
+    /// <returns>The asynchronous test operation.</returns>
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task Dispose_ForeignSqlitePool_StaysPopulated(bool sharedCache) {
+        List<SqliteConnection> opened = new();
+        using TeamsRoutingDatabase foreign = await TeamsRoutingDatabase.CreateAsync(false, opened.Add);
+        Assert.That(opened, Is.Not.Empty);
+        string connectionString = opened[0].ConnectionString;
+        foreach (SqliteConnection connection in opened)
+            connection.Dispose();
+        (await NodeChangeFeedFixture.CreateAsync(sharedCache: sharedCache)).Dispose();
+        using SqliteConnection writer = new(new SqliteConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString);
+        writer.Open();
+        using SqliteCommand exclusive = writer.CreateCommand();
+        exclusive.CommandText = "BEGIN EXCLUSIVE";
+        exclusive.ExecuteNonQuery();
+        List<SqliteConnection> readers = new();
+        try {
+            int prepared = 0;
+            for (int i = 0; i < opened.Count; ++i) {
+                SqliteConnection reader = new(connectionString);
+                readers.Add(reader);
+                reader.Open();
+                if (SQLitePCL.raw.sqlite3_prepare_v2(reader.Handle, "SELECT key FROM teamssend", out SQLitePCL.sqlite3_stmt statement) == SQLitePCL.raw.SQLITE_OK)
+                    ++prepared;
+                statement?.Dispose();
+            }
+            Assert.That(prepared, Is.Positive, "A foreign graph-feed fixture dispose emptied the pool of an unrelated SQLite database.");
+        } finally {
+            exclusive.CommandText = "ROLLBACK";
+            exclusive.ExecuteNonQuery();
+            foreach (SqliteConnection reader in readers)
+                reader.Dispose();
+        }
+    }
+
     /// <summary>Checks API keys cannot inherit DB-user admin grants and JWT identities cannot select key authority.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
