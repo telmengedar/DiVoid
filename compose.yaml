@@ -1,0 +1,107 @@
+# DiVoid out of the box: `docker compose up -d --build`, then see README "Run with Docker Compose".
+# Adjust settings in .env (see .env.example). Generated secrets live only in the `secrets` volume.
+
+x-backend: &backend
+  image: ${COMPOSE_PROJECT_NAME}-backend
+  build: .
+  volumes:
+    - secrets:/run/secrets:ro
+
+x-backend-environment: &backend-environment
+  Database__Type: ${Database__Type:-PostgreSQL}
+  Database__Host: ${Database__Host:-db}
+  Database__Port: ${Database__Port:-5432}
+  Database__Instance: ${Database__Instance:-divoid}
+  Database__User: ${Database__User:-divoid}
+
+services:
+  secrets:
+    <<: *backend
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        umask 077
+        publish() {
+          target=/run/secrets/$$1
+          [ -e "$$target" ] && return 0
+          temporary=$$(mktemp /run/secrets/.$$1.XXXXXX)
+          head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$$temporary"
+          chown "$$2" "$$temporary"
+          chmod "$$3" "$$temporary"
+          ln "$$temporary" "$$target" 2>/dev/null || [ -e "$$target" ]
+          rm -f "$$temporary"
+          echo "generated $$1"
+        }
+        publish DIVOID_KEY_PEPPER 0 600
+        publish Database__Password 999 400
+    volumes:
+      - secrets:/run/secrets
+
+  db:
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    environment:
+      POSTGRES_USER: divoid
+      POSTGRES_DB: divoid
+      POSTGRES_PASSWORD_FILE: /run/secrets/Database__Password
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - secrets:/run/secrets:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "divoid", "-d", "divoid"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  bootstrap:
+    <<: *backend
+    command: ["ensure-key", "--name", "admin", "--permissions", "admin,read,write", "--key-file", "/run/secrets/admin-key", "--generate-if-missing"]
+    environment: *backend-environment
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - secrets:/run/secrets
+    depends_on:
+      db:
+        condition: service_healthy
+
+  divoid:
+    <<: *backend
+    environment: *backend-environment
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - divoid-data:/data
+      - secrets:/run/secrets:ro
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_AUTH_MODE: ${VITE_AUTH_MODE:-api-key}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
+        NGINX_CONF: nginx.compose.conf
+        VITE_KEYCLOAK_AUTHORITY: ${VITE_KEYCLOAK_AUTHORITY:-}
+        VITE_KEYCLOAK_CLIENT_ID: ${VITE_KEYCLOAK_CLIENT_ID:-}
+        VITE_OIDC_REDIRECT_URI: ${VITE_OIDC_REDIRECT_URI:-}
+        VITE_OIDC_POST_LOGOUT_REDIRECT_URI: ${VITE_OIDC_POST_LOGOUT_REDIRECT_URI:-}
+    ports:
+      - "${DIVOID_PUBLISH:-127.0.0.1:8080}:80"
+    depends_on:
+      - divoid
+    restart: unless-stopped
+
+volumes:
+  secrets:
+  db-data:
+  divoid-data:

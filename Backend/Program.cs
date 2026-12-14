@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Backend;
 using Backend.Cli;
+using Backend.Extensions.Startup;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Hosting;
 
@@ -14,6 +15,7 @@ if (isCli) {
     Environment.ExitCode = await CliDispatcher.RunAsync(args);
 } else {
     Host.CreateDefaultBuilder(args)
+        .ConfigureAppConfiguration(configuration => configuration.AddSecretFiles(SecretFilesExtensions.SecretsDirectory))
         .ConfigureWebHostDefaults(webBuilder => {
             webBuilder.UseStartup<Startup>()
                       .ConfigureKestrel((_, options) => {

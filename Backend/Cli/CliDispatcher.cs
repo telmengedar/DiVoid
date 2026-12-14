@@ -296,6 +296,7 @@ public static class CliDispatcher {
         IConfiguration configuration = new ConfigurationBuilder()
             .AddJsonFile("appsettings.json", optional: true)
             .AddEnvironmentVariables()
+            .AddSecretFiles(SecretFilesExtensions.SecretsDirectory)
             .Build();
 
         services.AddSingleton(configuration);

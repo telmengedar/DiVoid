@@ -44,3 +44,6 @@ Backend/DiVoid.db3
 # Agent scratch directories
 .nuget-inspect/
 _tmp_inspect/
+
+# Local docker compose settings (see .env.example)
+/.env

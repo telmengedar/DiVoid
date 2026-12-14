@@ -30,7 +30,9 @@ RUN npm run build
 FROM nginx:1.27-alpine
 
 # SPA routing: all paths -> index.html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# NGINX_CONF selects the server config; compose.yaml passes nginx.compose.conf.
+ARG NGINX_CONF=nginx.conf
+COPY ${NGINX_CONF} /etc/nginx/conf.d/default.conf
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
