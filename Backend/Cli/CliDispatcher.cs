@@ -1,17 +1,18 @@
 using Backend.Services.NodeChanges;
 using System;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Backend.Extensions.Startup;
 using Backend.Models.Auth;
-using Backend.Models.Users;
 using Backend.Services.Auth;
 using Backend.Services.Embeddings;
 using Backend.Services.Layout;
 using Backend.Services.Nodes;
-using Backend.Services.Users;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Pooshit.Json;
 
 namespace Backend.Cli;
 
@@ -19,6 +20,8 @@ namespace Backend.Cli;
 /// dispatches CLI verbs invoked when the binary is launched with arguments
 /// </summary>
 public static class CliDispatcher {
+    const string EnsureKeyUsage = "Usage: ensure-key --name <name> --permissions <p,p,...> --key-file <path> [--email <email>] [--generate-if-missing]";
+    static readonly Regex KeyFileFormat = new(@"\A[A-Z0-9]{12}\.[A-Z0-9]{24}\n?\z");
 
     /// <summary>
     /// runs the CLI verb indicated by <paramref name="args"/>
@@ -34,8 +37,10 @@ public static class CliDispatcher {
                 return BackfillEmbeddingsAsync(args[1..]);
             case "layout-nodes":
                 return LayoutNodesAsync();
+            case "ensure-key":
+                return EnsureKeyAsync(args[1..]);
             default:
-                Console.Error.WriteLine($"Unknown verb '{verb}'. Supported verbs: create-admin, backfill-embeddings, layout-nodes");
+                Console.Error.WriteLine($"Unknown verb '{verb}'. Supported verbs: create-admin, ensure-key, backfill-embeddings, layout-nodes");
                 return Task.FromResult(1);
         }
     }
@@ -142,25 +147,19 @@ public static class CliDispatcher {
         return RunWithContainerAsync(
             (services, _) => {
                 services.AddTransient<IKeyGenerator, KeyGenerator>();
-                services.AddTransient<IUserService, UserService>();
                 services.AddTransient<IApiKeyService, ApiKeyService>();
             },
             async provider => {
                 ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("CliDispatcher");
 
                 try {
-                    IUserService userService = provider.GetRequiredService<IUserService>();
                     IApiKeyService apiKeyService = provider.GetRequiredService<IApiKeyService>();
 
-                    UserDetails user = await userService.CreateUser(new UserParameters { Name = name, Email = email });
-                    ApiKeyDetails key = await apiKeyService.CreateApiKey(new ApiKeyParameters {
-                        UserId = user.Id,
-                        Permissions = ["admin", "write", "read"]
-                    });
+                    ApiKeyDetails key = await apiKeyService.CreateUserWithKey(name, email, ["admin", "write", "read"]);
 
-                    logger.LogInformation("event=cli.create-admin userId={UserId} keyId={KeyId} exitCode=0", user.Id, key.KeyId);
+                    logger.LogInformation("event=cli.create-admin userId={UserId} keyId={KeyId} exitCode=0", key.UserId, key.KeyId);
 
-                    Console.WriteLine($"Admin user created:  id={user.Id} name={user.Name}");
+                    Console.WriteLine($"Admin user created:  id={key.UserId} name={name}");
                     Console.WriteLine($"Admin key created:   id={key.Id} keyId={key.KeyId}");
                     Console.WriteLine($"Key (store now — unrecoverable): {key.PlaintextKey}");
                     return 0;
@@ -176,6 +175,113 @@ public static class CliDispatcher {
             });
     }
 
+
+    static Task<int> EnsureKeyAsync(string[] args) {
+        string name = null;
+        string email = null;
+        string permissions = null;
+        string keyFile = null;
+        bool generate = false;
+
+        for (int i = 0; i < args.Length; i++) {
+            switch (args[i]) {
+                case "--name" when i + 1 < args.Length:
+                    name = args[++i];
+                    break;
+                case "--email" when i + 1 < args.Length:
+                    email = args[++i];
+                    break;
+                case "--permissions" when i + 1 < args.Length:
+                    permissions = args[++i];
+                    break;
+                case "--key-file" when i + 1 < args.Length:
+                    keyFile = args[++i];
+                    break;
+                case "--generate-if-missing":
+                    generate = true;
+                    break;
+                default:
+                    Console.Error.WriteLine($"error: usage: unsupported or incomplete argument at position {i + 1}. {EnsureKeyUsage}");
+                    return Task.FromResult(2);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(permissions) || string.IsNullOrWhiteSpace(keyFile)) {
+            Console.Error.WriteLine($"error: usage: --name, --permissions and --key-file are required. {EnsureKeyUsage}");
+            return Task.FromResult(2);
+        }
+
+        return RunWithContainerAsync(
+            (services, configuration) => {
+                services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+                    .AddConfiguration(configuration)
+                    .AddInMemoryCollection([new("Auth:Enabled", "true")])
+                    .Build());
+                services.AddTransient<IKeyGenerator, KeyGenerator>();
+                services.AddTransient<IApiKeyService, ApiKeyService>();
+            },
+            async provider => {
+                ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("CliDispatcher");
+
+                try {
+                    IApiKeyService apiKeyService = provider.GetRequiredService<IApiKeyService>();
+                    string fullKey = ReadKeyFile(keyFile, generate, apiKeyService);
+
+                    EnsureKeyReceipt receipt = await apiKeyService.EnsureKey(name, email, permissions.Split(',', StringSplitOptions.TrimEntries), fullKey);
+
+                    logger.LogInformation("event=cli.ensure-key outcome={Outcome} userId={UserId} keyId={KeyId} exitCode=0", receipt.Outcome, receipt.UserId, receipt.KeyId);
+                    Console.WriteLine(Json.WriteString(receipt, JsonOptions.RestApi));
+                    return 0;
+                } catch (MissingPepperException) {
+                    return Refuse(logger, "missing_pepper: DIVOID_KEY_PEPPER is unset or shorter than 32 bytes");
+                } catch (ArgumentException ex) {
+                    return Refuse(logger, ex.Message);
+                } catch (Exception ex) {
+                    Console.Error.WriteLine($"error: {ex.Message}");
+                    logger.LogError(ex, "event=cli.ensure-key exitCode=1");
+                    return 1;
+                }
+            });
+    }
+
+    static int Refuse(ILogger logger, string reason) {
+        Console.Error.WriteLine($"error: {reason}");
+        logger.LogWarning("event=cli.ensure-key outcome=refused reason={Reason} exitCode=2", reason);
+        return 2;
+    }
+
+    static string ReadKeyFile(string path, bool generate, IApiKeyService apiKeyService) {
+        if (!File.Exists(path)) {
+            if (!generate)
+                throw new ArgumentException("key_file_missing: the key file does not exist and --generate-if-missing is not set");
+            PublishKeyFile(path, apiKeyService.GenerateFullKey());
+        }
+
+        string content = Encoding.ASCII.GetString(File.ReadAllBytes(path));
+        if (!KeyFileFormat.IsMatch(content))
+            throw new ArgumentException("key_file_invalid: the key file must hold 12 characters of [A-Z0-9], a dot and 24 characters of [A-Z0-9], optionally followed by one LF");
+        return content.TrimEnd('\n');
+    }
+
+    static void PublishKeyFile(string path, string fullKey) {
+        string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        FileStreamOptions options = new() { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+        FileStream stream = new(temporary, options);
+        try {
+            using (stream) {
+                stream.Write(Encoding.ASCII.GetBytes(fullKey + "\n"));
+                stream.Flush(true);
+            }
+
+            File.Move(temporary, path);
+        } catch (IOException) when (File.Exists(path)) {
+        } finally {
+            File.Delete(temporary);
+        }
+    }
 
     /// <summary>
     /// builds the verb container, initialises the schema and runs <paramref name="job"/> before the provider scope closes
@@ -193,7 +299,7 @@ public static class CliDispatcher {
             .Build();
 
         services.AddSingleton(configuration);
-        services.AddLogging(b => b.AddConsole().SetMinimumLevel(LogLevel.Information));
+        services.AddLogging(b => b.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace).SetMinimumLevel(LogLevel.Information));
         services.ConfigureDatabaseService(configuration);
         register(services, configuration);
 
