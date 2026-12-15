@@ -18,10 +18,12 @@ namespace Backend.tests.Fixtures;
 public sealed class NodeChangeFeedFixture : IDisposable {
     readonly EmbeddingPostgresDatabase? postgres;
     readonly string? sqlitePath;
+    readonly string? sqliteConnectionString;
 
-    NodeChangeFeedFixture(EmbeddingPostgresDatabase? postgres, string? sqlitePath, IEntityManager database, NodeChangeReadProbe probe, bool authEnabled, Action<IServiceCollection>? configureServices) {
+    NodeChangeFeedFixture(EmbeddingPostgresDatabase? postgres, string? sqlitePath, string? sqliteConnectionString, IEntityManager database, NodeChangeReadProbe probe, bool authEnabled, Action<IServiceCollection>? configureServices) {
         this.postgres = postgres;
         this.sqlitePath = sqlitePath;
+        this.sqliteConnectionString = sqliteConnectionString;
         Database = database;
         Probe = probe;
         Host = new JwtAuthFixture(database, configureServices, authEnabled);
@@ -66,6 +68,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
     public static async Task<NodeChangeFeedFixture> CreateAsync(bool postgres = false, bool sharedCache = false, bool authEnabled = true, Action<IServiceCollection>? configureServices = null) {
         EmbeddingPostgresDatabase? pg = null;
         string? path = null;
+        string? connection = null;
         IEntityManager database;
         if (postgres) {
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("POSTGRES_CONNECTION")))
@@ -75,7 +78,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
             database = pg.Entities;
         } else {
             path = Path.Combine(Path.GetTempPath(), "divoid_feed_" + Guid.NewGuid().ToString("N") + ".db3");
-            string connection = new SqliteConnectionStringBuilder {
+            connection = new SqliteConnectionStringBuilder {
                 DataSource = path, Cache = sharedCache ? SqliteCacheMode.Shared : SqliteCacheMode.Private, DefaultTimeout = 2
             }.ConnectionString;
             database = new EntityManager(ClientFactory.Create(() => new SqliteConnection(connection), new SQLiteInfo(), false, true));
@@ -83,7 +86,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
         }
         (IDBClient client, NodeChangeReadProbe probe) = NodeChangeReadProbe.Wrap(database.DBClient);
         database = new EntityManager(client);
-        NodeChangeFeedFixture fixture = new(pg, path, database, probe, authEnabled, configureServices);
+        NodeChangeFeedFixture fixture = new(pg, path, connection, database, probe, authEnabled, configureServices);
         fixture.OwnerId = await fixture.AddUserAsync();
         fixture.RootId = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "private-root-canary", Access = NodeAccess.None }, fixture.OwnerId)).Id;
         fixture.Key = await fixture.AddKeyAsync(fixture.OwnerId, ["read", "write"]);
@@ -126,7 +129,8 @@ public sealed class NodeChangeFeedFixture : IDisposable {
         Host.Dispose();
         postgres?.Dispose();
         if (sqlitePath != null) {
-            SqliteConnection.ClearAllPools();
+            using (SqliteConnection pooled = new(sqliteConnectionString))
+                SqliteConnection.ClearPool(pooled);
             File.Delete(sqlitePath);
         }
     }
