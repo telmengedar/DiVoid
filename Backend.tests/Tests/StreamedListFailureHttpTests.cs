@@ -21,11 +21,11 @@ namespace Backend.tests.Tests;
 public class StreamedListFailureHttpTests {
     [Test, Parallelizable]
     [Description("#25909: A first-fetch failure aborts the started response.")]
-    public Task FailureBeforeFirstItemAbortsResponse() => AssertAbortedResponse(false);
+    public Task FailureBeforeFirstItemAbortsResponse() => AssertAbortedResponse(false, 0);
 
     [Test, Parallelizable]
     [Description("#25909: A failure after a row aborts the started response.")]
-    public Task FailureAfterFirstItemAbortsResponse() => AssertAbortedResponse(true);
+    public Task FailureAfterFirstItemAbortsResponse() => AssertAbortedResponse(true, 1);
 
     [Test, Parallelizable]
     [Description("#25909: A complete list remains readable through the same HTTP harness.")]
@@ -47,9 +47,11 @@ public class StreamedListFailureHttpTests {
         nodes.VerifyAll();
     }
 
-    static async Task AssertAbortedResponse(bool yieldItem) {
+    static async Task AssertAbortedResponse(bool yieldItem, int expectedItemCount) {
         bool failureReached = false;
-        Mock<INodeService> nodes = CreateNodeService(ScriptedLinks(yieldItem, true, () => failureReached = true));
+        int yieldedItemCount = 0;
+        IAsyncEnumerable<NodeLink> links = ObserveLinks(ScriptedLinks(yieldItem, true, () => failureReached = true), () => yieldedItemCount++);
+        Mock<INodeService> nodes = CreateNodeService(links);
         await using WebApplicationFactory<Program> factory = CreateFactory(nodes);
         using HttpClient client = factory.CreateClient();
 
@@ -64,6 +66,7 @@ public class StreamedListFailureHttpTests {
         }
 
         Assert.That(failureReached, Is.True);
+        Assert.That(yieldedItemCount, Is.EqualTo(expectedItemCount));
         nodes.VerifyAll();
         Assert.That(error, Is.InstanceOf<IOException>().Or.InstanceOf<HttpRequestException>());
     }
@@ -80,6 +83,13 @@ public class StreamedListFailureHttpTests {
             services.RemoveAll<INodeService>();
             services.AddSingleton(nodes.Object);
         });
+
+    static async IAsyncEnumerable<NodeLink> ObserveLinks(IAsyncEnumerable<NodeLink> links, Action onItem) {
+        await foreach (NodeLink link in links) {
+            onItem();
+            yield return link;
+        }
+    }
 
     static async IAsyncEnumerable<NodeLink> ScriptedLinks(bool yieldItem, bool fail, Action? onFailure = null) {
         await Task.Yield();
