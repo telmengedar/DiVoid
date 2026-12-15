@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using Backend.Extensions;
+using Backend.Services.MessageChanges;
 using Backend.Services.NodeChanges;
 using Backend.Models.Auth;
 using Backend.Models.Users;
@@ -13,6 +14,7 @@ using Pooshit.AspNetCore.Services.Errors.Exceptions;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
 using Pooshit.AspNetCore.Services.Patches;
 using Pooshit.Json;
+using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Expressions;
 using Pooshit.Ocelot.Tokens;
@@ -85,31 +87,108 @@ public class ApiKeyService : IApiKeyService {
     }
 
     /// <inheritdoc />
+    public string GenerateFullKey() => $"{keyGenerator.GenerateKey(2)}.{keyGenerator.GenerateKey(4)}";
+
+    /// <inheritdoc />
     public async Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey) {
         ValidatePermissions(apiKey.Permissions);
+        return await InsertKey(apiKey.UserId, apiKey.Permissions, GenerateFullKey(), null);
+    }
 
-        string keyId = keyGenerator.GenerateKey(2);   // 2 * 6 = 12 chars
-        string secret = keyGenerator.GenerateKey(4);  // 4 * 6 = 24 chars (~120 bits)
-        string fullKey = $"{keyId}.{secret}";
-        byte[] hash = ComputeHmac(fullKey);
+    /// <inheritdoc />
+    public async Task<ApiKeyDetails> CreateUserWithKey(string name, string email, string[] permissions) {
+        ValidatePermissions(permissions);
+        using Transaction transaction = database.Transaction();
+        ApiKeyDetails key = await InsertUserWithKey(name, email, permissions, GenerateFullKey(), transaction);
+        transaction.Commit();
+        return key;
+    }
+
+    /// <inheritdoc />
+    public async Task<EnsureKeyReceipt> EnsureKey(string name, string email, string[] permissions, string fullKey) {
+        try {
+            ValidatePermissions(permissions);
+        } catch (ArgumentException e) {
+            throw new ArgumentException($"usage: {e.Message}", e);
+        }
+
+        string keyId = fullKey[..fullKey.IndexOf('.')];
+        using Transaction transaction = database.Transaction();
+        await MessageChangeSchema.LockAsync(database, transaction);
+
+        List<ApiKey> rows = [];
+        await foreach (ApiKey row in database.Load<ApiKey>().Where(k => k.KeyId == keyId).ExecuteEntitiesAsync(transaction))
+            rows.Add(row);
+
+        if (rows.Count > 1)
+            throw new ArgumentException("key_ambiguous: more than one key carries this key id");
+        if (rows.Count == 1)
+            return await VerifyKey(rows[0], name, permissions, fullKey, transaction);
+
+        if (await database.Load<User>(DB.Count()).Where(u => u.Name == name).ExecuteScalarAsync<long>(transaction) > 0)
+            throw new ArgumentException("name_taken: the key id is unknown but a user with this name already exists");
+
+        ApiKeyDetails key = await InsertUserWithKey(name, email, permissions, fullKey, transaction);
+        transaction.Commit();
+        return new() {
+            Outcome = "created",
+            UserId = key.UserId.Value,
+            ApiKeyId = key.Id,
+            KeyId = key.KeyId,
+            Permissions = key.Permissions
+        };
+    }
+
+    async Task<EnsureKeyReceipt> VerifyKey(ApiKey row, string name, string[] permissions, string fullKey, Transaction transaction) {
+        if (!ConstantTimeEquals(ComputeHmac(fullKey), row.KeyHash))
+            throw new ArgumentException("key_mismatch: the key id exists but the key does not match it");
+
+        User user = await database.Load<User>().Where(u => u.Id == row.UserId).ExecuteEntityAsync(transaction);
+        if (!row.Enabled || row.ExpiresAt < DateTime.UtcNow || user == null || !user.Enabled)
+            throw new ArgumentException("key_unusable: the key or its user is disabled, expired or missing");
+
+        string[] granted = BuildDetails(row).Permissions;
+        if (user.Name != name || !granted.ToHashSet().SetEquals(permissions))
+            throw new ArgumentException("principal_mismatch: the key belongs to a different name or permission set");
+
+        return new() {
+            Outcome = "verified",
+            UserId = user.Id,
+            ApiKeyId = row.Id,
+            KeyId = row.KeyId,
+            Permissions = granted
+        };
+    }
+
+    async Task<ApiKeyDetails> InsertUserWithKey(string name, string email, string[] permissions, string fullKey, Transaction transaction) {
+        long userId = await database.Insert<User>()
+                                    .Columns(u => u.Name, u => u.Email, u => u.Enabled, u => u.CreatedAt)
+                                    .Values(name, email, true, DateTime.UtcNow)
+                                    .ReturnID()
+                                    .ExecuteAsync(transaction);
+        return await InsertKey(userId, permissions, fullKey, transaction);
+    }
+
+    async Task<ApiKeyDetails> InsertKey(long? userId, string[] permissions, string fullKey, Transaction transaction) {
+        string keyId = fullKey[..fullKey.IndexOf('.')];
         DateTime now = DateTime.UtcNow;
 
         long id = await database.Insert<ApiKey>()
                                 .Columns(k => k.UserId, k => k.KeyId, k => k.KeyHash, k => k.Permissions, k => k.Enabled, k => k.CreatedAt)
-                                .Values(apiKey.UserId ?? 0, keyId, hash, Json.WriteString(apiKey.Permissions), true, now)
+                                .Values(userId ?? 0, keyId, ComputeHmac(fullKey), Json.WriteString(permissions), true, now)
                                 .ReturnID()
-                                .ExecuteAsync();
+                                .ExecuteAsync(transaction);
 
         logger.LogInformation("event=apikey.created keyId={KeyId} userId={UserId} permissions={Permissions}",
-            keyId, apiKey.UserId, string.Join(",", apiKey.Permissions ?? []));
+            keyId, userId, string.Join(",", permissions));
 
         return new() {
             Id = id,
             KeyId = keyId,
-            Permissions = apiKey.Permissions,
+            Permissions = permissions,
             Enabled = true,
             CreatedAt = now,
-            UserId = apiKey.UserId,
+            UserId = userId,
             PlaintextKey = fullKey
         };
     }

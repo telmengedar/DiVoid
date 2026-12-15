@@ -18,6 +18,31 @@ public interface IApiKeyService {
     Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey);
 
     /// <summary>
+    /// generates a new full api key in the format &lt;keyId&gt;.&lt;secret&gt;
+    /// </summary>
+    /// <returns>generated full key</returns>
+    string GenerateFullKey();
+
+    /// <summary>
+    /// creates a user and a generated api key for it in one transaction
+    /// </summary>
+    /// <param name="name">name of the user</param>
+    /// <param name="email">optional email address of the user</param>
+    /// <param name="permissions">permissions of the key</param>
+    /// <returns>created api key details, including the plaintext key (returned once only)</returns>
+    Task<ApiKeyDetails> CreateUserWithKey(string name, string email, string[] permissions);
+
+    /// <summary>
+    /// creates the named user with the supplied key, or verifies that both already exist unchanged; throws <see cref="ArgumentException"/> on conflicting state
+    /// </summary>
+    /// <param name="name">name of the user owning the key</param>
+    /// <param name="email">email address used only when the user is created</param>
+    /// <param name="permissions">exact permission set of the key</param>
+    /// <param name="fullKey">full key string in format &lt;keyId&gt;.&lt;secret&gt;</param>
+    /// <returns>ids of the created or verified user and key</returns>
+    Task<EnsureKeyReceipt> EnsureKey(string name, string email, string[] permissions, string fullKey);
+
+    /// <summary>
     /// looks up an api key by its full plaintext value and validates it
     /// </summary>
     /// <param name="fullKey">full key string in format &lt;keyId&gt;.&lt;secret&gt;</param>

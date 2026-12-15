@@ -398,6 +398,15 @@ file sealed class ThrowIfCalledApiKeyService : IApiKeyService
     public Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey) =>
         throw new NotSupportedException();
 
+    public string GenerateFullKey() =>
+        throw new NotSupportedException();
+
+    public Task<ApiKeyDetails> CreateUserWithKey(string name, string email, string[] permissions) =>
+        throw new NotSupportedException();
+
+    public Task<EnsureKeyReceipt> EnsureKey(string name, string email, string[] permissions, string fullKey) =>
+        throw new NotSupportedException();
+
     public Task<ApiKeyDetails> GetApiKeyById(long keyId) =>
         throw new NotSupportedException();
 
@@ -426,6 +435,15 @@ file sealed class FixedReturnApiKeyService : IApiKeyService
     public Task<ApiKeyDetails> GetApiKey(string fullKey) => Task.FromResult(details);
 
     public Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey) =>
+        throw new NotSupportedException();
+
+    public string GenerateFullKey() =>
+        throw new NotSupportedException();
+
+    public Task<ApiKeyDetails> CreateUserWithKey(string name, string email, string[] permissions) =>
+        throw new NotSupportedException();
+
+    public Task<EnsureKeyReceipt> EnsureKey(string name, string email, string[] permissions, string fullKey) =>
         throw new NotSupportedException();
 
     public Task<ApiKeyDetails> GetApiKeyById(long keyId) =>

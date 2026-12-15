@@ -29,8 +29,8 @@ public class CliBackfillEmbeddingsSmokeTests
         CliResult result = await Run("--ids", "5, 7,9", "--long-only");
 
         Assert.That(result.ExitCode, Is.Zero, result.StdErr);
-        Assert.That(result.StdOut, Does.Contain("event=backfill.options ids=3 long_only=True"));
-        Assert.That(result.StdOut, Does.Contain("event=backfill.skip"));
+        Assert.That(result.StdErr, Does.Contain("event=backfill.options ids=3 long_only=True"));
+        Assert.That(result.StdErr, Does.Contain("event=backfill.skip"));
     }
 
     [Test, Parallelizable]
@@ -39,8 +39,8 @@ public class CliBackfillEmbeddingsSmokeTests
         CliResult result = await Run();
 
         Assert.That(result.ExitCode, Is.Zero, result.StdErr);
-        Assert.That(result.StdOut, Does.Contain("event=backfill.options ids=0 long_only=False"));
-        Assert.That(result.StdOut, Does.Contain("event=backfill.skip"));
+        Assert.That(result.StdErr, Does.Contain("event=backfill.options ids=0 long_only=False"));
+        Assert.That(result.StdErr, Does.Contain("event=backfill.skip"));
     }
 
     [Test, Parallelizable]
@@ -50,7 +50,7 @@ public class CliBackfillEmbeddingsSmokeTests
 
         Assert.That(result.ExitCode, Is.EqualTo(1));
         Assert.That(result.StdErr, Does.Contain("--ids"));
-        Assert.That(result.StdOut, Does.Not.Contain("event=backfill"));
+        Assert.That(result.StdErr, Does.Not.Contain("event=backfill"));
     }
 
     [Test, Parallelizable]
@@ -59,7 +59,7 @@ public class CliBackfillEmbeddingsSmokeTests
         CliResult result = await Run("--ids");
 
         Assert.That(result.ExitCode, Is.EqualTo(1));
-        Assert.That(result.StdOut, Does.Not.Contain("event=backfill"));
+        Assert.That(result.StdErr, Does.Not.Contain("event=backfill"));
     }
 
     [Test, Parallelizable]
@@ -69,6 +69,6 @@ public class CliBackfillEmbeddingsSmokeTests
 
         Assert.That(result.ExitCode, Is.EqualTo(1));
         Assert.That(result.StdErr, Does.Contain("--long-onyl"));
-        Assert.That(result.StdOut, Does.Not.Contain("event=backfill"));
+        Assert.That(result.StdErr, Does.Not.Contain("event=backfill"));
     }
 }
