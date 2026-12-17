@@ -22,7 +22,7 @@ namespace Backend.Services.Teams;
 /// <param name="personalSources">The qualified tokenless personal-file HTTP service.</param>
 public sealed class TeamsAttachmentCaptureService(IEntityManager database, TeamsRoutingOptions options,
     [FromKeyedServices("TeamsAttachmentInline")] IHttpService inlineSources,
-    [FromKeyedServices("TeamsAttachmentFile")] IHttpService personalSources) {
+    [FromKeyedServices("TeamsAttachmentFile")] IHttpService personalSources, TeamsFileTokenService fileTokens) {
     /// <summary>The initial local per-file byte bound.</summary>
     public const long MaxBytes = 100_000_000;
 
@@ -39,7 +39,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
     /// <param name="raw">The authenticated raw activity.</param>
     /// <param name="transaction">The observation transaction.</param>
     /// <returns>The descriptor persistence operation.</returns>
-    internal static async Task SeedAsync(IEntityManager database, long messageId, byte[] raw, Transaction transaction) {
+    internal static async Task SeedAsync(IEntityManager database, long messageId, byte[] raw, Transaction transaction, bool federated = false) {
         Dictionary<string, object> activity = Json.Read<Dictionary<string, object>>(new UTF8Encoding(false, true).GetString(raw));
         string service = Text(activity, "serviceUrl");
         string scope = Text(activity.GetValueOrDefault("conversation"), "conversationType");
@@ -73,7 +73,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
                     else if (Text((descriptor as Dictionary<string, object>)?.GetValueOrDefault("content"), "downloadUrl") is string download) {
                         locator = download;
                         if (!Uri.TryCreate(locator, UriKind.Absolute, out Uri uri) || !TeamsAttachmentNetwork.IsHttpsDns(uri) || !TeamsAttachmentNetwork.UnderHost(uri.IdnHost, "sharepoint.com")) reason = "unqualified-host";
-                        else if (!HasTempauth(uri)) reason = "auth-unavailable";
+                        else if (!HasTempauth(uri) && !federated) reason = "auth-unavailable";
                         else fetch = "personal";
                     }
                 } else if (eligible) {
@@ -128,7 +128,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
             await MessageService.Transact(database, async transaction => {
                 long claimed = await database.Update<TeamsActivityObservation>().Set(row => row.AttachmentCapturesSeeded == true)
                     .Where(row => row.MessageId == parent.MessageId && !row.AttachmentCapturesSeeded).ExecuteAsync(transaction);
-                if (claimed == 1 && parent.RawActivity != null) await SeedAsync(database, parent.MessageId, parent.RawActivity, transaction);
+                if (claimed == 1 && parent.RawActivity != null) await SeedAsync(database, parent.MessageId, parent.RawActivity, transaction, options.FederatedTokenFile != null);
                 return true;
             });
         }
@@ -214,13 +214,30 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
         if (!Uri.TryCreate(row.Locator, UriKind.Absolute, out Uri uri) || !TeamsAttachmentNetwork.IsHttpsDns(uri)) throw new InvalidDataException("unqualified-host");
         Uri service = row.FetchClass == "inline" ? new Uri(row.ServiceUrl) : null;
         string initialHost = uri.IdnHost;
+        string bearer = null;
+        if (row.FetchClass == "personal" && options.FederatedTokenFile != null) {
+            try {
+                TeamsActivityObservation parent = await database.Load<TeamsActivityObservation>().Where(item => item.MessageId == row.MessageId).ExecuteEntityAsync();
+                Dictionary<string, object> activity = Json.Read<Dictionary<string, object>>(new UTF8Encoding(false, true).GetString(parent.RawActivity));
+                object descriptor = ((IEnumerable<object>)activity["attachments"]).ElementAt(row.NativeIndex);
+                Dictionary<string, object> content = (descriptor as Dictionary<string, object>)?.GetValueOrDefault("content") as Dictionary<string, object>;
+                string tenant = content?.ContainsKey("tenantId") == true ? Text(content, "tenantId") :
+                    Text((activity.GetValueOrDefault("channelData") as Dictionary<string, object>)?.GetValueOrDefault("tenant"), "id");
+                bearer = await fileTokens.GetAsync(initialHost, tenant, ct);
+            } catch (OperationCanceledException) { throw; }
+            catch (Exception) {
+                if (!HasTempauth(uri)) throw new InvalidDataException("auth-unavailable");
+            }
+        }
+        if (row.FetchClass == "personal" && bearer == null && !HasTempauth(uri)) throw new InvalidDataException("auth-unavailable");
         IHttpService source = row.FetchClass == "inline" ? inlineSources : personalSources;
         for (int hop = 0; hop <= 21; hop++) {
             bool allowed = row.FetchClass == "inline" ? TeamsAttachmentNetwork.UnderService(uri, service) :
-                (hop == 0 ? TeamsAttachmentNetwork.UnderHost(uri.IdnHost, "sharepoint.com") && HasTempauth(uri) :
-                    uri.IdnHost.Equals(initialHost, StringComparison.OrdinalIgnoreCase) || new[] { "sharepoint.com", "sharepointonline.com", "files.1drv.com" }.Any(suffix => TeamsAttachmentNetwork.UnderHost(uri.IdnHost, suffix)));
+                (hop == 0 ? TeamsAttachmentNetwork.UnderHost(uri.IdnHost, "sharepoint.com") && (bearer != null || HasTempauth(uri)) :
+                    uri.IdnHost.Equals(initialHost, StringComparison.OrdinalIgnoreCase) || bearer == null && new[] { "sharepoint.com", "sharepointonline.com", "files.1drv.com" }.Any(suffix => TeamsAttachmentNetwork.UnderHost(uri.IdnHost, suffix)));
             if (!allowed || !TeamsAttachmentNetwork.IsHttpsDns(uri)) throw new InvalidDataException(hop == 0 ? "unqualified-host" : "unqualified-redirect");
             using HttpRequestMessage request = new(HttpMethod.Get, uri);
+            if (bearer != null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             using CancellationTokenSource headers = CancellationTokenSource.CreateLinkedTokenSource(ct);
             headers.CancelAfter(TimeSpan.FromSeconds(15));
             request.Options.Set(TeamsRequestCancellationHandler.Budget, headers.Token);

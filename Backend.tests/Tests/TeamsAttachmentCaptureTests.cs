@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -570,4 +571,106 @@ public sealed class TeamsAttachmentCaptureTests {
     [TestCase("8.8.8.8", true), TestCase("2606:4700:4700::1111", true)]
     [Parallelizable]
     public void UnsafeAddressCannotBeConnected(string address, bool expected) => Assert.That(TeamsAttachmentNetwork.IsPublic(IPAddress.Parse(address)), Is.EqualTo(expected));
+
+    /// <summary>Federated configuration rejects blank and relative paths without reading assertions.</summary>
+    /// <param name="path">The invalid configured path.</param>
+    [TestCase(""), TestCase(" "), TestCase("relative")]
+    public void FileFicSettingRequiresAbsolutePath(string path) {
+        Assert.Throws<InvalidOperationException>(() => new TeamsRoutingOptions(new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Teams:Enabled"] = "true", ["AZURE_FEDERATED_TOKEN_FILE"] = path }).Build()));
+    }
+
+    /// <summary>Native federation exchanges the same bot assertion and publishes bounded personal bytes.</summary>
+    /// <param name="redirect">The optional redirect host.</param>
+    /// <param name="fallbackTenant">Whether the descriptor omits its tenant.</param>
+    /// <returns>The asynchronous qualification.</returns>
+    [TestCase(null, false), TestCase("tenant.sharepoint.com", false), TestCase("other.sharepoint.com", false), TestCase(null, true)]
+    [Parallelizable]
+    public async Task FileFicExchangeUsesSameBotTenantAndHostWithoutSecret(string? redirect, bool fallbackTenant) {
+        string path = Path.GetTempFileName();
+        try {
+            await File.WriteAllTextAsync(path, "private-projected-assertion");
+            using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+            using TeamsAttachmentSourceHandler oauth = new();
+            using TeamsAttachmentSourceHandler file = new();
+            List<string> forms = new();
+            string selectedTenant = fallbackTenant ? TeamsWebhookFixture.TenantId : "11111111-1111-1111-1111-111111111111";
+            oauth.Respond = async (request, _) => {
+                if (request.Method == HttpMethod.Post) {
+                    forms.Add(await request.Content!.ReadAsStringAsync());
+                    Assert.That(request.RequestUri!.AbsolutePath, Does.StartWith("/" + (forms.Count == 1 ? selectedTenant : "22222222-2222-2222-2222-222222222222") + "/"));
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"access_token\":\"private-file-bearer\",\"token_type\":\"Bearer\",\"expires_in\":3600}", Encoding.UTF8, "application/json") };
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"tenant_discovery_endpoint\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0/.well-known/openid-configuration\",\"metadata\":[],\"authorization_endpoint\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/oauth2/v2.0/authorize\",\"token_endpoint\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/oauth2/v2.0/token\",\"issuer\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0\"}".Replace("11111111-1111-1111-1111-111111111111", request.RequestUri!.AbsolutePath.Split('/')[1]), Encoding.UTF8, "application/json") };
+            };
+            file.Respond = (request, _) => {
+                Assert.That(request.Headers.Authorization?.ToString(), Is.EqualTo("Bearer private-file-bearer"));
+                if (redirect != null && file.Requests.Count == 1)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://" + redirect + "/redirected") } });
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) });
+            };
+            using TeamsRoutingFixture fixture = new(database, overrides: new Dictionary<string, string?> { ["AZURE_FEDERATED_TOKEN_FILE"] = path }, configureServices: services => {
+                services.Configure<HttpClientFactoryOptions>("TeamsFileTokens", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = oauth));
+                services.Configure<HttpClientFactoryOptions>("TeamsAttachmentFile", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = file));
+            });
+            Dictionary<string, object> descriptor = (Dictionary<string, object>)Document("https://tenant.sharepoint.com/a");
+            if (!fallbackTenant) ((Dictionary<string, object>)descriptor["content"])["tenantId"] = selectedTenant;
+            long id = await Post(fixture, descriptor);
+            Assert.That((await Row(fixture)).State, Is.EqualTo("pending"));
+            Assert.That(oauth.Requests, Is.Empty);
+            await fixture.Host.Services.GetRequiredService<TeamsMessageService>().GetAttachmentAsync(database.RecipientId, id, 0);
+            Assert.That(oauth.Requests, Is.Empty);
+            await Service(fixture).CaptureNextAsync(default);
+            Assert.That((await Row(fixture)).State, Is.EqualTo(redirect == "other.sharepoint.com" ? "unavailable" : "captured"));
+            Assert.That(file.Requests.Count, Is.EqualTo(redirect == "tenant.sharepoint.com" ? 2 : 1));
+            if (redirect == "other.sharepoint.com") Assert.That((await Row(fixture)).Reason, Is.EqualTo("unqualified-redirect"));
+            await File.WriteAllTextAsync(path, "rotated-private-assertion");
+            await fixture.Host.Services.GetRequiredService<TeamsFileTokenService>().GetAsync("second.sharepoint.com", "22222222-2222-2222-2222-222222222222", default);
+            Assert.That(Uri.UnescapeDataString(forms.Last()), Does.Contain("rotated-private-assertion"));
+            Dictionary<string, string> form = forms.First().Split('&').Select(part => part.Split('=', 2)).ToDictionary(pair => Uri.UnescapeDataString(pair[0]), pair => Uri.UnescapeDataString(pair[1].Replace('+', ' ')));
+            Assert.Multiple(() => {
+                Assert.That(form["client_id"], Is.EqualTo(TeamsWebhookFixture.ClientId));
+                Assert.That(form["grant_type"], Is.EqualTo("client_credentials"));
+                Assert.That(form["client_assertion_type"], Is.EqualTo("urn:ietf:params:oauth:client-assertion-type:jwt-bearer"));
+                Assert.That(form["client_assertion"], Is.EqualTo("private-projected-assertion"));
+                Assert.That(form["scope"], Is.EqualTo("https://tenant.sharepoint.com/.default"));
+                Assert.That(form.ContainsKey("client_secret"), Is.False);
+            });
+        } finally { File.Delete(path); }
+    }
+
+    /// <summary>Invalid assertions fail privately and only a supplied capability permits fallback.</summary>
+    /// <param name="assertion">The projected assertion failure shape.</param>
+    /// <param name="capability">Whether a temporary capability is supplied.</param>
+    /// <returns>The asynchronous qualification.</returns>
+    [TestCase("missing", false), TestCase("empty", false), TestCase("oversized", false), TestCase("empty", true), TestCase("invalidtenant", false), TestCase("nulltenant", false)]
+    [Parallelizable]
+    public async Task FileFicAssertionFailureHasOnlyCapabilityFallback(string assertion, bool capability) {
+        string path = Path.GetTempFileName();
+        try {
+            if (assertion == "missing") File.Delete(path);
+            else await File.WriteAllTextAsync(path, assertion == "empty" ? " " : assertion.EndsWith("tenant") ? "private-assertion-marker" : new string('x', 65537));
+            using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+            using TeamsAttachmentSourceHandler oauth = new();
+            using TeamsAttachmentSourceHandler file = new();
+            oauth.Respond = (_, _) => throw new AssertionException("invalid assertion reached token authority");
+            using TeamsRoutingFixture fixture = new(database, overrides: new Dictionary<string, string?> { ["AZURE_FEDERATED_TOKEN_FILE"] = path }, configureServices: services => {
+                services.Configure<HttpClientFactoryOptions>("TeamsFileTokens", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = oauth));
+                services.Configure<HttpClientFactoryOptions>("TeamsAttachmentFile", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = file));
+            });
+            Dictionary<string, object> descriptor = (Dictionary<string, object>)Document(capability ? DocumentUrl : "https://tenant.sharepoint.com/a");
+            if (assertion.EndsWith("tenant")) ((Dictionary<string, object>)descriptor["content"])["tenantId"] = assertion == "nulltenant" ? null! : "private-invalid-tenant-marker";
+            await Post(fixture, descriptor);
+            Assert.That((await Row(fixture)).State, Is.EqualTo("pending"));
+            await Service(fixture).CaptureNextAsync(default);
+            TeamsAttachmentCapture row = await Row(fixture);
+            Assert.That(row.State, Is.EqualTo(capability ? "captured" : "unavailable"));
+            Assert.That(row.Attempts, Is.EqualTo(1));
+            Assert.That(file.Requests.Count, Is.EqualTo(capability ? 1 : 0));
+            if (capability) Assert.That(file.Requests.Single().Bearer, Is.False);
+            else Assert.That(row.Reason, Is.EqualTo("auth-unavailable"));
+            InvalidOperationException? error = Assert.ThrowsAsync<InvalidOperationException>(async () => await fixture.Host.Services.GetRequiredService<TeamsFileTokenService>().GetAsync("tenant.sharepoint.com", "invalid-private-tenant", default));
+            Assert.That(error!.ToString(), Does.Not.Contain("invalid-private-tenant").And.Not.Contain(path));
+        } finally { File.Delete(path); }
+    }
 }

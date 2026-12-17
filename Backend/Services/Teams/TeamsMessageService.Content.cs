@@ -129,7 +129,7 @@ public sealed partial class TeamsMessageService {
         .Values(messageId, key, options.BotAppId, tenantId, recipientId, type, raw, replyable, status, originalMessageId,
             1L, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ActivityFields(raw).GetValueOrDefault("conversation") is Dictionary<string, object> conversation ? conversation.GetValueOrDefault("id") as string : null, ActivityFields(raw).GetValueOrDefault("id") as string,
             ObservationKind(activity.Type, replyable, originalMessageId), Outcome(activity.Type), activity.Properties.ContainsKey("divoidUninterpreted") ? "uninterpreted" : "typed").ExecuteAsync(transaction);
-        await TeamsAttachmentCaptureService.SeedAsync(database, messageId, raw, transaction);
+        await TeamsAttachmentCaptureService.SeedAsync(database, messageId, raw, transaction, options.FederatedTokenFile != null);
         return inserted;
     }
 

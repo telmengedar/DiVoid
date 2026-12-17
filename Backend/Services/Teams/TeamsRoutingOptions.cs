@@ -9,6 +9,9 @@ public sealed class TeamsRoutingOptions {
     public TeamsRoutingOptions(IConfiguration configuration) {
         BotAppId = Guid.TryParse(configuration["AzureAd:ClientId"], out Guid bot) ? bot.ToString("D") : configuration["AzureAd:ClientId"];
         Enabled = configuration.GetValue<bool>("Teams:Enabled");
+        FederatedTokenFile = configuration["AZURE_FEDERATED_TOKEN_FILE"];
+        if (Enabled && FederatedTokenFile != null && (string.IsNullOrWhiteSpace(FederatedTokenFile) || !Path.IsPathFullyQualified(FederatedTokenFile)))
+            throw new InvalidOperationException("Teams file federation requires an absolute assertion file path.");
         foreach (string field in new[] { "Teams:Target:UserId", "Teams:Target:Tag", "Teams:BridgeUserId" })
             if (!string.IsNullOrEmpty(configuration[field]))
                 throw new InvalidOperationException($"Remove legacy routing field {field}; Teams routing is configured in the graph.");
@@ -31,6 +34,8 @@ public sealed class TeamsRoutingOptions {
 
     /// <summary>Whether the Teams transport is enabled.</summary>
     public bool Enabled { get; }
+
+    internal string FederatedTokenFile { get; }
 
     /// <summary>The configured and normalized bot application identifier.</summary>
     public string BotAppId { get; }
