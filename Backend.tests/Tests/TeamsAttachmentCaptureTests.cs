@@ -572,6 +572,13 @@ public sealed class TeamsAttachmentCaptureTests {
     [Parallelizable]
     public void UnsafeAddressCannotBeConnected(string address, bool expected) => Assert.That(TeamsAttachmentNetwork.IsPublic(IPAddress.Parse(address)), Is.EqualTo(expected));
 
+    static HttpResponseMessage FileOAuthResponse(HttpRequestMessage request) {
+        if (request.Method == HttpMethod.Post) {
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"access_token\":\"private-file-bearer\",\"token_type\":\"Bearer\",\"expires_in\":3600}", Encoding.UTF8, "application/json") };
+        }
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"tenant_discovery_endpoint\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0/.well-known/openid-configuration\",\"metadata\":[],\"authorization_endpoint\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/oauth2/v2.0/authorize\",\"token_endpoint\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/oauth2/v2.0/token\",\"issuer\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0\"}".Replace("11111111-1111-1111-1111-111111111111", request.RequestUri!.AbsolutePath.Split('/')[1]), Encoding.UTF8, "application/json") };
+    }
+
     /// <summary>Federated configuration rejects blank and relative paths without reading assertions.</summary>
     /// <param name="path">The invalid configured path.</param>
     [TestCase(""), TestCase(" "), TestCase("relative")]
@@ -599,9 +606,9 @@ public sealed class TeamsAttachmentCaptureTests {
                 if (request.Method == HttpMethod.Post) {
                     forms.Add(await request.Content!.ReadAsStringAsync());
                     Assert.That(request.RequestUri!.AbsolutePath, Does.StartWith("/" + (forms.Count == 1 ? selectedTenant : "22222222-2222-2222-2222-222222222222") + "/"));
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"access_token\":\"private-file-bearer\",\"token_type\":\"Bearer\",\"expires_in\":3600}", Encoding.UTF8, "application/json") };
+                    return FileOAuthResponse(request);
                 }
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"tenant_discovery_endpoint\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0/.well-known/openid-configuration\",\"metadata\":[],\"authorization_endpoint\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/oauth2/v2.0/authorize\",\"token_endpoint\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/oauth2/v2.0/token\",\"issuer\":\"https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0\"}".Replace("11111111-1111-1111-1111-111111111111", request.RequestUri!.AbsolutePath.Split('/')[1]), Encoding.UTF8, "application/json") };
+                return FileOAuthResponse(request);
             };
             file.Respond = (request, _) => {
                 Assert.That(request.Headers.Authorization?.ToString(), Is.EqualTo("Bearer private-file-bearer"));
@@ -653,24 +660,66 @@ public sealed class TeamsAttachmentCaptureTests {
             using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
             using TeamsAttachmentSourceHandler oauth = new();
             using TeamsAttachmentSourceHandler file = new();
-            oauth.Respond = (_, _) => throw new AssertionException("invalid assertion reached token authority");
+            oauth.Respond = (request, _) => Task.FromResult(FileOAuthResponse(request));
             using TeamsRoutingFixture fixture = new(database, overrides: new Dictionary<string, string?> { ["AZURE_FEDERATED_TOKEN_FILE"] = path }, configureServices: services => {
                 services.Configure<HttpClientFactoryOptions>("TeamsFileTokens", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = oauth));
                 services.Configure<HttpClientFactoryOptions>("TeamsAttachmentFile", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = file));
             });
             Dictionary<string, object> descriptor = (Dictionary<string, object>)Document(capability ? DocumentUrl : "https://tenant.sharepoint.com/a");
-            if (assertion.EndsWith("tenant")) ((Dictionary<string, object>)descriptor["content"])["tenantId"] = assertion == "nulltenant" ? null! : "private-invalid-tenant-marker";
+            if (assertion.EndsWith("tenant")) ((Dictionary<string, object>)descriptor["content"])["tenantId"] = assertion == "nulltenant" ? "private-null-tenant-marker" : "private-invalid-tenant-marker";
             await Post(fixture, descriptor);
+            if (assertion == "nulltenant") {
+                TeamsActivityObservation observation = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
+                string raw = Encoding.UTF8.GetString(observation.RawActivity).Replace("\"private-null-tenant-marker\"", "null");
+                Assert.That(raw, Does.Contain("\"tenantId\":null"));
+                await database.Entities.Update<TeamsActivityObservation>().Set(item => item.RawActivity == Encoding.UTF8.GetBytes(raw)).ExecuteAsync();
+            }
             Assert.That((await Row(fixture)).State, Is.EqualTo("pending"));
             await Service(fixture).CaptureNextAsync(default);
             TeamsAttachmentCapture row = await Row(fixture);
             Assert.That(row.State, Is.EqualTo(capability ? "captured" : "unavailable"));
             Assert.That(row.Attempts, Is.EqualTo(1));
+            Assert.That(oauth.Requests.Count(request => request.Uri.Contains("/oauth2/v2.0/token")), Is.Zero);
             Assert.That(file.Requests.Count, Is.EqualTo(capability ? 1 : 0));
             if (capability) Assert.That(file.Requests.Single().Bearer, Is.False);
             else Assert.That(row.Reason, Is.EqualTo("auth-unavailable"));
             InvalidOperationException? error = Assert.ThrowsAsync<InvalidOperationException>(async () => await fixture.Host.Services.GetRequiredService<TeamsFileTokenService>().GetAsync("tenant.sharepoint.com", "invalid-private-tenant", default));
             Assert.That(error!.ToString(), Does.Not.Contain("invalid-private-tenant").And.Not.Contain(path));
+        } finally { File.Delete(path); }
+    }
+
+    /// <summary>The capture budget cancels native OAuth before any personal file request.</summary>
+    /// <returns>The asynchronous qualification.</returns>
+    [Test, Parallelizable]
+    public async Task FileFicCancellationStopsOAuthBeforeFileRead() {
+        string path = Path.GetTempFileName();
+        try {
+            await File.WriteAllTextAsync(path, "private-projected-assertion");
+            using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+            using TeamsAttachmentSourceHandler oauth = new();
+            using TeamsAttachmentSourceHandler file = new();
+            TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            oauth.Respond = async (_, token) => {
+                entered.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                throw new AssertionException("canceled OAuth continued");
+            };
+            using TeamsRoutingFixture fixture = new(database, overrides: new Dictionary<string, string?> { ["AZURE_FEDERATED_TOKEN_FILE"] = path }, configureServices: services => {
+                services.Configure<HttpClientFactoryOptions>("TeamsFileTokens", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = oauth));
+                services.Configure<HttpClientFactoryOptions>("TeamsAttachmentFile", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = file));
+            });
+            await Post(fixture, Document("https://tenant.sharepoint.com/a"));
+            using CancellationTokenSource budget = new();
+            Task capture = Service(fixture).CaptureNextAsync(budget.Token);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            budget.Cancel();
+            await capture.WaitAsync(TimeSpan.FromSeconds(2));
+            TeamsAttachmentCapture row = await Row(fixture);
+            Assert.That(row.State, Is.EqualTo("pending"));
+            Assert.That(row.Reason, Is.EqualTo("timeout"));
+            Assert.That(row.Attempts, Is.EqualTo(1));
+            Assert.That(file.Requests, Is.Empty);
+            Assert.That(await database.Entities.Load<TeamsAttachmentChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
         } finally { File.Delete(path); }
     }
 }

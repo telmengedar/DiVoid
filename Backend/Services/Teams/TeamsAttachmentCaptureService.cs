@@ -19,7 +19,8 @@ namespace Backend.Services.Teams;
 /// <param name="database">The private application database.</param>
 /// <param name="options">The configured transport authority.</param>
 /// <param name="inlineSources">The qualified native inline HTTP service.</param>
-/// <param name="personalSources">The qualified tokenless personal-file HTTP service.</param>
+/// <param name="personalSources">The qualified personal-file HTTP service.</param>
+/// <param name="fileTokens">The isolated federated file-token provider.</param>
 public sealed class TeamsAttachmentCaptureService(IEntityManager database, TeamsRoutingOptions options,
     [FromKeyedServices("TeamsAttachmentInline")] IHttpService inlineSources,
     [FromKeyedServices("TeamsAttachmentFile")] IHttpService personalSources, TeamsFileTokenService fileTokens) {
