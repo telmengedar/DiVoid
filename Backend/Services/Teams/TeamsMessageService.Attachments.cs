@@ -18,6 +18,9 @@ public sealed partial class TeamsMessageService {
             item.Size = row.Size;
             item.Sha256 = row.Sha256;
             item.SourceStatus = row.SourceStatus;
+            item.CaptureDiagnostics.CaptureRowPresent = true;
+            item.CaptureDiagnostics.FetchClass = row.FetchClass switch { null => null, "embedded" or "inline" or "personal" => row.FetchClass, _ => "unknown" };
+            item.CaptureDiagnostics.Attempts = row.Attempts;
         }
         return items;
     }

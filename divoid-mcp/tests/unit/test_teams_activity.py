@@ -23,9 +23,11 @@ def server():
 @pytest.mark.parametrize("tool,suffix,args,payload", [
     ("divoid_teams_get_activity", "activity", {"message_id": 7},
      {"messageId": 7, "activityType": "future", "replyable": False, "activity": {"future": ["😂", {"x": 1}]},
+      "attachments": [{"captureDiagnostics": {"personalConversation": True, "nonemptyTempauth": None, "attempts": None}}],
       "omissions": [{"path": "/serviceUrl", "reason": "private-route", "replacement": "withheld"}]}),
     ("divoid_teams_get_attachment", "attachments/1", {"message_id": 7, "index": 1},
-     {"index": 1, "name": "ready.zip", "contentType": "image/*", "availability": "not-captured"}),
+     {"index": 1, "name": "ready.zip", "contentType": "image/*", "availability": "not-captured",
+      "captureDiagnostics": {"personalConversation": True, "nonemptyTempauth": False, "attempts": 0}}),
 ])
 @respx.mock
 async def test_registered_tools_return_safe_server_content_without_transformation(server, tool, suffix, args, payload):

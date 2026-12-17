@@ -91,6 +91,21 @@ public sealed partial class TeamsMessageService {
                 Name = fields?.GetValueOrDefault("name") as string, ContentType = fields?.GetValueOrDefault("contentType") as string };
         }).ToArray() : [];
 
+    static TeamsAttachmentCaptureDiagnostics CaptureDiagnostics(Dictionary<string, object> activity, object descriptor, bool seeded) {
+        Dictionary<string, object> fields = descriptor as Dictionary<string, object>;
+        Dictionary<string, object> file = fields?.GetValueOrDefault("content") as Dictionary<string, object>;
+        string download = file?.GetValueOrDefault("downloadUrl") as string;
+        bool parsed = Uri.TryCreate(download, UriKind.Absolute, out Uri uri);
+        return new TeamsAttachmentCaptureDiagnostics {
+            PersonalConversation = (activity.GetValueOrDefault("conversation") as Dictionary<string, object>)?.GetValueOrDefault("conversationType") as string == "personal",
+            DownloadInfoDescriptor = fields?.GetValueOrDefault("contentType") as string == "application/vnd.microsoft.teams.file.download.info",
+            DownloadUrlPresent = download != null,
+            QualifiedDownloadHost = download == null ? null : parsed && TeamsAttachmentNetwork.IsHttpsDns(uri) && TeamsAttachmentNetwork.UnderHost(uri.IdnHost, "sharepoint.com"),
+            NonemptyTempauth = parsed ? TeamsAttachmentCaptureService.HasTempauth(uri) : null,
+            CapturesSeeded = seeded
+        };
+    }
+
     static bool IsRichText(Dictionary<string, object> content, string text) =>
         content.GetValueOrDefault("textFormat") as string is "xml" or "html" || TeamsHtmlImages.ContainsImage(text);
 
@@ -216,6 +231,13 @@ public sealed partial class TeamsMessageService {
             return new TeamsActivityDetails { MessageId = messageId, Availability = "not-captured", Replyable = true, Attachments = [] };
         }
         Dictionary<string, object> content = ContentView(row.RawActivity, out TeamsContentOmission[] omissions);
+        Dictionary<string, object> original = ActivityFields(row.RawActivity);
+        TeamsAttachmentMetadata[] items = AttachmentIndex(content);
+        if (original.GetValueOrDefault("attachments") is IEnumerable<object> descriptors) {
+            int index = 0;
+            foreach (object descriptor in descriptors)
+                items[index++].CaptureDiagnostics = CaptureDiagnostics(original, descriptor, row.AttachmentCapturesSeeded);
+        }
         return new TeamsActivityDetails { MessageId = messageId, Availability = "captured", ActivityType = content.GetValueOrDefault("type") as string, Replyable = row.Replyable,
             OriginalMessageId = row.OriginalMessageId, ReceiptCount = row.ReceiptCount, LastReceivedAt = row.LastReceivedAt,
             ObservedAt = row.ObservedAt, ExpiresAt = row.ExpiresAt, RawRetained = true, Interpretation = row.Interpretation,
@@ -223,7 +245,7 @@ public sealed partial class TeamsMessageService {
             ConversationId = (content.GetValueOrDefault("conversation") as Dictionary<string, object>)?.GetValueOrDefault("id") as string, ActivityName = content.GetValueOrDefault("name") as string,
             ReplyToId = content.GetValueOrDefault("replyToId") as string, Timestamp = content.GetValueOrDefault("timestamp") as string,
             ObservationKind = row.ObservationKind, Protocol = new TeamsActivityProtocol { Status = row.ProtocolStatus, Outcome = row.ProtocolOutcome },
-            Activity = content, Omissions = omissions, ReadableText = ReadableContent(content), Attachments = await AttachmentAvailability(messageId, AttachmentIndex(content)) };
+            Activity = content, Omissions = omissions, ReadableText = ReadableContent(content), Attachments = await AttachmentAvailability(messageId, items) };
     }
 
     /// <summary>Reads one native-position attachment descriptor without fetching bytes.</summary>
