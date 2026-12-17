@@ -2,6 +2,9 @@ namespace Backend.Models.Messages;
 
 /// <summary>Public attachment metadata, excluding content and URLs.</summary>
 public sealed class TeamsAttachmentMetadata {
+    /// <summary>The recipient-private capture classification facts.</summary>
+    public TeamsAttachmentCaptureDiagnostics CaptureDiagnostics { get; set; }
+
     /// <summary>The original zero-based native attachment position.</summary>
     public int Index { get; set; }
 

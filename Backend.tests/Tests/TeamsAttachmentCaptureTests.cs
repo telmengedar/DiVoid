@@ -92,6 +92,7 @@ public sealed class TeamsAttachmentCaptureTests {
         Assert.Multiple(() => { Assert.That(captured.State, Is.EqualTo("captured")); Assert.That(captured.Size, Is.EqualTo(expected.Length)); Assert.That(captured.Sha256, Is.EqualTo(Convert.ToHexString(SHA256.HashData(expected)).ToLowerInvariant())); });
         using HttpResponseMessage consume = await fixture.Host.Send(HttpMethod.Delete, $"api/messages/{id}", fixture.UserToken(database.RecipientId));
         Assert.That(consume.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await fixture.Host.Services.GetRequiredService<TeamsMessageService>().GetAttachmentAsync(database.RecipientId, id, 0)).CaptureDiagnostics.FetchClass, Is.EqualTo("embedded"));
         using HttpResponseMessage response = await Content(fixture, id);
         Assert.Multiple(() => { Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK)); Assert.That(response.Content.Headers.ContentLength, Is.EqualTo(expected.Length)); Assert.That(response.Content.Headers.ContentType!.MediaType, Is.EqualTo(mime)); Assert.That(response.Headers.CacheControl!.NoStore, Is.True); });
         Assert.That(await response.Content.ReadAsByteArrayAsync(), Is.EqualTo(expected));
@@ -570,4 +571,138 @@ public sealed class TeamsAttachmentCaptureTests {
     [TestCase("8.8.8.8", true), TestCase("2606:4700:4700::1111", true)]
     [Parallelizable]
     public void UnsafeAddressCannotBeConnected(string address, bool expected) => Assert.That(TeamsAttachmentNetwork.IsPublic(IPAddress.Parse(address)), Is.EqualTo(expected));
+
+    /// <summary>Recipient diagnostics classify retained URL shapes without invoking a provider.</summary>
+    /// <param name="url">The retained source fixture.</param>
+    /// <param name="qualified">The expected host qualification.</param>
+    /// <param name="tempauth">The expected decoded authentication flag.</param>
+    /// <returns>The asynchronous qualification.</returns>
+    [TestCase("https://tenant.sharepoint.com/a", true, false)]
+    [TestCase("https://tenant.sharepoint.com/a?tempauth=", true, false)]
+    [TestCase("https://tenant.sharepoint.com/a?tempauth=%20", true, false)]
+    [TestCase("https://tenant.sharepoint.com/a?%54EMPauth=private-capability-marker", true, true)]
+    [TestCase("https://evil.example/a?tempauth=private-capability-marker", false, true)]
+    [TestCase("", false, null)]
+    [TestCase("not-an-absolute-uri", false, null)]
+    [Parallelizable]
+    public async Task CaptureDiagnosticsClassifiesOriginalWithoutIo(string url, bool qualified, bool? tempauth) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        source.Respond = (_, _) => throw new AssertionException("diagnostic read invoked provider");
+        using TeamsRoutingFixture fixture = Fixture(database, source);
+        long id = await Post(fixture, Document(url));
+        string before = Json.WriteString(await Row(fixture));
+        TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        TeamsAttachmentMetadata item = await messages.GetAttachmentAsync(database.RecipientId, id, 0);
+        TeamsAttachmentCaptureDiagnostics diagnostic = item.CaptureDiagnostics;
+        using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Get, $"api/messages/{id}/teams/attachments/0", fixture.UserToken(database.RecipientId));
+        string serialized = await response.Content.ReadAsStringAsync();
+        Assert.Multiple(() => {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(diagnostic.PersonalConversation && diagnostic.DownloadInfoDescriptor && diagnostic.DownloadUrlPresent, Is.True);
+            Assert.That(diagnostic.QualifiedDownloadHost, Is.EqualTo(qualified));
+            Assert.That(diagnostic.NonemptyTempauth, Is.EqualTo(tempauth));
+            Assert.That(diagnostic.CapturesSeeded && diagnostic.CaptureRowPresent, Is.True);
+            Assert.That(diagnostic.Attempts, Is.Zero);
+            Assert.That(diagnostic.FetchClass, Is.EqualTo(qualified && tempauth == true ? "personal" : null));
+            Assert.That(serialized, Does.Contain("captureDiagnostics"));
+            Assert.That(serialized, Does.Not.Contain("private-capability-marker").And.Not.Contain("tenant.sharepoint.com").And.Not.Contain("evil.example"));
+            Assert.That(source.Requests, Is.Empty);
+        });
+        Assert.That(Json.WriteString(await Row(fixture)), Is.EqualTo(before));
+        Assert.That(await database.Entities.Load<TeamsAttachmentChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+        if (qualified && tempauth == false) {
+            Assert.That(item.Availability, Is.EqualTo("unavailable"));
+            Assert.That(item.Reason, Is.EqualTo("auth-unavailable"));
+            Assert.That(item.SourceStatus, Is.Null);
+            using HttpResponseMessage content = await Content(fixture, id);
+            Assert.That(content.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(await content.Content.ReadAsStringAsync(), Does.Contain("captureDiagnostics"));
+        }
+    }
+
+    /// <summary>Native descriptor positions retain missing-child and stored-claim distinctions.</summary>
+    /// <param name="seeded">The retained parent marker.</param>
+    /// <returns>The asynchronous qualification.</returns>
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task CaptureDiagnosticsKeepsCardinalityAndMissingChildSemantics(bool seeded) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        long id = await Post(fixture, new Dictionary<string, object> { ["contentType"] = "text/html", ["content"] = "safe" },
+            Document(), Embedded([1]), new Dictionary<string, object> { ["contentType"] = "image/png", ["contentUrl"] = TeamsWebhookFixture.ServiceUrl + "v3/attachments/image1/views/original" });
+        await database.Entities.Delete<TeamsAttachmentCapture>().Where(row => row.NativeIndex == 1).ExecuteAsync();
+        await database.Entities.Update<TeamsActivityObservation>().Set(row => row.AttachmentCapturesSeeded == seeded).ExecuteAsync();
+        await database.Entities.Update<TeamsAttachmentCapture>().Set(row => row.FetchClass == "private-unexpected-class-marker").Where(row => row.NativeIndex == 0).ExecuteAsync();
+        await database.Entities.Update<TeamsAttachmentCapture>().Set(row => row.State == "unavailable", row => row.Reason == "auth-unavailable", row => row.Attempts == 1).Where(row => row.NativeIndex == 3).ExecuteAsync();
+        TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        TeamsActivityDetails activity = await messages.GetActivityAsync(database.RecipientId, id);
+        Assert.That(activity.Attachments.Select(item => item.Index), Is.EqualTo(new[] { 0, 1, 2, 3 }));
+        Assert.That(activity.Attachments.All(item => item.CaptureDiagnostics.CapturesSeeded == seeded), Is.True);
+        TeamsAttachmentCaptureDiagnostics missing = activity.Attachments[1].CaptureDiagnostics;
+        Assert.Multiple(() => {
+            Assert.That(missing.CaptureRowPresent, Is.False);
+            Assert.That(missing.FetchClass, Is.Null);
+            Assert.That(missing.Attempts, Is.Null);
+            Assert.That(activity.Attachments[0].CaptureDiagnostics.FetchClass, Is.EqualTo("unknown"));
+            Assert.That(activity.Attachments[0].CaptureDiagnostics.DownloadUrlPresent, Is.False);
+            Assert.That(activity.Attachments[0].CaptureDiagnostics.QualifiedDownloadHost, Is.Null);
+            Assert.That(activity.Attachments[0].CaptureDiagnostics.NonemptyTempauth, Is.Null);
+            Assert.That(activity.Attachments[2].CaptureDiagnostics.FetchClass, Is.EqualTo("embedded"));
+            Assert.That(activity.Attachments[3].CaptureDiagnostics.FetchClass, Is.EqualTo("inline"));
+            Assert.That(activity.Attachments[3].CaptureDiagnostics.Attempts, Is.EqualTo(1));
+            Assert.That(activity.Attachments[3].Reason, Is.EqualTo("auth-unavailable"));
+            Assert.That(Json.WriteString(activity.Attachments), Does.Not.Contain("private-unexpected-class-marker"));
+        });
+        Assert.That(Json.WriteString(await messages.GetAttachmentAsync(database.RecipientId, id, 3)), Is.EqualTo(Json.WriteString(activity.Attachments[3])));
+    }
+
+    /// <summary>Diagnostic reads preserve the original recipient and current authority gates.</summary>
+    /// <param name="changed">The revoked authority.</param>
+    /// <returns>The asynchronous qualification.</returns>
+    [TestCase("outsider"), TestCase("admin"), TestCase("expired"), TestCase("disabled"), TestCase("bot"), TestCase("tenant"), TestCase("origin")]
+    [Parallelizable]
+    public async Task CaptureDiagnosticsPreservesAuthority(string changed) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        long id = await Post(fixture, Document());
+        TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        Assert.That((await messages.GetAttachmentAsync(database.RecipientId, id, 0)).CaptureDiagnostics, Is.Not.Null);
+        long caller = database.RecipientId;
+        if (changed is "outsider" or "admin") {
+            caller = database.OtherId;
+            if (changed == "outsider") caller = await database.AddUserAsync(true, ["read"]);
+        }
+        if (changed == "expired") await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ExpiresAt == 1L).ExecuteAsync();
+        if (changed == "disabled") await database.Entities.Update<Backend.Models.Users.User>().Set(user => user.Enabled == false).Where(user => user.Id == caller).ExecuteAsync();
+        if (changed == "bot") await database.Entities.Update<TeamsActivityObservation>().Set(row => row.BotAppId == "other").ExecuteAsync();
+        if (changed == "tenant") await database.Entities.Update<TeamsActivityObservation>().Set(row => row.TenantId == "invalid").ExecuteAsync();
+        if (changed == "origin") await database.Entities.Update<TeamsMessageOrigin>().Set(row => row.BotAppId == "other").ExecuteAsync();
+        using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Get, $"api/messages/{id}/teams/attachments/0", fixture.UserToken(caller));
+        Assert.That(response.StatusCode, Is.AnyOf(HttpStatusCode.NotFound, HttpStatusCode.Forbidden));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Not.Contain("captureDiagnostics"));
+    }
+
+    /// <summary>Nonpersonal native file descriptors report absent URL flags and preserve native positions.</summary>
+    /// <returns>The asynchronous qualification.</returns>
+    [Test, Parallelizable]
+    public async Task CaptureDiagnosticsReportsNonpersonalAbsentUrl() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        long id = await Post(fixture, new Dictionary<string, object> { ["contentType"] = "application/vnd.microsoft.teams.file.download.info" });
+        TeamsActivityObservation parent = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
+        Dictionary<string, object> raw = Json.Read<Dictionary<string, object>>(Encoding.UTF8.GetString(parent.RawActivity));
+        ((Dictionary<string, object>)raw["conversation"])["conversationType"] = "groupChat";
+        await database.Entities.Update<TeamsActivityObservation>().Set(row => row.RawActivity == Encoding.UTF8.GetBytes(Json.WriteString(raw))).ExecuteAsync();
+        TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        TeamsAttachmentCaptureDiagnostics diagnostic = (await messages.GetAttachmentAsync(database.RecipientId, id, 0)).CaptureDiagnostics;
+        Assert.Multiple(() => {
+            Assert.That(diagnostic.DownloadInfoDescriptor, Is.True);
+            Assert.That(diagnostic.PersonalConversation, Is.False);
+            Assert.That(diagnostic.DownloadUrlPresent, Is.False);
+            Assert.That(diagnostic.QualifiedDownloadHost, Is.Null);
+            Assert.That(diagnostic.NonemptyTempauth, Is.Null);
+        });
+        using HttpResponseMessage response = await Content(fixture, id, index: 1);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
 }
