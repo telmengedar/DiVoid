@@ -42,6 +42,9 @@ public static class TeamsExtensions {
             return services;
 
         services.AddTransient<TeamsAttachmentCaptureService>();
+        services.AddHttpClient("TeamsFileTokens").RemoveAllLoggers();
+        services.AddSingleton<TeamsFileTokenHttpClientFactory>();
+        services.AddSingleton<TeamsFileTokenService>();
         ValidateConfiguration(configuration);
         AllowedTenants(configuration);
         string clientId = configuration["AzureAd:ClientId"];
