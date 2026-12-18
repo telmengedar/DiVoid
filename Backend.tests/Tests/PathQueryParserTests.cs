@@ -9,7 +9,7 @@ namespace Backend.tests.Tests;
 /// adversarial inputs, and v1-deferred operators (which must be rejected with
 /// a descriptive error pointing at the offending column).
 /// </summary>
-[TestFixture]
+[TestFixture, Category("Unit")]
 public class PathQueryParserTests
 {
     // -----------------------------------------------------------------------

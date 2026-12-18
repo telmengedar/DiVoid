@@ -25,7 +25,7 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// pins that every embedding write and query asks the configured <see cref="IEmbeddingProducer"/> for its vectors
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class EmbeddingProducerSeamTests
 {
     static DataTable NameTable(string name)

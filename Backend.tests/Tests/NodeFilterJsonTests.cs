@@ -7,7 +7,7 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// Pooshit.Json deserialisation of <see cref="NodeFilter"/> (closed type set, DiVoid #11106).
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class NodeFilterJsonTests
 {
     [Test, Parallelizable]

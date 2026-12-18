@@ -11,7 +11,7 @@ namespace Backend.tests.Tests;
 /// covers encoding branches and edge cases in isolation
 /// so failures are immediately diagnosable without the full HTTP path.
 /// </summary>
-[TestFixture]
+[TestFixture, Category("Unit")]
 public class InlineContentEncoderTests
 {
 

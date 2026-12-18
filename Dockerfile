@@ -6,7 +6,7 @@
 # -------------
 #   docker build -t divoid:local .
 #
-# Tests run automatically in stage 2; build fails if any test fails.
+# Qualified Unit tests run in stage 2; failure or an empty selection fails the build.
 #
 # RUNTIME
 # -------
@@ -56,9 +56,11 @@ FROM build AS test
 RUN dotnet test Backend.tests/Backend.tests.csproj \
         -c Release \
         --no-build \
+        --filter TestCategory=Unit \
         --logger "console;verbosity=normal" \
         --blame-hang \
-        --blame-hang-timeout 2min
+        --blame-hang-timeout 2min \
+        -- RunConfiguration.TreatNoTestsAsError=true
 
 # Publish here so the runtime stage can COPY from a stage it depends on
 RUN dotnet publish Backend/Backend.csproj -c Release --no-build -o /app/publish

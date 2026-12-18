@@ -9,7 +9,7 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// pins that the several-texts request of the Postgres function producer yields the expressions of single requests
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class PostgresFunctionEmbeddingProducerTests {
 
     [Test, Parallelizable]

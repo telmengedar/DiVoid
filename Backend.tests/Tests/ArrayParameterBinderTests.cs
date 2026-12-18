@@ -14,7 +14,7 @@ namespace Backend.tests.Tests;
 /// backed by a <see cref="QueryStringValueProvider"/> so that the full value-parsing
 /// path runs — including the comma / brace / bracket / repeated-value branches.
 /// </summary>
-[TestFixture]
+[TestFixture, Category("Unit")]
 public class ArrayParameterBinderTests
 {
     // -----------------------------------------------------------------------

@@ -22,7 +22,7 @@ namespace Backend.tests.Tests;
 /// drives the public create, patch, content upload and backfill entry points against a mocked Postgres client and pins that
 /// every embedding written by them is cut to the column dimension.
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class EmbeddingWriteSqlShapeTests
 {
     static readonly Regex EmbeddingSet = new(@"SET ""embedding"" = (?<value>subvector \( \( embedding \( gemini-embedding-001 , .*? \) ::vector \) , 1 , 768 \)|.*?) (WHERE|$)", RegexOptions.Compiled | RegexOptions.Singleline);

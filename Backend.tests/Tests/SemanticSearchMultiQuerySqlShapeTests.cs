@@ -20,7 +20,7 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// pins the SQL shape of multi-query semantic search and the unchanged shape of single-query search, as sent to Postgres
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class SemanticSearchMultiQuerySqlShapeTests
 {
     const string Model = "gemini-embedding-001";

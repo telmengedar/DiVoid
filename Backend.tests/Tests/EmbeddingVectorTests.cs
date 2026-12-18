@@ -6,7 +6,7 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// pins the normalisation of model output and the guard against output which can not be stored
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class EmbeddingVectorTests {
 
     [Test, Parallelizable]

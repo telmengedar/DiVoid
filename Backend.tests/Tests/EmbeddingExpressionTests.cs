@@ -16,7 +16,7 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// pins the expression which turns text into the vector stored in and compared against <c>node.embedding</c>
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class EmbeddingExpressionTests
 {
     const string Text = "some text";

@@ -11,7 +11,7 @@ namespace Backend.tests.Tests;
 /// addressing, and every anti-corruption guard: non-text rejection, invalid UTF-8 rejection,
 /// out-of-bounds rejection, overlap rejection, and code-point-boundary safety for multi-byte text.
 /// </summary>
-[TestFixture]
+[TestFixture, Category("Unit")]
 public class ContentEditorTests
 {
     const string Text = "text/plain";
