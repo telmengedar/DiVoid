@@ -108,7 +108,7 @@ class QualificationTests(unittest.TestCase):
                 if inner.calls == 1:
                     return 200, {"value": [{"id": "other"}], "@odata.nextLink":
                                  q.endpoint(self.origin.chat) + "?$top=50&$skiptoken=PRIVATE_TOKEN"}
-                return 200, {"value": [{"id": "123"}]}
+                return 200, {"value": [{"id": "123", "chatId": self.origin.chat}]}
         transport = Paged()
         result = self.run_batch(transport)
         self.assertEqual(result["status"], "matched_message_only")
@@ -123,7 +123,7 @@ class QualificationTests(unittest.TestCase):
         marker = "PRIVATE_TOKEN_BODY_FILENAME_URL"
         class Transport:
             def get(self, url, *, timeout):
-                return 200, {"value": [{"id": "123", "body": marker, "attachments": [
+                return 200, {"value": [{"id": "123", "chatId": "19:fixture@thread.v2", "body": marker, "attachments": [
                     {"contentType": marker, "name": marker, "contentUrl": marker}]}]}
         result = self.run_batch(Transport())
         self.assertNotIn(marker, json.dumps(result))
@@ -141,6 +141,20 @@ class QualificationTests(unittest.TestCase):
         with patch.object(socket, "getaddrinfo", side_effect=AssertionError("DNS blocked")):
             for scenario in q.SCENARIOS:
                 q.fake_run(scenario)
+
+    def test_graph_chat_must_match_exactly_and_be_present(self):
+        for chat in ("19:OTHER@thread.v2", None, 1, ""):
+            class Transport:
+                def get(inner, url, *, timeout):
+                    return 200, {"value": [{"id": "123", "chatId": chat, "attachments": []}]}
+            result = self.run_batch(Transport())
+            self.assertEqual(result["status"], "graph_origin_mismatch_or_unverified")
+            self.assertFalse(result["chat_equal"])
+            self.assertFalse(result["graph_chat_equal"])
+            self.assertNotIn("attachment_count", result)
+        result = q.fake_run("match")
+        self.assertTrue(result["graph_chat_equal"])
+        self.assertTrue(result["graph_message_equal"])
 
 
 if __name__ == "__main__":

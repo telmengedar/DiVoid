@@ -132,6 +132,12 @@ def qualify(origin, copy_link, *, target_chat, expected_tenant, expected_recipie
             if len(matches) > 1:
                 return {**result, "status": "duplicate_match"}
             if matches:
+                graph_chat = matches[0].get("chatId")
+                result["graph_chat_equal"] = isinstance(graph_chat, str) and graph_chat == chat
+                result["graph_message_equal"] = matches[0]["id"] == message
+                if not result["graph_chat_equal"]:
+                    result["chat_equal"] = False
+                    return {**result, "status": "graph_origin_mismatch_or_unverified"}
                 attachments = matches[0].get("attachments", [])
                 if not isinstance(attachments, list) or any(not isinstance(a, dict) for a in attachments):
                     raise Rejected("invalid_attachments")
@@ -162,7 +168,8 @@ class FakeTransport:
         self.calls += 1
         if self.scenario in {"denied", "throttled"}:
             return (403 if self.scenario == "denied" else 429), {}
-        item = {"id": "123", "attachments": [{"contentType": "reference", "contentUrl": "PRIVATE_URL"}]}
+        item = {"id": "123", "chatId": "19:fixture@thread.v2",
+                "attachments": [{"contentType": "reference", "contentUrl": "PRIVATE_URL"}]}
         values = {"match": [item], "duplicate": [item, item]}.get(self.scenario, [])
         body = {"value": values}
         if self.scenario == "exhausted":
