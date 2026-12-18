@@ -706,8 +706,6 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         // type/status/linkedto/id/name filters (already in predicate) are preserved.
         predicate &= new PredicateExpression<Node>(n => n.Embedding != null);
 
-        // optional caller-supplied similarity floor; .Single is the typed float placeholder
-        // for use in lambda expressions (IDBField pattern from mamgo CampaignItemTargetService)
         if (filter.MinSimilarity.HasValue)
         {
             float floor = filter.MinSimilarity.Value;

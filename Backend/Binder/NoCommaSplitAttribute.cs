@@ -1,4 +1,4 @@
-namespace mamgo.services.Binding;
+namespace Backend.Binder;
 
 /// <summary>
 /// marks an array property that <see cref="ArrayParameterBinderProvider"/> must not split on commas

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
@@ -38,6 +39,16 @@ def test_instructions_contain_the_base_description_on_both_sources():
 
     assert _BASE_INSTRUCTIONS_SENTENCE in server._build_instructions(file_config)
     assert _BASE_INSTRUCTIONS_SENTENCE in server._build_instructions(env_config)
+
+
+def test_server_registers_no_resources_and_instructions_name_no_resource_uri():
+    config = DivoidConfig(base_url="https://example/api", api_key="k", source="env")
+
+    mcp_server = server._create_server(config)
+
+    assert len(mcp_server._tool_manager.list_tools()) > 0
+    assert asyncio.run(mcp_server.list_resources()) == []
+    assert "divoid://" not in server._build_instructions(config)
 
 
 _API_KEY = "sentinel-api-key-value"

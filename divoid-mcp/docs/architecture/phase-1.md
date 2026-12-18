@@ -21,7 +21,6 @@ divoid-mcp is a stdio MCP server that wraps the DiVoid REST API. It exposes:
   - `divoid_get_node` — node properties
   - `divoid_get_content` — content body
   - `divoid_link_nodes` — create a graph link
-  - Five MCP resources at `divoid://node/{9,190,8,493,435}`
 
 - **Phase 2 (separate PRs):** composite create tools, list/patch/set/message tools
 
@@ -47,7 +46,7 @@ From architecture doc §17:
 3. Missing Tasks/Docs group: **fail loudly** with hint (Phase 2 composites)
 4. `extra_links` targets: do NOT preflight-check existence (Phase 2 composites)
 5. Drift canary: **startup-only**, log WARN on mismatch, do not block
-6. MCP `resources` capability: **ship**, degrade gracefully if host ignores
+6. MCP `resources` capability: **removed** (no resources are registered)
 7. Logging: **stderr only** for Phase 1
 
 ## References

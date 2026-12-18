@@ -37,7 +37,6 @@ src/divoid_mcp/        # installable package
   http_client.py       # shared async httpx client with auth header pre-set
   errors.py            # InvariantViolation + error_mapper
   drift.py             # startup canary against node #8 hash
-  resources.py         # MCP resources for canonical DiVoid docs
   version.py           # version's single source; pyproject.toml derives + PINNED_API_REF_HASH
   tools/               # one module per registered tool; __init__.py wires them
 tests/smoke/           # live integration scripts (not pytest); run with pip install -e .

@@ -1,4 +1,4 @@
-using mamgo.services.Binding;
+using Backend.Binder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
