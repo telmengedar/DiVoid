@@ -878,6 +878,7 @@ public sealed class TeamsAttachmentCaptureTests {
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
     /// <summary>Rejected personal responses emit only bounded facts through the registered HTTP path.</summary>
+    [TestCase(401, true, false, false, "tenant.sharepoint.com", false, "malformed-audience"), TestCase(401, true, false, false, "tenant.sharepoint.com", false, "malformed-name"), TestCase(401, true, false, false, "tenant.sharepoint.com", false, "malformed-roles")]
     [TestCase(401, true, false, false, "tenant.sharepoint.com", false, "readable", true)]
     [TestCase(401, true, false, false, "tenant.sharepoint.com", true), TestCase(401, true, false, false, "tenant.sharepoint.com", false, "opaque"), TestCase(401, true, false, false, "tenant.sharepoint.com", false, "oversized")]
     [TestCase(401, true, true, false), TestCase(403, true, false, false), TestCase(401, true, false, true), TestCase(401, false, false, false), TestCase(200, true, false, false), TestCase(401, true, false, true, "other.sharepoint.com")]
@@ -893,6 +894,12 @@ public sealed class TeamsAttachmentCaptureTests {
             using TeamsLogCapture logs = new();
             string token = Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"alg\":\"RS256\",\"private\":\"private-header-marker\"}")).TrimEnd('=').Replace('+', '-').Replace('/', '_') + "." + Convert.ToBase64String(Encoding.UTF8.GetBytes(Json.WriteString(new Dictionary<string, object> { ["aud"] = "00000003-0000-0ff1-ce00-000000000000", ["tid"] = TeamsWebhookFixture.TenantId, ["appid"] = TeamsWebhookFixture.ClientId, ["roles"] = new[] { marker }, ["private"] = marker }))).TrimEnd('=').Replace('+', '-').Replace('/', '_') + "." + Convert.ToBase64String(Encoding.UTF8.GetBytes("private-signature-marker")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             if (tokenKind != "readable") token = tokenKind == "opaque" ? "private-opaque-marker" : new string('x', 65537);
+            string? malformed = tokenKind switch {
+                "malformed-audience" => "{\"aud\":\"\\uD800\"}",
+                "malformed-name" => "{\"\\uD800\":1}",
+                "malformed-roles" => "{\"roles\":[\"\\uD800\"]}", _ => null
+            };
+            if (malformed != null) token = "a." + Convert.ToBase64String(Encoding.UTF8.GetBytes(malformed)).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".c";
             oauth.Respond = (request, _) => Task.FromResult(request.Method == HttpMethod.Post ? new HttpResponseMessage(federationFailure ? HttpStatusCode.BadRequest : HttpStatusCode.OK) { Content = new StringContent(Json.WriteString(new Dictionary<string, object> { ["access_token"] = token, ["token_type"] = "Bearer", ["expires_in"] = 3600 }), Encoding.UTF8, "application/json") } : FileOAuthResponse(request));
             string guid = "11111111-2222-3333-4444-555555555555";
             file.Respond = (request, _) => {
@@ -925,7 +932,10 @@ public sealed class TeamsAttachmentCaptureTests {
             bool refused = redirectHost != "tenant.sharepoint.com";
             var events = logs.Entries.Where(entry => entry.Fields.GetValueOrDefault("{OriginalFormat}")?.ToString()?.StartsWith("TeamsPersonalFileSourceDenied ") == true).ToArray();
             Assert.That(file.Requests.Count, Is.EqualTo(redirect && !refused ? 2 : 1));
-            Assert.That(events.Length, Is.EqualTo(status == 200 || refused ? 0 : 1));
+            Assert.Multiple(() => {
+                Assert.That(events.Length, Is.EqualTo(status == 200 || refused ? 0 : 1));
+                if (status != 200 && !refused) Assert.That(row.Reason, Is.EqualTo("source-denied"));
+            });
             Assert.That(row.Attempts, Is.EqualTo(1));
             if (events.Length == 1) {
                 var entry = events.Single();

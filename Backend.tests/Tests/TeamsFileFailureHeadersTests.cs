@@ -43,6 +43,10 @@ public sealed class TeamsFileFailureHeadersTests {
     [TestCase("11111111222233334444555555555555", true), TestCase("{11111111-2222-3333-4444-555555555555}", false)]
     [TestCase("00000000-0000-0000-0000-000000000000", false), TestCase("private-marker", false)]
     [TestCase("11111111-2222-3333-4444-555555555555x", false), TestCase("１１１１１１１１-2222-3333-4444-555555555555", false)]
+    [TestCase(" 11111111222233334444555555555555 ", false)]
+    [TestCase("  11111111222233334444555555555555  ", false)]
+    [TestCase("\t11111111222233334444555555555555\t", false)]
+    [TestCase(" 11111111-2222-3333-4444-555555555555 ", false)]
     public void CorrelationAcceptsOnlyExactNonemptyGuid(string? value, bool valid) {
         using HttpResponseMessage response = new();
         if (value != null) response.Headers.TryAddWithoutValidation("SPRequestGuid", value);

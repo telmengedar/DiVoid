@@ -37,14 +37,17 @@ internal static class TeamsFileTokenComparison {
             return new("readable", kind, resource, audienceHost,
                 tokenTenant.HasValue && Guid.TryParseExact(tenant, "D", out Guid selected) && selected != Guid.Empty ? tokenTenant == selected : null,
                 client.HasValue && Guid.TryParseExact(bot, "D", out Guid expected) && expected != Guid.Empty ? client == expected : null, roles);
-        } catch (Exception error) when (error is FormatException or DecoderFallbackException or JsonException or ArgumentException) {
+        } catch (Exception error) when (error is FormatException or DecoderFallbackException or JsonException or ArgumentException or InvalidOperationException) {
             return new();
         }
     }
 
     static string Text(JsonElement root, string name) => root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    static Guid? Id(JsonElement root, string name) => Guid.TryParseExact(Text(root, name), "D", out Guid id) && id != Guid.Empty ? id : null;
+    static Guid? Id(JsonElement root, string name) {
+        string value = Text(root, name);
+        return value?.Length == 36 && Guid.TryParseExact(value, "D", out Guid id) && id != Guid.Empty ? id : null;
+    }
 
     static (string Kind, bool? Resource, bool? Host) Audience(string value, string host) {
         if (string.IsNullOrEmpty(value)) return ("unknown", null, null);

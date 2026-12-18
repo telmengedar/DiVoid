@@ -31,6 +31,9 @@ public sealed class TeamsFileTokenComparisonTests {
     [TestCase("{\"appid\":\"" + Id + "\",\"azp\":\"" + Id + "\"}", null, true, false)]
     [TestCase("{\"appid\":\"" + Id + "\",\"azp\":\"" + Other + "\",\"roles\":[1]}", null, null, null)]
     [TestCase("{\"tid\":17,\"appid\":null,\"azp\":\"" + Id + "\",\"roles\":[\"\"]}", null, null, null)]
+    [TestCase("{\"tid\":\" 11111111-2222-3333-4444-555555555555 \"}", null, null, false)]
+    [TestCase("{\"appid\":\" 11111111-2222-3333-4444-555555555555 \"}", null, null, false)]
+    [TestCase("{\"azp\":\" 11111111-2222-3333-4444-555555555555 \"}", null, null, false)]
     public void ClaimsRetainTypedUnknownSemantics(string json, bool? tenant, bool? client, bool? roles) {
         TeamsFileTokenProfile profile = Read(json);
         Assert.That(profile.TokenProfile, Is.EqualTo("readable"));
@@ -38,6 +41,8 @@ public sealed class TeamsFileTokenComparisonTests {
     }
 
     [TestCase("[]"), TestCase("{\"aud\":\"a\",\"aud\":\"b\"}"), TestCase("{\"ignored\":1,\"ignored\":2}"), TestCase("{bad"), TestCase("{\"x\":[[[[[[[[[]]]]]]]]]}")]
+    [TestCase("{\"aud\":\"\\uD800\"}"), TestCase("{\"\\uD800\":1}"), TestCase("{\"roles\":[\"\\uD800\"]}")]
+    [TestCase("{\"tid\":\"\\uDFFF\"}"), TestCase("{\"appid\":\"\\uD800\"}"), TestCase("{\"azp\":\"\\uD800\"}")]
     public void InvalidPayloadIsUnreadable(string json) => Assert.That(Read(json), Is.EqualTo(new TeamsFileTokenProfile()));
 
     [TestCase(null, "absent"), TestCase("opaque", "unreadable"), TestCase("a.!.c", "unreadable"), TestCase("a._w.c", "unreadable"), TestCase("a.e30=extra.c", "unreadable"), TestCase("a.e30.", "unreadable")]

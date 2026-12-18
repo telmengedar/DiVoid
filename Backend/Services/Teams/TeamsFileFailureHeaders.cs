@@ -10,8 +10,8 @@ internal static class TeamsFileFailureHeaders {
         using IEnumerator<string> items = values.GetEnumerator();
         if (!items.MoveNext()) return null;
         string value = items.Current;
-        if (items.MoveNext() || value.Length > 36 || value.Any(character => character > 127) ||
-            !(Guid.TryParseExact(value, "D", out Guid id) || Guid.TryParseExact(value, "N", out id)) || id == Guid.Empty) return null;
+        if (items.MoveNext() || value.Length is not (32 or 36) || value.Any(character => !char.IsAsciiHexDigit(character) && character != '-') ||
+            !Guid.TryParseExact(value, value.Length == 36 ? "D" : "N", out Guid id) || id == Guid.Empty) return null;
         return id.ToString("D");
     }
 
