@@ -6,7 +6,7 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// pins the cut of a token sequence to the context of the model
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class EmbeddingTokenizerTruncateTests {
 
     [Test, Parallelizable]

@@ -11,7 +11,7 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// pins how the local producer prefixes its prompts, hands the model vector to SQL and prepares itself, against a faked model
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class LocalEmbeddingProducerTests {
     static readonly float[] ModelVector = Enumerable.Range(0, EmbeddingExpression.Dimensions).Select(i => (i + 1) / 1000f).ToArray();
 

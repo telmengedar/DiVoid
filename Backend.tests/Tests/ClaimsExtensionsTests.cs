@@ -18,7 +18,7 @@ namespace Backend.tests.Tests;
 /// tests that assert a successful read will throw AuthorizationFailedException
 /// and NUnit marks them as Fail, confirming the tests are load-bearing (#275).
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class ClaimsExtensionsTests {
 
     [Test, Parallelizable]

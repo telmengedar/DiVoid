@@ -469,6 +469,7 @@ public class TeamsRoutingTests {
     /// <summary>Checks actual bounded external timeout and uncertain no-resend semantics.</summary>
     /// <returns>The asynchronous test operation.</returns>
     [Test, Parallelizable]
+    [Explicit("Runs the real 15-second Connector timeout; select ManualE2E explicitly for local qualification."), Category("ManualE2E")]
     public async Task ReplyAsync_RealTimeout_PersistsUnknownAndRefusesResend() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);

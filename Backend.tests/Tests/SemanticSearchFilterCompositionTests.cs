@@ -104,7 +104,7 @@ public class SemanticSearchFilterCompositionTests
     //   Restoring the fix (AND into ref predicate) makes both assertions pass.
     // -----------------------------------------------------------------------
 
-    [Test]
+    [Test, Category("Unit")]
     public void SF1_TypeFilter_WithQuery_WhereContainsBothTypePredicateAndEmbeddingIsNotNull()
     {
         IEntityManager em = CreatePostgresEntityManager();
@@ -152,7 +152,7 @@ public class SemanticSearchFilterCompositionTests
     // Expected failure on regression: status predicate absent from WHERE.
     // -----------------------------------------------------------------------
 
-    [Test]
+    [Test, Category("Unit")]
     public void SF2_StatusFilter_WithQuery_WhereContainsBothStatusPredicateAndEmbeddingIsNotNull()
     {
         IEntityManager em = CreatePostgresEntityManager();
@@ -196,7 +196,7 @@ public class SemanticSearchFilterCompositionTests
     // Expected failure on regression: link subquery absent from WHERE.
     // -----------------------------------------------------------------------
 
-    [Test]
+    [Test, Category("Unit")]
     public void SF3_LinkedToFilter_WithQuery_WhereContainsBothLinkPredicateAndEmbeddingIsNotNull()
     {
         IEntityManager em = CreatePostgresEntityManager();
@@ -246,7 +246,7 @@ public class SemanticSearchFilterCompositionTests
     // Expected failure on regression: id IN clause absent.
     // -----------------------------------------------------------------------
 
-    [Test]
+    [Test, Category("Unit")]
     public void SF4_IdFilter_WithQuery_WhereContainsBothIdPredicateAndEmbeddingIsNotNull()
     {
         IEntityManager em = CreatePostgresEntityManager();
@@ -292,7 +292,7 @@ public class SemanticSearchFilterCompositionTests
     // Expected failure on regression: name IN clause absent.
     // -----------------------------------------------------------------------
 
-    [Test]
+    [Test, Category("Unit")]
     public void SF5_NameFilter_WithQuery_WhereContainsBothNamePredicateAndEmbeddingIsNotNull()
     {
         IEntityManager em = CreatePostgresEntityManager();
@@ -338,7 +338,7 @@ public class SemanticSearchFilterCompositionTests
     // Expected failure on regression: type predicate from the hop absent in terminal WHERE.
     // -----------------------------------------------------------------------
 
-    [Test]
+    [Test, Category("Unit")]
     public void SF6_PathQuery_WithQuery_TerminalWhereContainsBothHopPredicateAndEmbeddingIsNotNull()
     {
         IEntityManager em = CreatePostgresEntityManager();

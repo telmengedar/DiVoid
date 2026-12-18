@@ -12,7 +12,7 @@ Requires Docker with Compose 2.24 or later.
 2. `docker compose exec divoid sh -c "cat /run/secrets/admin-key"` shows the admin API key.
 3. Open `http://localhost:8080` and log in with that key. MCP servers and agents use `http://localhost:8080/api` with the key as Bearer token.
 
-This starts PostgreSQL with pgvector, the API and the web UI. The key pepper, the database password and the admin key are generated on the first start and kept in the `secrets` volume. The first start takes a while: the backend image runs the test suite while it builds, and the API downloads the embedding model (about 350 MB) before it answers.
+This starts PostgreSQL with pgvector, the API and the web UI. The key pepper, the database password and the admin key are generated on the first start and kept in the `secrets` volume. The first start takes a while: the backend image runs qualified unit tests while it builds, and the API downloads the embedding model (about 350 MB) before it answers.
 
 Settings go in a `.env` file next to `compose.yaml`; `.env.example` lists them. Any DiVoid setting below can be set there, and a value in `.env` overrides the generated one. Changing a `VITE_*` value needs `docker compose up -d --build`.
 
@@ -25,6 +25,28 @@ Settings go in a `.env` file next to `compose.yaml`; `.env.example` lists them. 
 - .NET 9 SDK to build, or the Docker image from the `Dockerfile`.
 - A database. SQLite works for trying DiVoid out and for tests, but has no semantic search. For semantic search use PostgreSQL with pgvector 0.7 or later installed on the server.
 - For semantic search with the built-in model: about 1.5 GB of free memory and 350 MB of disk for the model files, and access to `huggingface.co` on the first start (or the offline placement below).
+
+### Tests
+
+The image build runs only tests explicitly categorized `Unit`, before publishing the backend.
+A failing test or an empty unit selection fails the build. Run the same selection locally with:
+
+```sh
+dotnet test Backend.tests/Backend.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
+```
+
+Run affected integration tests manually before review, including HTTP/Startup and SQLite coverage;
+they are excluded from the image build even when fast. For a named affected fixture:
+
+```sh
+dotnet test Backend.tests/Backend.tests.csproj -c Release --filter FullyQualifiedName~NodeGetByIdHttpTests
+```
+
+Run the explicit real-clock end-to-end cases separately when affected:
+
+```sh
+dotnet test Backend.tests/Backend.tests.csproj -c Release --filter TestCategory=ManualE2E
+```
 
 ### Database
 

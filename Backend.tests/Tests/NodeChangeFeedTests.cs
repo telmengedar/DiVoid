@@ -479,6 +479,7 @@ public class NodeChangeFeedTests {
     /// <summary>Checks connected keepalives perform no discovery and commits wake independently of the heartbeat.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
+    [Explicit("Waits for the real 15-second HTTP heartbeat; select ManualE2E explicitly for local qualification."), Category("ManualE2E")]
     public async Task NodeChanges_QuietConnectedConsumer_PerformsZeroDiscoveryReads() {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
         await using NodeChangeFeedConnection stream = await Connect(fixture);
@@ -570,6 +571,7 @@ public class NodeChangeFeedTests {
     /// <summary>Checks a stalled network writer is bounded even without another producer event.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
+    [Explicit("Waits for the real 15-second stalled HTTP writer deadline; select ManualE2E explicitly for local qualification."), Category("ManualE2E")]
     public async Task NodeChanges_SlowHttpWriter_DisconnectsAtItsBound() {
         NodeChangeWriteBarrier barrier = new();
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(configureServices: services => services.AddSingleton<IStartupFilter>(barrier));

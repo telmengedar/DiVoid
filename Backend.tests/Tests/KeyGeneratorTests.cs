@@ -2,7 +2,7 @@ using Backend.Services.Auth;
 
 namespace Backend.tests.Tests;
 
-[TestFixture]
+[TestFixture, Category("Unit")]
 public class KeyGeneratorTests
 {
     [Test]

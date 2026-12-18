@@ -20,7 +20,7 @@ namespace Backend.tests.Tests;
 /// <see cref="IDBClient.ReaderAsync"/> boundary production drives through
 /// <see cref="NodeService.ListPaged"/>.
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class LinkedToSqlShapeTests
 {
     static readonly IEmbeddingCapability DisabledCapability = new EmbeddingCapability(false);

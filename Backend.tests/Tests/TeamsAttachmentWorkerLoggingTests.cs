@@ -7,7 +7,7 @@ using Moq;
 namespace Backend.tests.Tests;
 
 /// <summary>Worker scan failures preserve ordinary causes and narrowly redact proven input-quoting chains.</summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public sealed class TeamsAttachmentWorkerLoggingTests {
     /// <summary>Ordinary worker failure logs retain the actual exception and stage.</summary>
     /// <returns>The asynchronous qualification.</returns>

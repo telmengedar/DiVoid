@@ -6,7 +6,7 @@ using Pooshit.AspNetCore.Services.Formatters.DataStream;
 
 namespace Backend.tests.Tests;
 
-[TestFixture]
+[TestFixture, Category("Unit")]
 public class JsonStreamOutputFormatterTests
 {
     // -----------------------------------------------------------------------

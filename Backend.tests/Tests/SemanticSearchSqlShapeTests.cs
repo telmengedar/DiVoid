@@ -19,7 +19,7 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// pins the SQL shape of semantic search requests as sent to Postgres
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class SemanticSearchSqlShapeTests
 {
     const string QueryText = "semantic search latency";

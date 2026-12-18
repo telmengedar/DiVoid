@@ -9,7 +9,7 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// pins the order of the embedding startup step: the model guard first, then the preparation of the producer
 /// </summary>
-[TestFixture, Parallelizable]
+[TestFixture, Parallelizable, Category("Unit")]
 public class EmbeddingModelGuardServiceTests {
 
     static (EmbeddingModelGuardService Service, Mock<IEmbeddingModelGuard> Guard, Mock<IEmbeddingProducer> Producer, List<string> Order) Create(bool enabled) {
