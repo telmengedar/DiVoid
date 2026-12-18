@@ -20,10 +20,11 @@ namespace Backend.Services.Teams;
 /// <param name="options">The configured transport authority.</param>
 /// <param name="inlineSources">The qualified native inline HTTP service.</param>
 /// <param name="personalSources">The qualified personal-file HTTP service.</param>
+/// <param name="logger">The bounded capture event logger.</param>
 /// <param name="fileTokens">The isolated federated file-token provider.</param>
 public sealed class TeamsAttachmentCaptureService(IEntityManager database, TeamsRoutingOptions options,
     [FromKeyedServices("TeamsAttachmentInline")] IHttpService inlineSources,
-    [FromKeyedServices("TeamsAttachmentFile")] IHttpService personalSources, TeamsFileTokenService fileTokens) {
+    [FromKeyedServices("TeamsAttachmentFile")] IHttpService personalSources, TeamsFileTokenService fileTokens, ILogger<TeamsAttachmentCaptureService> logger) {
     /// <summary>The initial local per-file byte bound.</summary>
     public const long MaxBytes = 100_000_000;
 
@@ -216,13 +217,16 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
         Uri service = row.FetchClass == "inline" ? new Uri(row.ServiceUrl) : null;
         string initialHost = uri.IdnHost;
         string bearer = null;
+        string tenantSource = "none";
+        string tenant = null;
         if (row.FetchClass == "personal" && options.FederatedTokenFile != null) {
             try {
                 TeamsActivityObservation parent = await database.Load<TeamsActivityObservation>().Where(item => item.MessageId == row.MessageId).ExecuteEntityAsync();
                 Dictionary<string, object> activity = Json.Read<Dictionary<string, object>>(new UTF8Encoding(false, true).GetString(parent.RawActivity));
                 object descriptor = ((IEnumerable<object>)activity["attachments"]).ElementAt(row.NativeIndex);
                 Dictionary<string, object> content = (descriptor as Dictionary<string, object>)?.GetValueOrDefault("content") as Dictionary<string, object>;
-                string tenant = content?.ContainsKey("tenantId") == true ? Text(content, "tenantId") :
+                tenantSource = content?.ContainsKey("tenantId") == true ? "descriptor" : "channel";
+                tenant = content?.ContainsKey("tenantId") == true ? Text(content, "tenantId") :
                     Text((activity.GetValueOrDefault("channelData") as Dictionary<string, object>)?.GetValueOrDefault("tenant"), "id");
                 bearer = await fileTokens.GetAsync(initialHost, tenant, ct);
             } catch (OperationCanceledException) { throw; }
@@ -250,7 +254,21 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
                 throw new InvalidDataException("auth-unavailable");
             }
             row.SourceStatus = (int)response.StatusCode;
-            if ((int)response.StatusCode < 300 || (int)response.StatusCode >= 400) return response;
+            if ((int)response.StatusCode < 300 || (int)response.StatusCode >= 400) {
+                if (row.FetchClass == "personal" && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) {
+                    TeamsFileTokenProfile profile = TeamsFileTokenComparison.Read(request.Headers.Authorization?.Parameter, initialHost, tenant, options.BotAppId);
+                    logger.LogWarning(new EventId(401, "TeamsPersonalFileSourceDenied"),
+                        "TeamsPersonalFileSourceDenied messageId={MessageId} nativeIndex={NativeIndex} attemptId={AttemptId} attemptNumber={AttemptNumber} status={Status} bearerPresent={BearerPresent} tenantSource={TenantSource} redirectHop={RedirectHop} challenge={Challenge} spRequestGuid={SpRequestGuid} requestId={RequestId} xMsRequestId={XMsRequestId} tokenProfile={TokenProfile} audienceKind={AudienceKind} audienceResourceMatches={AudienceResourceMatches} audienceHostMatches={AudienceHostMatches} tokenTenantMatchesSelected={TokenTenantMatchesSelected} tokenClientMatchesBot={TokenClientMatchesBot} rolesPresent={RolesPresent}",
+                        row.MessageId, row.NativeIndex, Guid.TryParseExact(row.AttemptId, "N", out Guid attemptId) ? attemptId.ToString("N") : null,
+                        row.Attempts, (int)response.StatusCode,
+                        request.Headers.Authorization?.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) == true && !string.IsNullOrEmpty(request.Headers.Authorization.Parameter),
+                        tenantSource, hop, TeamsFileFailureHeaders.Challenge(response.Headers),
+                        TeamsFileFailureHeaders.Correlation(response.Headers, "SPRequestGuid"), TeamsFileFailureHeaders.Correlation(response.Headers, "request-id"),
+                        TeamsFileFailureHeaders.Correlation(response.Headers, "x-ms-request-id"), profile.TokenProfile, profile.AudienceKind, profile.AudienceResourceMatches,
+                        profile.AudienceHostMatches, profile.TokenTenantMatchesSelected, profile.TokenClientMatchesBot, profile.RolesPresent);
+                }
+                return response;
+            }
             Uri location = response.Headers.Location;
             response.Dispose();
             if (hop == 21 || location == null || !Uri.TryCreate(uri, location, out Uri next)) throw new InvalidDataException("unqualified-redirect");
