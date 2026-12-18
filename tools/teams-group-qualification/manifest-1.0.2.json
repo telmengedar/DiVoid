@@ -1,0 +1,53 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.30/MicrosoftTeams.schema.json",
+  "version": "1.0.2",
+  "manifestVersion": "1.30",
+  "id": "4562d9b3-919c-4873-8a25-55e81f10682e",
+  "name": {
+    "short": "Selene",
+    "full": "Divoid-Channel-To-Selene"
+  },
+  "developer": {
+    "name": "Toni Gottschall",
+    "mpnId": "",
+    "websiteUrl": "https://mamgo.io",
+    "privacyUrl": "https://mamgo.io",
+    "termsOfUseUrl": "https://mamgo.io"
+  },
+  "description": {
+    "short": "Connects Selene to be active in Teams",
+    "full": "Connects the Selene Agent using DiVoid notifications to Teams. Allows to interact as long as the Selene session is active."
+  },
+  "icons": {
+    "outline": "outline.png",
+    "color": "color.png"
+  },
+  "accentColor": "#FFFFFF",
+  "bots": [
+    {
+      "botId": "37ae0da8-8165-493d-8030-2c9907dfd663",
+      "scopes": [
+        "groupChat",
+        "team",
+        "personal"
+      ],
+      "isNotificationOnly": false,
+      "supportsFiles": true
+    }
+  ],
+  "validDomains": [],
+  "supportsChannelFeatures": "tier1",
+  "webApplicationInfo": {
+    "id": "37ae0da8-8165-493d-8030-2c9907dfd663"
+  },
+  "authorization": {
+    "permissions": {
+      "resourceSpecific": [
+        {
+          "name": "ChatMessage.Read.Chat",
+          "type": "Application"
+        }
+      ]
+    }
+  }
+}
