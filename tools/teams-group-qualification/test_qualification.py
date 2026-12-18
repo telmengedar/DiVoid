@@ -1,4 +1,5 @@
 import copy
+from dataclasses import replace
 import json
 import socket
 import unittest
@@ -77,6 +78,32 @@ class QualificationTests(unittest.TestCase):
                 result = q.fake_run(scenario)
                 self.assertEqual(result["status"], expected)
                 self.assertEqual(result["requests"], requests)
+
+    def test_wrong_client_blocks_before_transport(self):
+        self.origin = replace(self.origin, client="wrong-client")
+        transport = q.FakeTransport("match")
+        result = self.run_batch(transport)
+        self.assertEqual(result["status"], "origin_mismatch")
+        self.assertFalse(result["client_equal"])
+        self.assertEqual(transport.calls, 0)
+        self.assertEqual(result["requests"], 0)
+
+    def test_wrong_retained_record_blocks_before_transport(self):
+        self.origin = replace(self.origin, record=6026)
+        transport = q.FakeTransport("match")
+        result = self.run_batch(transport)
+        self.assertEqual(result["status"], "origin_mismatch")
+        self.assertEqual(transport.calls, 0)
+        self.assertEqual(result["requests"], 0)
+
+    def test_wrong_link_tenant_blocks_before_transport(self):
+        self.link += "&tenantId=wrong-tenant"
+        transport = q.FakeTransport("match")
+        result = self.run_batch(transport)
+        self.assertEqual(result["status"], "origin_mismatch")
+        self.assertFalse(result["tenant_equal"])
+        self.assertEqual(transport.calls, 0)
+        self.assertEqual(result["requests"], 0)
 
     def test_host_path_query_paging_guards(self):
         base = q.endpoint(self.origin.chat)
