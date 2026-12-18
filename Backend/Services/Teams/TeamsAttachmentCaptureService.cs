@@ -106,7 +106,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
         return safe is "" or "." or ".." ? $"attachment-{index}" : safe;
     }
 
-    static bool HasTempauth(Uri uri) => uri.Query.TrimStart('?').Split('&').Any(part => {
+    internal static bool HasTempauth(Uri uri) => uri.Query.TrimStart('?').Split('&').Any(part => {
         string[] pair = part.Split('=', 2);
         return Uri.UnescapeDataString(pair[0]).Equals("tempauth", StringComparison.OrdinalIgnoreCase) && pair.Length == 2 && !string.IsNullOrWhiteSpace(Uri.UnescapeDataString(pair[1]));
     });
