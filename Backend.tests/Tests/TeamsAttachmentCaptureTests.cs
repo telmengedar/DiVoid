@@ -9,6 +9,7 @@ using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Http;
 using Microsoft.Identity.Abstractions;
 using Moq;
@@ -876,4 +877,110 @@ public sealed class TeamsAttachmentCaptureTests {
         using HttpResponseMessage response = await Content(fixture, id, index: 1);
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
+    /// <summary>Rejected personal responses emit only bounded facts through the registered HTTP path.</summary>
+    [TestCase(401, true, false, false, "tenant.sharepoint.com", false, "readable", true)]
+    [TestCase(401, true, false, false, "tenant.sharepoint.com", true), TestCase(401, true, false, false, "tenant.sharepoint.com", false, "opaque"), TestCase(401, true, false, false, "tenant.sharepoint.com", false, "oversized")]
+    [TestCase(401, true, true, false), TestCase(403, true, false, false), TestCase(401, true, false, true), TestCase(401, false, false, false), TestCase(200, true, false, false), TestCase(401, true, false, true, "other.sharepoint.com")]
+    public async Task PersonalFailureEventUsesActualRequest(int status, bool federated, bool descriptorTenant, bool redirect, string redirectHost = "tenant.sharepoint.com", bool realmOnly = false, string tokenKind = "readable", bool federationFailure = false) {
+        string path = Path.GetTempFileName();
+        bool bearerExpected = federated && !federationFailure;
+        const string marker = "private-diagnostic-leak-marker";
+        try {
+            await File.WriteAllTextAsync(path, marker);
+            using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+            using TeamsAttachmentSourceHandler oauth = new();
+            using TeamsAttachmentSourceHandler file = new();
+            using TeamsLogCapture logs = new();
+            string token = Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"alg\":\"RS256\",\"private\":\"private-header-marker\"}")).TrimEnd('=').Replace('+', '-').Replace('/', '_') + "." + Convert.ToBase64String(Encoding.UTF8.GetBytes(Json.WriteString(new Dictionary<string, object> { ["aud"] = "00000003-0000-0ff1-ce00-000000000000", ["tid"] = TeamsWebhookFixture.TenantId, ["appid"] = TeamsWebhookFixture.ClientId, ["roles"] = new[] { marker }, ["private"] = marker }))).TrimEnd('=').Replace('+', '-').Replace('/', '_') + "." + Convert.ToBase64String(Encoding.UTF8.GetBytes("private-signature-marker")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            if (tokenKind != "readable") token = tokenKind == "opaque" ? "private-opaque-marker" : new string('x', 65537);
+            oauth.Respond = (request, _) => Task.FromResult(request.Method == HttpMethod.Post ? new HttpResponseMessage(federationFailure ? HttpStatusCode.BadRequest : HttpStatusCode.OK) { Content = new StringContent(Json.WriteString(new Dictionary<string, object> { ["access_token"] = token, ["token_type"] = "Bearer", ["expires_in"] = 3600 }), Encoding.UTF8, "application/json") } : FileOAuthResponse(request));
+            string guid = "11111111-2222-3333-4444-555555555555";
+            file.Respond = (request, _) => {
+                Assert.That(request.Headers.Authorization?.Scheme == "Bearer", Is.EqualTo(bearerExpected));
+                Assert.That(request.Headers.Authorization?.Parameter, Is.EqualTo(bearerExpected ? token : null));
+                HttpResponseMessage response = new((HttpStatusCode)status) { Content = new StreamContent(new TeamsUnreadableBodyStream()) };
+                if (status == 200) response.Content = new ByteArrayContent([1, 2, 3]);
+                response.Headers.TryAddWithoutValidation("WWW-Authenticate", "Bearer error=\"" + (status == 403 ? "insufficient_scope" : "invalid_token") + "\", realm=\"" + marker + "\", claims=\"" + marker + "\", error_description=\"" + marker + "\"");
+                if (realmOnly) { response.Headers.Remove("WWW-Authenticate"); response.Headers.TryAddWithoutValidation("WWW-Authenticate", "Bearer realm=\"" + marker + "\""); }
+                response.Headers.TryAddWithoutValidation("SPRequestGuid", guid);
+                response.Headers.TryAddWithoutValidation("request-id", guid.Replace("-", ""));
+                response.Headers.TryAddWithoutValidation("x-ms-request-id", marker);
+                response.Headers.TryAddWithoutValidation("X-Private", marker);
+                if (redirect && file.Requests.Count == 1) {
+                    response.StatusCode = HttpStatusCode.Found;
+                    response.Headers.Location = new Uri("https://" + redirectHost + "/" + marker);
+                }
+                return Task.FromResult(response);
+            };
+            using TeamsRoutingFixture fixture = new(database, overrides: federated ? new Dictionary<string, string?> { ["AZURE_FEDERATED_TOKEN_FILE"] = path } : null, configureServices: services => {
+                services.AddLogging(builder => builder.AddProvider(logs));
+                services.Configure<HttpClientFactoryOptions>("TeamsFileTokens", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = oauth));
+                services.Configure<HttpClientFactoryOptions>("TeamsAttachmentFile", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = file));
+            });
+            Dictionary<string, object> descriptor = (Dictionary<string, object>)Document("https://tenant.sharepoint.com/" + marker + (bearerExpected ? "" : "?tempauth=" + marker));
+            if (descriptorTenant) ((Dictionary<string, object>)descriptor["content"])["tenantId"] = TeamsWebhookFixture.TenantId;
+            long id = await Post(fixture, descriptor);
+            await Service(fixture).CaptureNextAsync(default);
+            TeamsAttachmentCapture row = await Row(fixture);
+            bool refused = redirectHost != "tenant.sharepoint.com";
+            var events = logs.Entries.Where(entry => entry.Fields.GetValueOrDefault("{OriginalFormat}")?.ToString()?.StartsWith("TeamsPersonalFileSourceDenied ") == true).ToArray();
+            Assert.That(file.Requests.Count, Is.EqualTo(redirect && !refused ? 2 : 1));
+            Assert.That(events.Length, Is.EqualTo(status == 200 || refused ? 0 : 1));
+            Assert.That(row.Attempts, Is.EqualTo(1));
+            if (events.Length == 1) {
+                var entry = events.Single();
+                Assert.Multiple(() => {
+                    Assert.That(entry.Level, Is.EqualTo(LogLevel.Warning));
+                    Assert.That(entry.Exception, Is.Null);
+                    Assert.That(entry.Fields["MessageId"], Is.EqualTo(id));
+                    Assert.That(entry.Fields["NativeIndex"], Is.EqualTo(0));
+                    Assert.That(entry.Fields["AttemptId"], Is.EqualTo(row.AttemptId));
+                    Assert.That(entry.Fields["AttemptNumber"], Is.EqualTo(1));
+                    Assert.That(entry.Fields["Status"], Is.EqualTo(status));
+                    Assert.That(entry.Fields["BearerPresent"], Is.EqualTo(bearerExpected));
+                    Assert.That(entry.Fields["TenantSource"], Is.EqualTo(!federated ? "none" : descriptorTenant ? "descriptor" : "channel"));
+                    Assert.That(entry.Fields["RedirectHop"], Is.EqualTo(redirect ? 1 : 0));
+                    Assert.That(entry.Fields["Challenge"], Is.EqualTo(realmOnly ? "bearer-other" : status == 403 ? "insufficient-scope" : "invalid-token"));
+                    Assert.That(entry.Fields["SpRequestGuid"], Is.EqualTo(guid));
+                    Assert.That(entry.Fields["RequestId"], Is.EqualTo(guid));
+                    Assert.That(entry.Fields["XMsRequestId"], Is.Null);
+                    Assert.That(entry.Fields["TokenProfile"], Is.EqualTo(bearerExpected ? tokenKind == "readable" ? "readable" : "unreadable" : "absent"));
+                    Assert.That(entry.Fields["AudienceKind"], Is.EqualTo(bearerExpected && tokenKind == "readable" ? "sharepoint-app-id" : "unknown"));
+                    Assert.That(entry.Fields["AudienceResourceMatches"], Is.EqualTo(bearerExpected && tokenKind == "readable" ? true : (bool?)null));
+                    Assert.That(entry.Fields["AudienceHostMatches"], Is.Null);
+                    Assert.That(entry.Fields["TokenTenantMatchesSelected"], Is.EqualTo(bearerExpected && tokenKind == "readable" ? true : (bool?)null));
+                    Assert.That(entry.Fields["TokenClientMatchesBot"], Is.EqualTo(bearerExpected && tokenKind == "readable" ? true : (bool?)null));
+                    Assert.That(entry.Fields["RolesPresent"], Is.EqualTo(bearerExpected && tokenKind == "readable" ? true : (bool?)null));
+                    Assert.That(row.State, Is.EqualTo("unavailable"));
+                    Assert.That(row.Reason, Is.EqualTo("source-denied"));
+                    Assert.That(row.SourceStatus, Is.EqualTo(status));
+                });
+            }
+            TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+            Assert.That(oauth.Requests.Count(request => request.Uri.Contains("/oauth2/v2.0/token")), Is.EqualTo(federated ? 1 : 0));
+            string details = Json.WriteString(await messages.GetActivityAsync(database.RecipientId, id));
+            Assert.That(string.Join("\n", logs.Messages), Does.Not.Contain(marker).And.Not.Contain("private-file-bearer").And.Not.Contain(token).And.Not.Contain("private-header-marker").And.Not.Contain("private-signature-marker"));
+            foreach (var entry in logs.Entries) {
+                Assert.That(Json.WriteString(entry.Fields), Does.Not.Contain(marker).And.Not.Contain("private-file-bearer").And.Not.Contain(token).And.Not.Contain("private-header-marker").And.Not.Contain("private-signature-marker"));
+                Assert.That(entry.Exception?.ToString() ?? "", Does.Not.Contain(marker));
+            }
+            Assert.That(details, Does.Not.Contain(marker).And.Not.Contain("private-file-bearer").And.Not.Contain(token).And.Not.Contain("private-header-marker").And.Not.Contain("private-signature-marker"));
+        } finally { File.Delete(path); }
+    }
+
+    /// <summary>Inline rejection and embedded bytes never emit the personal-source event.</summary>
+    [TestCase(true), TestCase(false)]
+    public async Task NonpersonalCaptureHasNoPersonalFailureEvent(bool inline) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsAttachmentSourceHandler source = new();
+        using TeamsLogCapture logs = new();
+        source.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StreamContent(new TeamsUnreadableBodyStream()) });
+        using TeamsRoutingFixture fixture = Fixture(database, source, configure: services => services.AddLogging(builder => builder.AddProvider(logs)));
+        await Post(fixture, inline ? new Dictionary<string, object> { ["contentType"] = "image/png", ["contentUrl"] = TeamsWebhookFixture.ServiceUrl + "v3/attachments/image1/views/original" } : Embedded([1, 2, 3]));
+        await Service(fixture).CaptureNextAsync(default);
+        Assert.That(source.Requests.Count, Is.EqualTo(inline ? 1 : 0));
+        Assert.That((await Row(fixture)).State, Is.EqualTo(inline ? "unavailable" : "captured"));
+        Assert.That(logs.Messages.Any(message => message.StartsWith("TeamsPersonalFileSourceDenied ")), Is.False);
+    }
+
 }
