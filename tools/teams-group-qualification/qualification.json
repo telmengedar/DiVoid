@@ -1,0 +1,16 @@
+{
+  "task": 43338,
+  "targetActivityRecord": 6025,
+  "method": "GET",
+  "endpointTemplate": "https://graph.microsoft.com/v1.0/chats/{encoded-private-chat-id}/messages?$top=50",
+  "maxRequests": 4,
+  "maxPages": 4,
+  "maxMessages": 200,
+  "batchSeconds": 60,
+  "automaticRetries": 0,
+  "liveAdapter": "unavailable_pending_qualified_same_app_FIC_custody_and_operator_authorization",
+  "safeOutput": ["status", "client_equal", "tenant_equal", "recipient_equal", "chat_equal", "message_equal", "graph_chat_equal", "graph_message_equal", "requests", "pages", "exact_match_count", "attachment_count", "attachment_types", "reference_present"],
+  "installedCandidateEvidence": "unverified",
+  "grantEvidence": "unverified",
+  "fileBytes": "out_of_scope"
+}
