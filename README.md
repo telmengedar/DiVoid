@@ -126,9 +126,9 @@ Public reachability, TLS/proxy setup, tenant installation and real Teams deliver
 
 ### Retained Teams content and attachment bytes
 
-The retained-download and related personal-file increments remain Draft until review and Ready
-publication. The bounded local-NTFS qualification below does not establish installed adoption or
-actual provider delivery.
+Retained attachment downloads and personal-file transport are merged. Source checks and independent
+review cover the implemented contracts; installed adoption and actual provider delivery require
+separate validation. The bounded local-NTFS qualification below applies only to its tested environment.
 
 The original enabled recipient can read the safe, untrusted activity view at
 `GET /api/messages/{messageId}/teams/activity` and one native zero-based attachment descriptor at
