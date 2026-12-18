@@ -24,8 +24,9 @@ public static class TestSetup
     /// <param name="dbSuffix">optional suffix to distinguish database instances across fixtures</param>
     /// <param name="databasePath">optional database file, overriding the path derived from <paramref name="dbSuffix"/></param>
     /// <param name="configureServices">optional replacement of registrations after the application registered its own</param>
+    /// <param name="configuration">optional settings applied after the defaults, overriding them</param>
     /// <returns>configured factory ready for <see cref="HttpServiceFor"/></returns>
-    public static WebApplicationFactory<Program> CreateTestFactory(string? dbSuffix = null, string? databasePath = null, Action<IServiceCollection>? configureServices = null)
+    public static WebApplicationFactory<Program> CreateTestFactory(string? dbSuffix = null, string? databasePath = null, Action<IServiceCollection>? configureServices = null, IReadOnlyDictionary<string, string?>? configuration = null)
     {
         string dbName = databasePath ?? $"/tmp/divoid_http_test_{dbSuffix ?? Guid.NewGuid().ToString("N")}.db3";
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
@@ -35,6 +36,8 @@ public static class TestSetup
                     ["Database:Type"] = "Sqlite",
                     ["Database:Source"] = dbName
                 });
+                if (configuration != null)
+                    config.AddInMemoryCollection(configuration);
             });
             if (configureServices != null)
                 builder.ConfigureTestServices(configureServices);

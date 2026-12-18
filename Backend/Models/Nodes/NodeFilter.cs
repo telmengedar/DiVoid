@@ -1,4 +1,4 @@
-using mamgo.services.Binding;
+using Backend.Binder;
 using Pooshit.AspNetCore.Services.Data;
 
 namespace Backend.Models.Nodes;

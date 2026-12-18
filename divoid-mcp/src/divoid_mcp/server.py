@@ -8,7 +8,7 @@ Startup sequence (see architecture §14 / §6.1):
 3. Initialise the shared HTTP client with auth header pre-set.
 3b. Initialise the filesystem path containment roots (paths.py).
 4. Run the drift canary (warn on mismatch, never block startup).
-5. Create the MCP server, register tools and resources.
+5. Create the MCP server, register tools.
 6. Enter the stdio event loop (blocks until the host closes the stream).
 7. On clean exit, close the HTTP client.
 
@@ -27,7 +27,6 @@ from collections.abc import Callable
 from . import http_client, paths
 from .config import DivoidConfig, _fail, load_secret
 from .drift import run_canary
-from .resources import register_resources
 from .strict_fastmcp import StrictFastMCP
 from .tools import register_tools
 from .version import __version__
@@ -106,8 +105,7 @@ def _build_instructions(config: DivoidConfig) -> str:
     instructions = (
         f"divoid-mcp {__version__} — wraps the DiVoid graph API. "
         "Start with divoid_search for question-shaped queries. "
-        "Use divoid_get_node to inspect metadata, divoid_get_content for bodies. "
-        "Resources divoid://node/9 and divoid://node/190 carry the operating conventions."
+        "Use divoid_get_node to inspect metadata, divoid_get_content for bodies."
     )
     if config.source.startswith("file:"):
         instructions += (
@@ -119,7 +117,7 @@ def _build_instructions(config: DivoidConfig) -> str:
 
 
 def _create_server(config: DivoidConfig) -> StrictFastMCP:
-    """Creates the MCP server with config attached and all tools and resources registered."""
+    """Creates the MCP server with config attached and all tools registered."""
     mcp_server = StrictFastMCP(
         "divoid-mcp",
         instructions=_build_instructions(config),
@@ -128,7 +126,6 @@ def _create_server(config: DivoidConfig) -> StrictFastMCP:
     mcp_server.config = config  # type: ignore[attr-defined]
 
     register_tools(mcp_server)
-    register_resources(mcp_server)
     return mcp_server
 
 

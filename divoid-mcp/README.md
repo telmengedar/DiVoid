@@ -121,8 +121,6 @@ Sent confirms Connector acceptance, not Teams client display. Reusing a Sent key
 
 Only the original enabled recipient may use the saved origin, including after inbox consumption and graph recipient rebinding. Save correlation before deleting the inbox item. Consumed origins remain eligible for 30 days; sends do not extend expiry. No destination, tenant, recipient, channel, service URL or private origin can be supplied or exported by these tools. No automatic retries, background relay or exactly-once delivery guarantee is provided.
 
-Five MCP resources are also exposed for the canonical DiVoid reference documents: nodes #9 (onboarding), #190 (Hivemind Protocol), #8 (API reference), #493 (structural conventions), #435 (messaging system).
-
 ## Retained Teams attachments
 
 Save the original inbox `message_id` before consumption. Use

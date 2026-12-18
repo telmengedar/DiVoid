@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Pooshit.AspNetCore.Services.Convert;
 
-namespace mamgo.services.Binding; 
+namespace Backend.Binder; 
 
 /// <summary>
 /// binds array parameters

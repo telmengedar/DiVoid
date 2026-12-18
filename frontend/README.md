@@ -66,11 +66,12 @@ The `Dockerfile` + `nginx.conf` build a static SPA served by nginx with an SPA f
 
 ```bash
 docker build \
-  --build-arg VITE_KEYCLOAK_AUTHORITY=https://auth.mamgo.io/realms/master \
+  --build-arg VITE_AUTH_MODE=oidc \
+  --build-arg VITE_KEYCLOAK_AUTHORITY=https://auth.example.com/realms/master \
   --build-arg VITE_KEYCLOAK_CLIENT_ID=DiVoid \
-  --build-arg VITE_API_BASE_URL=https://divoid.mamgo.io/api \
-  --build-arg VITE_OIDC_REDIRECT_URI=https://divoid.mamgo.io/callback \
-  --build-arg VITE_OIDC_POST_LOGOUT_REDIRECT_URI=https://divoid.mamgo.io/logout \
+  --build-arg VITE_API_BASE_URL=https://divoid.example.com/api \
+  --build-arg VITE_OIDC_REDIRECT_URI=https://divoid.example.com/callback \
+  --build-arg VITE_OIDC_POST_LOGOUT_REDIRECT_URI=https://divoid.example.com/logout \
   -t divoid-frontend .
 docker run -p 80:80 divoid-frontend
 ```

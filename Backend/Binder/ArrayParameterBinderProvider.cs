@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Binders;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Metadata;
 
-namespace mamgo.services.Binding; 
+namespace Backend.Binder; 
 
 /// <summary>
 /// provides a parameter binder for array types

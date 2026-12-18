@@ -14,7 +14,7 @@ using Backend.Services.Nodes;
 using Backend.Services.Users;
 using Backend.Services.Organizations;
 using Backend.Services.Teams;
-using mamgo.services.Binding;
+using Backend.Binder;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -29,7 +29,7 @@ using Pooshit.AspNetCore.Services.Middleware;
 namespace Backend;
 
 /// <summary>
-/// minimal startup used for mamgo services
+/// service startup: registers the pipeline, authentication and services
 /// </summary>
 public class Startup
 {
@@ -48,7 +48,7 @@ public class Startup
     /// </summary>
     protected IConfiguration Configuration { get; }
 
-    bool AuthEnabled => Configuration.GetValue("Auth:Enabled", true);
+    bool AuthEnabled => Configuration.IsAuthEnabled();
 
     /// <summary>
     /// method used to configure mvc
@@ -134,7 +134,8 @@ public class Startup
                     "Keycloak:Audience is empty. The service will not start with Auth:Enabled=true without a configured audience. " +
                     "Set Keycloak:Audience to whatever value appears in the aud claim of a real access token issued by the DiVoid client (literal string \"DiVoid\" for this realm/client) in the environment-specific appsettings override.");
 
-            string authority = Configuration["Keycloak:Authority"] ?? "https://auth.mamgo.io/realms/master";
+            string authority = Configuration["Keycloak:Authority"];
+            bool jwtEnabled = Configuration.IsJwtAuthorityConfigured();
             bool requireHttpsMetadata = Configuration.GetValue("Keycloak:RequireHttpsMetadata", false);
 
             // PolicyScheme acts as a single entry point for the authentication pipeline.
@@ -147,7 +148,7 @@ public class Startup
             // one that authenticated the request).
             const string CombinedScheme = "DiVoidBearer";
 
-            services.AddAuthentication(CombinedScheme)
+            AuthenticationBuilder authentication = services.AddAuthentication(CombinedScheme)
             .AddPolicyScheme(CombinedScheme, "JWT or ApiKey bearer", o => {
                 o.ForwardDefaultSelector = ctx => {
                     string authHeader = ctx.Request.Headers.Authorization.ToString();
@@ -158,60 +159,49 @@ public class Startup
                     // Count dots: a compact JWT serialisation has exactly 2 (header.payload.signature).
                     int dotCount = 0;
                     foreach (char c in token) if (c == '.') dotCount++;
-                    return dotCount == 2
+                    return dotCount == 2 && jwtEnabled
                         ? JwtBearerDefaults.AuthenticationScheme
                         : ApiKeyAuthenticationHandler.SchemeName;
                 };
-            })
-            .AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options => {
-                options.Authority = authority;
-                options.RequireHttpsMetadata = requireHttpsMetadata;
-
-                // IMPORTANT: never log raw JWT contents - only issuer, audience, and
-                // the resolved DiVoid userId should appear in logs.
-                options.TokenValidationParameters = new TokenValidationParameters {
-                    ValidateIssuer = true,
-                    ValidIssuer = authority,
-                    ValidateAudience = true,
-                    ValidAudience = audience,
-                    ValidateLifetime = true,
-                    ClockSkew = TimeSpan.FromMinutes(2),
-                    ValidateIssuerSigningKey = true,
-                    RequireSignedTokens = true,
-                    RequireExpirationTime = true
-                };
-                // Note: the OnMessageReceived dot-count gate that existed here previously has been
-                // removed. The PolicyScheme ForwardDefaultSelector is now the primary gate —
-                // non-JWT tokens never reach JwtBearer. ApiKeyAuthenticationHandler retains its
-                // own symmetric dot-count guard as defence-in-depth.
-                options.Events = new JwtBearerEvents {
-                    OnChallenge = ctx => {
-                        // Suppress the framework's default empty 401 and throw so that
-                        // ErrorHandlerMiddleware produces the canonical { code, text } body.
-                        // The PolicyScheme ensures only JWT-shaped tokens reach this handler, so
-                        // API-key failure cases are handled by ApiKeyAuthenticationHandler directly.
-                        ctx.HandleResponse();
-                        string authHdr = ctx.Request.Headers["Authorization"].ToString();
-                        string detail;
-                        if (string.IsNullOrEmpty(authHdr)) {
-                            detail = "Authorization header missing";
-                        } else if (!authHdr.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) {
-                            detail = "Authorization header must use Bearer scheme";
-                        } else {
-                            detail = ctx.AuthenticateFailure != null
-                                ? MapJwtFailureToDetail(ctx.AuthenticateFailure)
-                                : "JWT could not be parsed";
+            });
+            if (jwtEnabled)
+                authentication.AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options => {
+                    options.Authority = authority;
+                    options.RequireHttpsMetadata = requireHttpsMetadata;
+                    options.TokenValidationParameters = new TokenValidationParameters {
+                        ValidateIssuer = true,
+                        ValidIssuer = authority,
+                        ValidateAudience = true,
+                        ValidAudience = audience,
+                        ValidateLifetime = true,
+                        ClockSkew = TimeSpan.FromMinutes(2),
+                        ValidateIssuerSigningKey = true,
+                        RequireSignedTokens = true,
+                        RequireExpirationTime = true
+                    };
+                    options.Events = new JwtBearerEvents {
+                        OnChallenge = ctx => {
+                            ctx.HandleResponse();
+                            string authHdr = ctx.Request.Headers["Authorization"].ToString();
+                            string detail;
+                            if (string.IsNullOrEmpty(authHdr)) {
+                                detail = "Authorization header missing";
+                            } else if (!authHdr.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) {
+                                detail = "Authorization header must use Bearer scheme";
+                            } else {
+                                detail = ctx.AuthenticateFailure != null
+                                    ? MapJwtFailureToDetail(ctx.AuthenticateFailure)
+                                    : "JWT could not be parsed";
+                            }
+                            throw new AuthenticationFailedException(detail);
+                        },
+                        OnForbidden = ctx => {
+                            string detail = ExtractRequiredPermission(ctx.HttpContext);
+                            throw new AuthorizationFailedException(detail);
                         }
-                        throw new AuthenticationFailedException(detail);
-                    },
-                    OnForbidden = ctx => {
-                        // JWT authenticated but authorization failed.
-                        string detail = ExtractRequiredPermission(ctx.HttpContext);
-                        throw new AuthorizationFailedException(detail);
-                    }
-                };
-            })
-            .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
+                    };
+                });
+            authentication.AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
                 ApiKeyAuthenticationHandler.SchemeName, null);
 
             services.AddTransient<IClaimsTransformation, KeycloakClaimsTransformation>();
