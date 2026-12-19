@@ -1349,7 +1349,6 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     async Task<T> Mutate<T>(Func<Transaction, List<NodeChangeDelta>, Task<T>> action, CancellationToken ct = default) {
         for (int attempt = 0; ; attempt++) {
             ct.ThrowIfCancellationRequested();
-            bool commitStarted = false;
             bool commitConfirmed = false;
             try {
                 Transaction transaction = MutationTransaction();
@@ -1359,7 +1358,6 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
                     List<NodeChangeDelta> changes = [];
                     T result = await action(transaction, changes);
                     await feed.CommitAsync(() => {
-                        commitStarted = true;
                         transaction.Commit();
                         commitConfirmed = true;
                     }, changes, cancellationToken: ct);
@@ -1373,17 +1371,10 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
                     await feed.DisposeTransactionAsync(transaction, connection, failure != null);
                 }
             }
-            catch (Exception exception) when (attempt < 7 && !commitConfirmed && (!commitStarted || NodeChangeFeed.SerializationFailure(exception)) && IsSerializationFailure(exception)) {
+            catch (Exception exception) when (attempt < 7 && !commitConfirmed && NodeChangeFeed.SerializationFailure(exception)) {
                 await Task.Delay(Random.Shared.Next(10, Math.Min(200, 20 << attempt)), ct);
             }
         }
-    }
-
-    static bool IsSerializationFailure(Exception exception) {
-        for (Exception current = exception; current != null; current = current.InnerException)
-            if (current is PostgresException postgres)
-                return postgres.SqlState == PostgresErrorCodes.SerializationFailure;
-        return false;
     }
 
     Transaction MutationTransaction() {
