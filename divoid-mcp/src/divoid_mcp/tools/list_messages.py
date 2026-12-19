@@ -1,7 +1,9 @@
 """
 divoid_list_messages -- primitive: list the inbox for the calling identity.
 
-Thin wrapper around GET /api/messages with paging support.
+Thin wrapper around GET /api/messages with paging support. Teams-delivered rows
+are enriched from GET /api/teams/inbox-messages under the replyTransport,
+externalAuthorDisplayName and teams keys; a 404 there leaves the rows unenriched.
 
 The endpoint returns all messages where the calling user is the author OR the
 recipient — that is the caller's full inbox/outbox. The calling user is
@@ -54,6 +56,9 @@ Never infer the author from names quoted in body text.\
 """
 
 
+_TEAMS_KEYS = ("externalAuthorDisplayName", "teams")
+
+
 async def _execute(
     count: int,
     continue_offset: int,
@@ -70,10 +75,7 @@ async def _execute(
 
     params: dict[str, Any] = {
         "count": count,
-        "fields": [
-            "id", "authorid", "recipientid", "subject", "body", "createdat", "replytransport",
-            "externalauthordisplayname", "teams",
-        ],
+        "fields": ["id", "authorid", "recipientid", "subject", "body", "createdat"],
     }
     if continue_offset > 0:
         params["continue"] = continue_offset
@@ -111,11 +113,51 @@ async def _execute(
         count, total, next_continue, len(messages),
     )
 
+    failure = await _enrich_teams(messages, config)
+    if failure is not None:
+        return failure
+
     return {
         "result": messages,
         "total": total,
         "continue": next_continue,
     }
+
+
+async def _enrich_teams(
+    messages: list[dict[str, Any]], config: "DivoidConfig"
+) -> dict[str, Any] | None:
+    """
+    Merge the Teams inbox records of the page into the rows under their historic keys.
+
+    A 404 means the Teams module is absent or disabled: the rows stay unenriched.
+    Returns an MCP error result for any other failure, None on success.
+    """
+    if not messages:
+        return None
+    ids = ",".join(str(message["id"]) for message in messages)
+    try:
+        result = await http_client.get("teams/inbox-messages", params={"messageId": ids})
+    except http_client.DiVoidUnreachable as exc:
+        code, msg = map_unreachable(exc, config.api_key, "list messages")
+        logger.warning("divoid_list_messages teams err=%s", code)
+        return {"isError": True, "content": make_error_content(code, msg)}
+
+    if result.status == 404:
+        return None
+    if not result.ok:
+        code, msg = map_http_error(result.status, result.body, config.api_key, "list messages")
+        logger.info("divoid_list_messages teams err=%s status=%d", code, result.status)
+        return {"isError": True, "content": make_error_content(code, msg)}
+
+    records = {record["messageId"]: record for record in result.json().get("result", [])}
+    for message in messages:
+        record = records.get(message["id"])
+        if record is None:
+            continue
+        message["replyTransport"] = "teams"
+        message.update({key: value for key, value in record.items() if key in _TEAMS_KEYS})
+    return None
 
 
 def register(mcp_server: fastmcp.FastMCP) -> None:

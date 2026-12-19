@@ -48,4 +48,16 @@ public sealed class TeamsController(TeamsMessageService teams) : ControllerBase 
     [ProducesResponseType(503)]
     public Task<TeamsSendReceipt> SendReceipt(Guid sendId) => teams.GetSendAsync(User.GetDivoidUserId(), sendId);
 
+    /// <summary>Lists the Teams channel metadata of the caller's own inbox messages among the requested ids.</summary>
+    /// <param name="messageId">The requested inbox message identifiers, at most 500.</param>
+    /// <param name="filter">Public fields, sort and paging controls.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>The recipient-scoped standard page; ids of other recipients or non-Teams messages are absent.</returns>
+    [HttpGet("inbox-messages")]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    public Task<AsyncPageResponseWriter<TeamsInboxMessageDetails>> InboxMessages([FromQuery] long[] messageId, [FromQuery] ListFilter filter, CancellationToken ct) =>
+        teams.ListInboxMessages(User.GetDivoidUserId(), messageId, filter, ct);
 }

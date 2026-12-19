@@ -53,4 +53,12 @@ public interface IMessageService {
     /// <param name="isAdmin">whether the caller holds the admin permission</param>
     /// <param name="id">id of the message to delete</param>
     Task Delete(long callerId, bool isAdmin, long id);
+
+    /// <summary>
+    /// returns the subset of the given message ids whose messages still exist.
+    /// applies no authorization; for internal callers only.
+    /// </summary>
+    /// <param name="ids">bounded set of message ids to check</param>
+    /// <returns>ids of the messages that exist</returns>
+    Task<long[]> ExistingIds(long[] ids);
 }

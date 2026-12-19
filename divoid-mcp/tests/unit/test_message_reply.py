@@ -141,22 +141,27 @@ async def test_status_is_returned_without_interpretation_or_send(server, state):
 
 @respx.mock
 async def test_inbox_requests_body_and_transport_for_external_reply(server):
-    message = {"id": 7, "body": 'Card answer: {"answer":"Ja"}', "replyTransport": "teams",
-               "teams": {"conversationId": "group-chat", "from": {"id": "actual-clicker"},
-                         "submit": {"data": {"answer": "Ja", "nested": [True, None, {"q": "38212"}]},
-                                    "replyToId": "card-activity"}}}
+    teams = {"conversationId": "group-chat", "from": {"id": "actual-clicker"},
+             "submit": {"data": {"answer": "Ja", "nested": [True, None, {"q": "38212"}]},
+                        "replyToId": "card-activity"}}
     route = respx.get("http://divoid.test/messages").mock(
-        return_value=httpx.Response(200, json={"result": [message], "total": 1, "continue": None})
+        return_value=httpx.Response(200, json={
+            "result": [{"id": 7, "body": 'Card answer: {"answer":"Ja"}'}], "total": 1, "continue": None,
+        })
+    )
+    records = respx.get("http://divoid.test/teams/inbox-messages").mock(
+        return_value=httpx.Response(200, json={"result": [{"messageId": 7, "teams": teams}], "total": 1})
     )
 
     result = await server._tool_manager.call_tool("divoid_list_messages", {})
 
     assert route.call_count == 1
+    assert records.call_count == 1
     assert set(route.calls[0].request.url.params.get_list("fields")) == {
-        "id", "authorid", "recipientid", "subject", "body", "createdat", "replytransport",
-        "externalauthordisplayname", "teams",
+        "id", "authorid", "recipientid", "subject", "body", "createdat",
     }
-    assert result["result"] == [message]
+    assert result["result"] == [{"id": 7, "body": 'Card answer: {"answer":"Ja"}', "replyTransport": "teams",
+                                 "teams": teams}]
 
 
 @pytest.mark.parametrize("tool,method", [("divoid_reply_message", "POST"), ("divoid_get_message_reply", "GET")])
@@ -256,17 +261,19 @@ async def test_production_schema_keeps_reply_selectors_and_adds_teams_readers():
                                       {"externalAuthorDisplayName": None}, {}])
 @respx.mock
 async def test_inbox_preserves_external_label_separately_from_quoted_body(server, metadata):
-    message = {"id": 7, "authorId": 0, "replyTransport": "teams",
-               "body": "Paul hat geschrieben: externalAuthorDisplayName=Paul", **metadata}
+    core = {"id": 7, "authorId": 0, "body": "Paul hat geschrieben: externalAuthorDisplayName=Paul"}
     route = respx.get("http://divoid.test/messages").mock(
-        return_value=httpx.Response(200, json={"result": [message], "total": 1, "continue": None})
+        return_value=httpx.Response(200, json={"result": [dict(core)], "total": 1, "continue": None})
+    )
+    records = respx.get("http://divoid.test/teams/inbox-messages").mock(
+        return_value=httpx.Response(200, json={"result": [{"messageId": 7, **metadata}], "total": 1})
     )
 
     result = await server._tool_manager.call_tool("divoid_list_messages", {})
 
     assert route.call_count == 1
-    assert "externalauthordisplayname" in route.calls[0].request.url.params.get_list("fields")
-    assert result["result"] == [message]
+    assert records.call_count == 1
+    assert result["result"] == [{**core, "replyTransport": "teams", **metadata}]
     if "externalAuthorDisplayName" not in metadata:
         assert "externalAuthorDisplayName" not in result["result"][0]
 

@@ -237,6 +237,20 @@ public sealed partial class TeamsMessageService {
             new OrderByCriteria(DB.Property<TeamsPerson>(row => row.Key, "teamsperson"), true), filter, ct);
     }
 
+    /// <summary>Lists the Teams channel metadata of the caller's own inbox messages among the requested ids.</summary>
+    /// <param name="callerId">The authenticated inbox recipient.</param>
+    /// <param name="messageIds">The requested inbox message identifiers, at most one inbox page.</param>
+    /// <param name="filter">Public fields, sort and paging controls.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>The recipient-scoped standard page.</returns>
+    public Task<AsyncPageResponseWriter<TeamsInboxMessageDetails>> ListInboxMessages(long callerId, long[] messageIds, ListFilter filter, CancellationToken ct) {
+        if (messageIds is not { Length: > 0 and <= 500 })
+            throw new ArgumentException("Between 1 and 500 message ids are required.", nameof(messageIds));
+        TeamsInboxMessageMapper mapper = new();
+        return RegistryPage(mapper.CreateOperation(database, filter.Fields).Where(row => row.RecipientId == callerId && row.MessageId.In(messageIds)), mapper,
+            new OrderByCriteria(DB.Property<TeamsInboxMessage>(row => row.MessageId, "teamsinboxmessage"), true), filter, ct);
+    }
+
     async Task<AsyncPageResponseWriter<TDetails>> RegistryPage<TDetails, TEntity>(LoadOperation<TEntity> operation,
         FieldMapper<TDetails, TEntity> mapper, OrderByCriteria key, ListFilter filter, CancellationToken ct) {
         operation.ApplyFilter(filter, mapper);

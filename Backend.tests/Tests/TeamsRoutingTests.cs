@@ -61,6 +61,8 @@ public class TeamsRoutingTests {
         if (scenario == "consumed") {
             using HttpResponseMessage consumed = await fixture.Host.Send(HttpMethod.Delete, Rest.Path("api/messages", id), fixture.UserToken(database.RecipientId));
             Assert.That(consumed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            await fixture.ReconcileDeletedMessagesAsync();
+            Assert.That((await database.Entities.Load<TeamsMessageOrigin>().Where(origin => origin.MessageId == id).ExecuteEntityAsync()).ExpiresAt, Is.Not.Null);
             await database.SetBindingAsync(database.BindingId, database.RecipientId, database.OtherId, "rebound");
         }
         TeamsMessageOrigin before = await database.Entities.Load<TeamsMessageOrigin>().Where(origin => origin.MessageId == id).ExecuteEntityAsync();
@@ -283,6 +285,7 @@ public class TeamsRoutingTests {
             Rest.Path("api/messages", original.Id), fixture.UserToken(database.RecipientId));
         Assert.That(consumed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(await database.Entities.Load<Message>(DB.Count()).Where(message => message.Id == original.Id).ExecuteScalarAsync<long>(), Is.Zero);
+        await fixture.ReconcileDeletedMessagesAsync();
         TeamsMessageOrigin retained = await database.Entities.Load<TeamsMessageOrigin>().Where(origin => origin.MessageId == original.Id).ExecuteEntityAsync();
         Assert.That(retained.ExpiresAt, Is.InRange(DateTimeOffset.UtcNow.AddDays(30).AddMinutes(-1).ToUnixTimeSeconds(), DateTimeOffset.UtcNow.AddDays(30).AddMinutes(1).ToUnixTimeSeconds()));
         await database.SetBindingAsync(database.BindingId, database.RecipientId, database.OtherId, "other-tag");

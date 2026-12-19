@@ -51,6 +51,7 @@ public class DatabaseModelService : IHostedService {
         await schemaService.CreateOrUpdateSchema<Message>(transaction);
         await schemaService.CreateOrUpdateSchema<TeamsMessageOrigin>(transaction);
         await schemaService.CreateOrUpdateSchema<TeamsActivityObservation>(transaction);
+        await schemaService.CreateOrUpdateSchema<TeamsInboxMessage>(transaction);
         await schemaService.CreateOrUpdateSchema<TeamsAttachmentCapture>(transaction);
         await schemaService.CreateOrUpdateSchema<TeamsAttachmentChunk>(transaction);
         await schemaService.CreateOrUpdateSchema<TeamsMessageReply>(transaction);

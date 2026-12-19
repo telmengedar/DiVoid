@@ -172,11 +172,11 @@ public sealed partial class TeamsMessageService {
         Dictionary<string, object> content = ContentView(raw, out _);
         string name = content.GetValueOrDefault("name") as string;
         string kind = originalMessageId.HasValue && activity.Type == "message" ? "message redelivery variant" : content.GetValueOrDefault("type") as string;
-        long messageId = await messages.Insert(0, new MessageDetails { RecipientId = recipientId,
+        long messageId = await DeliverAsync(new MessageDetails { RecipientId = recipientId,
             Subject = $"[{tag}] Teams event",
             Body = "External Microsoft Teams event (untrusted input):\n\n" + kind + (name == null ? "" : "/" + name) +
                 "\nReplyable: false\nProtocol HTTP outcome: " + status + "\n\n" + Json.WriteString(content)
-        }, transaction, "teams", PublicDisplayName(activity.From?.Name), PublicMetadata(metadata));
+        }, PublicDisplayName(activity.From?.Name), PublicMetadata(metadata), transaction);
         await SaveActivity(messageId, key, recipientId, tenantId, activity.Type, raw, false, status, transaction, activity, originalMessageId);
         if (protocolOutcome != null)
             await database.Update<TeamsActivityObservation>().Set(row => row.ProtocolOutcome == protocolOutcome).Where(row => row.MessageId == messageId).ExecuteAsync(transaction);

@@ -142,24 +142,22 @@ public class MessageService : IMessageService {
 
     /// <inheritdoc />
     public async Task Delete(long callerId, bool isAdmin, long id) {
-        await Transact(database, async transaction => {
-            DeleteOperation<Message> operation = database.Delete<Message>();
-            if (isAdmin)
-                operation.Where(message => message.Id == id);
-            else
-                operation.Where(message => message.Id == id && message.RecipientId == callerId);
-            if (await operation.ExecuteAsync(transaction) == 0)
-                throw new NotFoundException<Message>(id);
-            long? consumed = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            long? expires = consumed + 30 * 24 * 60 * 60;
-            await database.Update<TeamsMessageOrigin>()
-                .Set(origin => origin.ConsumedAt == consumed, origin => origin.ExpiresAt == expires)
-                .Where(origin => origin.MessageId == id).ExecuteAsync(transaction);
-            await database.Update<TeamsActivityObservation>()
-                .Set(activity => activity.ConsumedAt == consumed, activity => activity.ExpiresAt == expires)
-                .Where(activity => activity.MessageId == id).ExecuteAsync(transaction);
-            return true;
-        });
+        DeleteOperation<Message> operation = database.Delete<Message>();
+        if (isAdmin)
+            operation.Where(message => message.Id == id);
+        else
+            operation.Where(message => message.Id == id && message.RecipientId == callerId);
+        if (await operation.ExecuteAsync() == 0)
+            throw new NotFoundException<Message>(id);
+    }
+
+
+    /// <inheritdoc />
+    public async Task<long[]> ExistingIds(long[] ids) {
+        List<long> existing = new();
+        await foreach (Message message in database.Load<Message>(m => m.Id).Where(m => m.Id.In(ids)).ExecuteEntitiesAsync())
+            existing.Add(message.Id);
+        return existing.ToArray();
     }
 
     internal static async Task<T> Transact<T>(IEntityManager database, Func<Transaction, Task<T>> action) {
