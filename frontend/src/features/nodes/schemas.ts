@@ -10,7 +10,7 @@
  *  - bug:  new | open | in-progress | fixed
  *  - other types: no status (null)
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.6
+ * Design: DiVoid #225 §5.6
  * Task: DiVoid node #229
  */
 

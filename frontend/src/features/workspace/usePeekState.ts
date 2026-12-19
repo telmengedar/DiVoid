@@ -19,7 +19,7 @@
  * wrapper removes the dependency on that guarantee and keeps the T6
  * render-stability test unconditionally passing).
  *
- * Design: docs/architecture/workspace-modal-preview.md §5.4 / §8.3 / §9
+ * Design: DiVoid #1254 §5.4 / §8.3 / §9
  * Task: DiVoid node #1253
  */
 

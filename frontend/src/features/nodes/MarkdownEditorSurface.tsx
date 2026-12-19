@@ -20,7 +20,7 @@
  *
  * Out of scope: image-paste, slash commands, AI assist, collaborative editing.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.6
+ * Design: DiVoid #225 §5.6
  * Task: DiVoid node #276
  * Section 14.3 fix: DiVoid node #421 — callback props eliminate the need for
  * a second WikiMarkdownEditor sub-component.

@@ -12,7 +12,7 @@
  * variant's "action implies close" behaviour (design §5.1.1). The modal variant
  * supplies its own onClose that calls closePeek() instead.
  *
- * Design: docs/architecture/workspace-modal-preview.md §5.2
+ * Design: DiVoid #1254 §5.2
  * Task: DiVoid node #229 / #1253
  */
 

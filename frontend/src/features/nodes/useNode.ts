@@ -5,7 +5,7 @@
  * Used by the node detail page to load metadata (id, type, name, status,
  * contentType). For the content blob itself, see useNodeContent.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.5
+ * Design: DiVoid #225 §5.5
  */
 
 import { useQuery } from '@tanstack/react-query';

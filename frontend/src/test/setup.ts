@@ -14,7 +14,7 @@ import { afterEach, beforeEach, vi } from 'vitest';
  * Convention: every route gets an integration test that mounts the full app shell
  * (router + auth + queryclient + Toaster + sonner).  Those tests exercise the
  * conditions that trigger the cascade, and this spy turns the React warning into a
- * hard failure.  See docs/architecture/frontend-bootstrap.md for the full pattern.
+ * hard failure.  See DiVoid #225 for the full pattern.
  */
 
 const RENDER_STABILITY_ERRORS = [

@@ -8,7 +8,7 @@
  * Do NOT read permissions from the JWT claims — always use this hook.
  * The backend may have narrowed permissions relative to the Keycloak token.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.3
+ * Design: DiVoid #225 §5.3
  */
 
 import { useQuery } from '@tanstack/react-query';

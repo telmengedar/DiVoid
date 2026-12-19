@@ -7,7 +7,7 @@
  * On confirmation: calls useLinkNodes to POST the link; the linkedto query
  * is invalidated by the mutation hook so the neighbours list updates.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.6, §6.6;
+ * Design: DiVoid #225 §5.6, §6.6;
  *         DiVoid #14838 §16 PR 1
  * Task: DiVoid node #229; DiVoid #7142/#7143
  */

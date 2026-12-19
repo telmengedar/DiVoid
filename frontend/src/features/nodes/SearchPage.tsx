@@ -9,7 +9,7 @@
  *
  * Read-only. No create/edit/delete buttons. All data comes from the backend.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.5, §6
+ * Design: DiVoid #225 §5.5, §6
  * Task: DiVoid node #228
  */
 

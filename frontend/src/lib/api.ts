@@ -12,7 +12,7 @@
  * This module is PURE — no React hooks, no side effects beyond the fetch call.
  * Components and hooks use createApiClient() to get a bound client.
  *
- * Design: docs/architecture/frontend-bootstrap.md §6.3
+ * Design: DiVoid #225 §6.3
  * Fix: DiVoid bug #403 v2 — concurrent-401 single-flight coalescing, synchronous dead flag.
  */
 

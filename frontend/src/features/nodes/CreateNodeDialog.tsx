@@ -15,7 +15,7 @@
  * The frontend omits the `type` field when the input is blank so JSON
  * serialises to `undefined` (field absent), which the backend treats as untyped.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.6, §6.6
+ * Design: DiVoid #225 §5.6, §6.6
  * Task: DiVoid node #229
  */
 
