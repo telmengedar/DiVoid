@@ -1,5 +1,6 @@
 using Backend.Models.Nodes;
 using Backend.Models.Users;
+using Pooshit.Json;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Entities.Operations;
 using Pooshit.Ocelot.Expressions;
@@ -25,6 +26,10 @@ static class NodeAuthorization {
         isAdmin || ownerId == callerId || (access & (write ? NodeAccess.Write : NodeAccess.Read)) != 0 ||
         (userOrganizationId.HasValue && nodeOrganizationId == userOrganizationId &&
          (access & (write ? NodeAccess.OrgWrite : NodeAccess.OrgRead)) != 0);
+
+    internal static bool CanRead(Node node, User user) => node != null && user != null && user.Enabled &&
+        IsAllowed(node.OwnerId, node.Access, node.OrganizationId, user.Id,
+            !string.IsNullOrEmpty(user.Permissions) && (Json.Read<string[]>(user.Permissions) ?? []).Contains("admin"), user.OrganizationId);
 
     internal static PredicateExpression<Node> BuildOwnerPredicate(long callerId, bool isAdmin) =>
         isAdmin ? null : new(n => n.OwnerId == callerId);
