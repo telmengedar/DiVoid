@@ -13,7 +13,7 @@ public enum NodeAccess
     /// <summary>everyone authenticated for read may GET, GET content, see in lists</summary>
     Read = 1,
 
-    /// <summary>everyone authenticated for write may PATCH, POST content, embed-op, DELETE</summary>
+    /// <summary>everyone authenticated for write may PATCH, POST content, DELETE</summary>
     Write = 2,
 
     /// <summary>Members of the owning organization may read.</summary>

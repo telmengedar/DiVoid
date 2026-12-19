@@ -63,7 +63,7 @@ export interface Page<T> {
 
 /** JSON-Patch-style operation sent to PATCH /api/nodes/{id}. */
 export interface PatchOperation {
-  op: 'replace' | 'add' | 'remove' | 'flag' | 'unflag' | 'embed';
+  op: 'replace' | 'add' | 'remove' | 'flag' | 'unflag';
   /** Path must start with a leading slash, e.g. "/status". */
   path: string;
   value?: unknown;
