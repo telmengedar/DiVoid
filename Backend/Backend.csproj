@@ -32,16 +32,4 @@
     </AssemblyAttribute>
   </ItemGroup>
 
-  <ItemGroup>
-    <Folder Include="Binder\" />
-    <Folder Include="Controllers\" />
-    <Folder Include="Controllers\V1\" />
-    <Folder Include="Init\" />
-    <Folder Include="Models\Auth\" />
-    <Folder Include="Services\" />
-    <Folder Include="Services\Auth\" />
-    <Folder Include="Services\Nodes\" />
-    <Folder Include="Services\Users\" />
-  </ItemGroup>
-
 </Project>
