@@ -1,4 +1,4 @@
-"""Private handle-relative Windows filesystem primitives for Teams byte operations."""
+"""Handle-relative contained file primitives: gated source open and atomic destination publication."""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ import os
 import re
 import secrets
 import stat
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import BinaryIO
+
+from . import paths
 
 _DWORD = ct.c_uint32
 _HANDLE = ct.c_void_p
@@ -89,9 +91,10 @@ def _local_path(path: str) -> tuple[str, list[str]]:
     return drive + "\\", [_component(part) for part in tail[1:].split("\\") if part]
 
 
-def _file_root(destination: str, roots: tuple[str, ...], windows: bool = False) -> str:
+def _file_root(destination: str, windows: bool = False) -> str:
     flavor = ntpath if windows else os.path
     normalize = lambda path: flavor.normcase(flavor.normpath(path))
+    roots = paths.roots()
     target = normalize(destination)
     if any(target == normalize(root) for root in roots):
         raise ValueError("A configured filesystem root is a directory, not a file target.")
@@ -308,13 +311,11 @@ class _WindowsApi:
 class WindowsParent:
     """Retain verified non-reparse ancestors through a local NTFS parent directory."""
 
-    def __init__(self, path: str, roots: tuple[str, ...], gate: Callable[[str], str],
-                 create: bool = False, missing_ok: bool = False) -> None:
+    def __init__(self, path: str, create: bool = False, missing_ok: bool = False) -> None:
         absolute = ntpath.abspath(path)
-        gated = gate(absolute)
-        root = _file_root(gated, roots, True)
+        gated = paths.gate(absolute)
+        root = _file_root(gated, True)
         self.api = _WindowsApi()
-        self.gate = gate
         self.destination = gated
         self.path = absolute
         self.handles: list[int] = []
@@ -367,7 +368,7 @@ class WindowsParent:
                     if index < len(root_parts) - 1:
                         raise ValueError("Windows ancestor alias changed.")
                 if index >= len(root_parts) - 1:
-                    gate(actual)
+                    paths.gate(actual)
         except BaseException:
             self.close()
             raise
@@ -401,7 +402,7 @@ class WindowsParent:
             self.handles.append(child)
             if created and not self.api.private_dacl(child, self.user):
                 raise ValueError("Private directory DACL was not established.")
-            self.gate(self.api.name(child))
+            paths.gate(self.api.name(child))
             self.pending.pop(0)
         return WindowsDestination(self)
 
@@ -426,7 +427,7 @@ class WindowsDestination:
         try:
             if not parent.api.private_dacl(handle, parent.user):
                 raise ValueError("Private temporary DACL was not established.")
-            parent.gate(parent.api.name(handle))
+            paths.gate(parent.api.name(handle))
             fd = msvcrt.open_osfhandle(handle, os.O_BINARY | os.O_RDWR)
         except BaseException:
             try:
@@ -461,7 +462,7 @@ class WindowsDestination:
                 raise
         else:
             try:
-                self.parent.gate(self.parent.api.name(existing))
+                paths.gate(self.parent.api.name(existing))
             finally:
                 self.parent.api.close(existing)
         self.parent.api.rename(self.handle, self.parent.leaf)
@@ -485,8 +486,8 @@ def _posix_supported() -> bool:
     )
 
 
-def _posix_parent(destination: str, roots: tuple[str, ...], create: bool) -> int:
-    root = _file_root(destination, roots)
+def _posix_parent(destination: str, create: bool) -> int:
+    root = _file_root(destination)
     relative = os.path.relpath(os.path.dirname(destination), root)
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -510,7 +511,7 @@ class PosixDestination:
 
     def __init__(self, target: PosixParent) -> None:
         self.target = target
-        self.directory = _posix_parent(target.destination, target.roots, True)
+        self.directory = _posix_parent(target.destination, True)
         self.temporary: str | None = None
         try:
             name = ".divoid-attachment-" + secrets.token_hex(16)
@@ -559,8 +560,8 @@ class PosixDestination:
 class PosixParent:
     """A gated POSIX destination whose parent is acquired only when writing starts."""
 
-    def __init__(self, destination: str, roots: tuple[str, ...]) -> None:
-        self.destination, self.roots = destination, roots
+    def __init__(self, destination: str) -> None:
+        self.destination = destination
 
     def writer(self) -> PosixDestination:
         """Create the descriptor-relative atomic output attempt."""
@@ -573,27 +574,27 @@ class PosixParent:
         pass
 
 
-def prepare_destination(path: str, roots: tuple[str, ...], gate: Callable[[str], str]) -> WindowsParent | PosixParent:
+def prepare_destination(path: str) -> WindowsParent | PosixParent:
     """Validate the destination and runtime before network or private filesystem mutation."""
     if os.name == "nt":
-        return WindowsParent(path, roots, gate, missing_ok=True)
-    destination = gate(path)
-    _file_root(destination, roots)
+        return WindowsParent(path, missing_ok=True)
+    destination = paths.gate(path)
+    _file_root(destination)
     if not _posix_supported():
         raise UnsupportedFilesystem("No-follow flags and directory descriptors are required.")
-    return PosixParent(destination, roots)
+    return PosixParent(destination)
 
 
 @contextmanager
-def open_source(path: str, roots: tuple[str, ...], gate: Callable[[str], str]) -> Iterator[BinaryIO]:
-    """Yield one verified regular binary source while retaining its parent boundary."""
+def open_source(path: str) -> Iterator[tuple[BinaryIO, str]]:
+    """Yield one verified regular binary source and its gated path while retaining its parent boundary."""
     if os.name == "nt":
         import msvcrt
 
-        with WindowsParent(path, roots, gate) as parent:
+        with WindowsParent(path) as parent:
             handle = parent.api.child(parent.handle, parent.leaf, False)
             try:
-                gate(parent.api.name(handle))
+                paths.gate(parent.api.name(handle))
                 fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
             except BaseException:
                 parent.api.close(handle)
@@ -604,12 +605,12 @@ def open_source(path: str, roots: tuple[str, ...], gate: Callable[[str], str]) -
                 os.close(fd)
                 raise
             with stream:
-                yield stream
+                yield stream, parent.destination
     else:
-        destination = gate(path)
+        destination = paths.gate(path)
         if not _posix_supported() or not hasattr(os, "O_NONBLOCK"):
             raise UnsupportedFilesystem("No-follow flags and directory descriptors are required.")
-        directory = _posix_parent(destination, roots, False)
+        directory = _posix_parent(destination, False)
         try:
             fd = os.open(os.path.basename(destination), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                          dir_fd=directory)
@@ -623,7 +624,7 @@ def open_source(path: str, roots: tuple[str, ...], gate: Callable[[str], str]) -
             os.close(fd)
             raise
         with stream:
-            yield stream
+            yield stream, destination
 
 
 def fingerprint(stream: BinaryIO) -> tuple[int, ...]:
