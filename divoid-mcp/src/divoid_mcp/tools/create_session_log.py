@@ -11,18 +11,18 @@ makes 3-5 HTTP calls:
   5. PATCH /nodes/{id}                                -- set substance (if provided)
 
 A body is always required for session-logs, supplied via `content` or `path`
-(no 'new' escape, per DiVoid #493 §4). Session-logs have no status lifecycle
-(per #493 §5) — the status field is never set.
+(no 'new' escape, per DiVoid's conventions). Session-logs have no status lifecycle
+(per DiVoid's conventions) — the status field is never set.
 
 Partial failure semantics (per architecture §6.3): if step 2 succeeds but step 3, 4
 or 5 fails, the server does NOT roll back. It returns an MCP error naming the surviving
 node id and the missing step so the caller can repair manually.
 
-Per DiVoid #493 §3, session-logs live under the Docs group of their project.
+Per DiVoid's conventions, session-logs live under the Docs group of their project.
 The `docs_group_id` parameter name is deliberate — it makes the target self-documenting
 rather than a generic `group_id` whose destination would be ambiguous.
 
-Architecture reference: §8.5, §6.3; structural conventions: DiVoid #493 §3/§4/§5.
+Architecture reference: §8.5, §6.3; structural conventions: see DiVoid's conventions.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from typing import Any
 import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
-from ..config import DivoidConfig
+from ..config import ENV_DOCS_GROUP, DivoidConfig
 from ..errors import InvariantViolation, make_error_content, map_http_error, map_unreachable
 from ._content import PATH_DESCRIPTION_CLAUSE, guard_exclusive, resolve_body
 from ._groups import resolve_group
@@ -49,19 +49,19 @@ Create a session-log node atomically: creates the node, sets its content, links 
 the project's Docs group, and sets substance when given — all in one call. Use this to \
 record the narrative of \
 a work arc: what was investigated, what was tried, what worked, what failed, and what \
-the next agent should know. Session-logs are the memory of the hivemind (DiVoid #190 \
-Rule 3) — file them at the end of any non-trivial arc, not just when things go wrong. \
+the next agent should know. Session-logs are the memory of the hivemind — file them at the end of any non-trivial arc, \
+not just when things go wrong. \
 A body is always required, from either `content` or `path` (there is no 'new' escape \
-for session-logs per #493 §4 — do not create the node until you have the narrative). """ \
+for session-logs per DiVoid's conventions — do not create the node until you have the narrative). """ \
 + PATH_DESCRIPTION_CLAUSE + """ \
 Session-logs have no status \
-lifecycle (per #493 §5). \
+lifecycle (per DiVoid's conventions). \
 Link to every node the arc touched using extra_links — tasks, bugs, documentation, \
 PRs, research nodes. The links are what make the session-log findable from any of the \
 nodes it references. The Docs group is resolved from project_id by walking the graph; \
-alternatively supply docs_group_id directly if you already know it (e.g. DiVoid Docs = 7). \
+alternatively supply docs_group_id directly if you already know it. \
 When project_id is given and root_node_id is omitted, root_node_id defaults to project_id \
-(DiVoid #6857 v1.2 — the node's structural home, not the group link) so the session-log \
+(the node's structural home, not the group link) so the session-log \
 is not left null-rooted; pass root_node_id explicitly to override. The response reports \
 the resulting rootNodeId so a caller can confirm it landed. substance is an \
 optional client-written condensed form of the content, stored verbatim. \
@@ -100,14 +100,14 @@ def _check_invariants(
             "no_link_target",
             "Either project_id or docs_group_id is required. "
             "Provide project_id to resolve the Docs group automatically, "
-            "or provide docs_group_id directly (e.g. DiVoid Docs = 7).",
+            "or provide docs_group_id directly.",
         )
 
     guard_exclusive(content, path)
     if path is None and (not content or not content.strip()):
         raise InvariantViolation(
             "content_whitespace_only",
-            "Session-log content must be non-empty and non-whitespace (per #493 §4). "
+            "Session-log content must be non-empty and non-whitespace (per DiVoid's conventions). "
             "A session-log node with no meaningful content is structurally invalid. "
             "Do not create the node until you have the narrative. Provide it inline "
             "via 'content' or from a file via 'path'.",
@@ -153,7 +153,7 @@ async def _execute(
 
     resolved_group_id: int
     if project_id is not None:
-        group_id, err = await resolve_group(project_id, "Docs", config)
+        group_id, err = await resolve_group(project_id, config.docs_group_name, ENV_DOCS_GROUP, config)
         if err is not None:
             logger.warning("divoid_create_session_log group_resolution_failed: %s", err)
             return {"isError": True, "content": make_error_content("docs_group_not_found", err)}
@@ -350,7 +350,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             content: The session narrative as a string. Exactly one of `content` or
                      `path` is required. Include: what was investigated, what was
                      tried, what worked, what failed, key decisions made, and what
-                     the next agent should know. Per DiVoid #493 §4, a content-empty
+                     the next agent should know. Per DiVoid's conventions, a content-empty
                      session-log is structurally invalid. Enforcement is by the
                      invariant guard (not JSON Schema — FastMCP exposes content as
                      plain string).
@@ -370,7 +370,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                         from landing null-rooted just because only project_id was
                         passed.
             docs_group_id: Direct id of the Docs group node. Use when you already
-                           know it (e.g. DiVoid Docs = 7). Mutually exclusive with
+                           know it. Mutually exclusive with
                            project_id (invariant guard).
             extra_links: Node ids of every node the arc touched (tasks, bugs,
                          documentation, related research). Link liberally — this is
@@ -387,7 +387,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                         own content?". Open vocabulary, passed through verbatim with no
                         validation and no default. Most session-logs are finished when
                         filed and will leave this unset, which is correct for them.
-            root_node_id: The session-log's structural home (DiVoid #6857 v1.2) — the
+            root_node_id: The session-log's structural home — the
                           scalar that answers "list(type=session-log, root_node_id=P)"
                           queries, distinct from the Docs-group LINK above (both are
                           set; they are not the same thing). Soft pointer — no existence
@@ -400,7 +400,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                           want the log rooted. Omitting both project_id and
                           root_node_id leaves the log ungrouped (rootNodeId=null),
                           which is a first-class-correct answer for a genuinely
-                          cross-project or homeless log (#6857 v1.6.2), not an error
+                          cross-project or homeless log, not an error
                           state.
             substance: Optional client-written condensed form of the content —
                        the facts an agent needs without the prose the content

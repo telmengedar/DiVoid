@@ -42,7 +42,7 @@ from typing import Any
 import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
-from ..config import DivoidConfig
+from ..config import ENV_TASKS_GROUP, DivoidConfig
 from ..errors import InvariantViolation, make_error_content, map_http_error, map_unreachable
 from ._content import PATH_DESCRIPTION_CLAUSE, guard_exclusive, resolve_body
 from ._groups import resolve_group
@@ -56,15 +56,15 @@ Create a task node atomically: creates the node, sets its content, links it to t
 project's Tasks group, and sets substance when given — all in one call. Use this for \
 any new work item. \
 A body is required unless status="new" (the "quick capture" lifecycle stage per \
-DiVoid structural conventions #493 §4); for any other status the body must be provided, \
+DiVoid structural conventions); for any other status the body must be provided, \
 via `content` or `path`, and non-empty. """ + PATH_DESCRIPTION_CLAUSE + """ \
 Use "new" only for one-line jot-down captures that you \
 intend to enrich later. The Tasks group is resolved from project_id by walking the \
 graph; if your project does not have a Tasks group yet, this tool returns an error \
 and you will need to create the group first. Alternatively, supply tasks_group_id \
-directly if you already know it (e.g. DiVoid Tasks = 314). When project_id is given \
-and root_node_id is omitted, root_node_id defaults to project_id (DiVoid #6857 v1.2 — \
-the task's structural home, not the group link) so the task is not left null-rooted; \
+directly if you already know it. When project_id is given \
+and root_node_id is omitted, root_node_id defaults to project_id \
+(the task's structural home, not the group link) so the task is not left null-rooted; \
 pass root_node_id explicitly to override. The response reports the resulting \
 rootNodeId so a caller can confirm it landed. substance is an \
 optional client-written condensed form of the content, stored verbatim. Pass \
@@ -103,7 +103,7 @@ def _check_invariants(
             "no_link_target",
             "Either project_id or tasks_group_id is required. "
             "Provide project_id to resolve the Tasks group automatically, "
-            "or provide tasks_group_id directly (e.g. DiVoid Tasks = 314).",
+            "or provide tasks_group_id directly.",
         )
 
     # status is deliberately NOT checked against a fixed set here (invariant 6 --
@@ -115,7 +115,7 @@ def _check_invariants(
     if status != "new" and path is None and (not content or not content.strip()):
         raise InvariantViolation(
             "content_required",
-            f"Task content is required unless status='new' (per DiVoid #493 §4). "
+            f"Task content is required unless status='new' (per DiVoid's conventions). "
             f"Current status='{status}'. Either provide content describing the current "
             "state, what is missing, and suggested order of work (inline via 'content' "
             "or from a file via 'path') — or set status='new' explicitly and enrich the "
@@ -130,7 +130,7 @@ async def _resolve_tasks_group(project_id: int, config: DivoidConfig) -> tuple[i
     Thin wrapper around the shared `resolve_group` helper so external callers
     (smoke tests) that import this name directly keep working after the refactor.
     """
-    return await resolve_group(project_id, "Tasks", config)
+    return await resolve_group(project_id, config.tasks_group_name, ENV_TASKS_GROUP, config)
 
 
 def register(mcp_server: fastmcp.FastMCP) -> None:
@@ -167,7 +167,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                         project_id was passed.
             tasks_group_id: Direct id of the Tasks group node, bypassing the
                             project-to-group lookup. Use when you already know the
-                            group id (e.g. DiVoid Tasks = 314). Mutually exclusive
+                            group id. Mutually exclusive
                             with project_id.
             content: Task scope: current state, what is missing, suggested order of
                      work. Required UNLESS status='new'. Mutually exclusive with
@@ -207,7 +207,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                         enforced list). Unset means unclassified — a pickup consumer
                         querying refinement='ready' excludes it, which is deliberate:
                         an unclassified task is never an automatic pickup.
-            root_node_id: The task's structural home (DiVoid #6857 v1.2) — the scalar
+            root_node_id: The task's structural home — the scalar
                           that answers "list(type=task, root_node_id=P)" queries, distinct
                           from the Tasks-group LINK above (both are set; they are not the
                           same thing). Soft pointer — no existence validation. Defaults to
@@ -219,7 +219,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                           want the task rooted. Omitting both project_id and root_node_id
                           leaves the task ungrouped (rootNodeId=null), which is a
                           first-class-correct answer for a genuinely cross-project or
-                          homeless task (#6857 v1.6.2), not an error state.
+                          homeless task, not an error state.
             substance: Optional client-written condensed form of the content —
                        the facts an agent needs without the prose the content
                        carries for human readers. Stored verbatim: no length check,
