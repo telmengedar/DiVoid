@@ -1,36 +1,30 @@
-/**
- * useKanbanColumns — derives ordered column data for the Kanban board.
- *
- * Rules:
- *  - Column set comes from TASK_STATUSES (not TASK_FILTER_STATUSES; Kanban is task-only).
- *  - A column appears IFF its status is in selectedStatuses.
- *  - Column ORDER follows TASK_STATUSES array order, NOT selectedStatuses order.
- *  - optimisticOverrides shadows the real status for cards that were just dropped.
- *
- * Pure hook — no side effects, no API calls.
- *
- * Task: DiVoid node #384
- */
-
 import { useMemo } from 'react';
-import { TASK_STATUSES, type TaskStatus } from '@/features/nodes/schemas';
+import { TASK_STATUSES } from '@/features/nodes/schemas';
 import type { NodeDetails } from '@/types/divoid';
-import type { TaskFilterStatus } from './useTaskStatusFilter';
+import { orderStatuses } from './taskStatusOrder';
 
+/** One board column; `status` is null for the column holding tasks without a status. */
 export interface KanbanColumn {
-  status: TaskStatus;
+  status: string | null;
   tasks: NodeDetails[];
 }
 
+/** Inputs of {@link useKanbanColumns}. */
 export interface UseKanbanColumnsInput {
+  /** Tasks as fetched for the current filter. */
   tasks: NodeDetails[];
-  selectedStatuses: TaskFilterStatus[];
-  optimisticOverrides: Map<number, TaskStatus>;
+  /** Selected filter statuses; an empty selection means "All". */
+  selectedStatuses: string[];
+  /** Status a card was just dropped on, by task id, shadowing its fetched status. */
+  optimisticOverrides: Map<number, string>;
 }
 
 /**
- * Returns columns in TASK_STATUSES order, filtered to selectedStatuses,
- * with optimistic status overrides applied before bucketing.
+ * Board columns: the selected statuses of `TASK_STATUSES` (all of them under "All") plus every
+ * status present among the tasks, in `TASK_STATUSES` order then by name, and a trailing no-status
+ * column for tasks whose status is null or empty. Cards are sorted by name and no task is left out.
+ * @param input Tasks, filter selection and optimistic overrides.
+ * @returns The columns in display order.
  */
 export function useKanbanColumns({
   tasks,
@@ -38,34 +32,23 @@ export function useKanbanColumns({
   optimisticOverrides,
 }: UseKanbanColumnsInput): KanbanColumn[] {
   return useMemo(() => {
-    // Bucket tasks by effective status (override wins over real status).
-    const buckets = new Map<TaskStatus, NodeDetails[]>();
-    for (const status of TASK_STATUSES) {
-      buckets.set(status, []);
-    }
-
+    const buckets = new Map<string | null, NodeDetails[]>();
     for (const task of tasks) {
-      const effectiveStatus =
-        optimisticOverrides.get(task.id) ?? (task.status as TaskStatus);
-      const bucket = buckets.get(effectiveStatus);
-      if (bucket) {
-        bucket.push(task);
-      }
-      // If effectiveStatus is not in TASK_STATUSES (e.g. 'fixed' bug slipped in),
-      // we silently omit the card from the board per the out-of-scope rule.
+      const status = optimisticOverrides.get(task.id) ?? (task.status === '' ? null : task.status);
+      buckets.set(status, [...(buckets.get(status) ?? []), task]);
     }
 
-    // Produce columns in TASK_STATUSES order, intersected with selectedStatuses.
-    const selected = new Set(selectedStatuses as string[]);
-    const columns: KanbanColumn[] = [];
-    for (const status of TASK_STATUSES) {
-      if (!selected.has(status)) continue;
-      const columnTasks = (buckets.get(status) ?? []).slice().sort((a, b) =>
-        a.name.localeCompare(b.name),
-      );
-      columns.push({ status, tasks: columnTasks });
-    }
+    const selectedBase =
+      selectedStatuses.length === 0
+        ? TASK_STATUSES
+        : TASK_STATUSES.filter((s) => selectedStatuses.includes(s));
+    const present = [...buckets.keys()].filter((s): s is string => s !== null);
+    const statuses: (string | null)[] = orderStatuses([...selectedBase, ...present], TASK_STATUSES);
+    if (buckets.has(null)) statuses.push(null);
 
-    return columns;
+    return statuses.map((status) => ({
+      status,
+      tasks: (buckets.get(status) ?? []).slice().sort((a, b) => a.name.localeCompare(b.name)),
+    }));
   }, [tasks, selectedStatuses, optimisticOverrides]);
 }

@@ -1,70 +1,59 @@
-/**
- * TaskKanbanColumn — a single Kanban column (one status).
- *
- * Responsibilities:
- *  - Registers as a drop target via useDroppable({ id: status }).
- *  - Renders column header: status name + count badge, coloured per the
- *    existing status colour palette (sourced from NodeResultTable.tsx:31).
- *  - Renders TaskKanbanCards sorted by name.
- *
- * Task: DiVoid node #384
- */
-
+import type { ReactNode, Ref } from 'react';
 import { useDroppable } from '@dnd-kit/core';
-import type { TaskStatus } from '@/features/nodes/schemas';
 import type { NodeDetails } from '@/types/divoid';
 import { TaskKanbanCard } from './TaskKanbanCard';
 
-/** Status → header colour classes, mirrored from NodeResultTable.tsx:31 colorMap. */
-const STATUS_COLORS: Record<TaskStatus, string> = {
+const STATUS_COLORS: Readonly<Record<string, string>> = {
   new: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400',
   open: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400',
   'in-progress': 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400',
   closed: 'bg-muted text-muted-foreground',
 };
 
-interface TaskKanbanColumnProps {
-  status: TaskStatus;
+const NEUTRAL_COLOR = 'bg-muted text-muted-foreground';
+
+interface ColumnFrameProps {
+  testId: string;
+  label: ReactNode;
+  labelClassName: string;
   tasks: NodeDetails[];
+  dropRef?: Ref<HTMLDivElement>;
+  isOver: boolean;
+  dropZoneTestId: string;
 }
 
-export function TaskKanbanColumn({ status, tasks }: TaskKanbanColumnProps) {
-  const { setNodeRef, isOver } = useDroppable({ id: status });
-
+function ColumnFrame({
+  testId,
+  label,
+  labelClassName,
+  tasks,
+  dropRef,
+  isOver,
+  dropZoneTestId,
+}: ColumnFrameProps) {
   return (
-    // Fix A (bug #406): setNodeRef is on the OUTER wrapper so the entire column
-    // (header + padding + cards) is a valid drop target. Previously only the
-    // inner drop-zone div was registered, so releasing a card over the header
-    // bar gave over===null and silently bailed without PATCHing.
     <div
-      ref={setNodeRef}
+      ref={dropRef}
       className="flex flex-col gap-2 min-w-[220px] flex-1"
-      data-testid={`kanban-column-${status}`}
+      data-testid={testId}
       data-kanban-column="true"
     >
-      {/* Column header */}
       <div className="flex items-center justify-between px-1">
         <span
           className={[
-            'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium capitalize',
-            STATUS_COLORS[status] ?? 'bg-muted text-muted-foreground',
+            'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+            labelClassName,
           ].join(' ')}
         >
-          {status}
+          {label}
         </span>
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {tasks.length}
-        </span>
+        <span className="text-xs text-muted-foreground tabular-nums">{tasks.length}</span>
       </div>
-
-      {/* Drop zone */}
       <div
-        data-testid={`kanban-column-drop-${status}`}
+        data-testid={dropZoneTestId}
         className={[
           'flex flex-col gap-2 rounded-lg border border-dashed p-2 min-h-[120px] transition-colors',
-          isOver
-            ? 'border-primary/60 bg-primary/5'
-            : 'border-border bg-muted/20',
+          isOver ? 'border-primary/60 bg-primary/5' : 'border-border bg-muted/20',
         ].join(' ')}
       >
         {tasks.map((task) => (
@@ -72,5 +61,48 @@ export function TaskKanbanColumn({ status, tasks }: TaskKanbanColumnProps) {
         ))}
       </div>
     </div>
+  );
+}
+
+interface TaskKanbanColumnProps {
+  /** Status this column shows; it is also the droppable id a drop reports. */
+  status: string;
+  /** Cards in the column, already sorted. */
+  tasks: NodeDetails[];
+}
+
+/** Board column for one status; the whole column, header included, is a drop target. */
+export function TaskKanbanColumn({ status, tasks }: TaskKanbanColumnProps) {
+  const { setNodeRef, isOver } = useDroppable({ id: status });
+
+  return (
+    <ColumnFrame
+      testId={`kanban-column-${status}`}
+      label={status}
+      labelClassName={`capitalize ${STATUS_COLORS[status] ?? NEUTRAL_COLOR}`}
+      tasks={tasks}
+      dropRef={setNodeRef}
+      isOver={isOver}
+      dropZoneTestId={`kanban-column-drop-${status}`}
+    />
+  );
+}
+
+interface NoStatusKanbanColumnProps {
+  /** Tasks without a status, already sorted. */
+  tasks: NodeDetails[];
+}
+
+/** Board column for tasks without a status; it is not a drop target, so no drop can clear a status. */
+export function NoStatusKanbanColumn({ tasks }: NoStatusKanbanColumnProps) {
+  return (
+    <ColumnFrame
+      testId="kanban-no-status-column"
+      label="no status"
+      labelClassName={`italic ${NEUTRAL_COLOR}`}
+      tasks={tasks}
+      isOver={false}
+      dropZoneTestId="kanban-no-status-column-cards"
+    />
   );
 }

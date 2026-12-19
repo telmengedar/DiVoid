@@ -3,11 +3,11 @@
  *
  * Responsibilities:
  *  - Owns DndContext with PointerSensor (distance:5) + KeyboardSensor.
- *  - Owns the optimistic-move Map<nodeId, TaskStatus>.
+ *  - Owns the optimistic-move Map<nodeId, status>.
  *  - On drag end: writes optimistic override → fires PATCH via useApiClient directly.
  *  - On success: clears the override (cache invalidation delivers real status).
  *  - On error: clears override (revert) + toast.error.
- *  - Renders one TaskKanbanColumn per visible status via useKanbanColumns.
+ *  - Renders one column per status from useKanbanColumns, plus the no-status column.
  *  - DragOverlay renders the dragged card cleanly without layout thrash.
  *
  * NOTE: We call useApiClient().patch() directly in handleDragEnd rather than
@@ -35,21 +35,19 @@ import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import type { NodeDetails } from '@/types/divoid';
-import { TASK_STATUSES, type TaskStatus } from '@/features/nodes/schemas';
 import { useApiClient } from '@/lib/useApiClient';
 import { API } from '@/lib/constants';
-import type { TaskFilterStatus } from './useTaskStatusFilter';
 import { useKanbanColumns } from './useKanbanColumns';
-import { TaskKanbanColumn } from './TaskKanbanColumn';
+import { TaskKanbanColumn, NoStatusKanbanColumn } from './TaskKanbanColumn';
 import { TaskKanbanCard } from './TaskKanbanCard';
 
 interface TaskKanbanBoardProps {
   tasks: NodeDetails[];
-  selectedStatuses: TaskFilterStatus[];
+  selectedStatuses: string[];
 }
 
 export function TaskKanbanBoard({ tasks, selectedStatuses }: TaskKanbanBoardProps) {
-  const [optimisticOverrides, setOptimisticOverrides] = useState<Map<number, TaskStatus>>(
+  const [optimisticOverrides, setOptimisticOverrides] = useState<Map<number, string>>(
     new Map(),
   );
   const [activeTask, setActiveTask] = useState<NodeDetails | null>(null);
@@ -100,15 +98,12 @@ export function TaskKanbanBoard({ tasks, selectedStatuses }: TaskKanbanBoardProp
       }
 
       const nodeId = active.id as number;
-      const targetStatus = over.id as TaskStatus;
-
-      // Guard: only valid TASK_STATUSES accepted as drop targets.
-      if (!(TASK_STATUSES as readonly string[]).includes(targetStatus)) return;
+      const targetStatus = String(over.id);
 
       // Find the current effective status of the dragged card.
       const currentStatus =
         optimisticOverrides.get(nodeId) ??
-        (tasks.find((t) => t.id === nodeId)?.status as TaskStatus | undefined);
+        tasks.find((t) => t.id === nodeId)?.status;
 
       // No-op: dropped on the same column.
       if (currentStatus === targetStatus) return;
@@ -169,9 +164,13 @@ export function TaskKanbanBoard({ tasks, selectedStatuses }: TaskKanbanBoardProp
         data-testid="kanban-board"
         aria-label="Kanban board"
       >
-        {columns.map((col) => (
-          <TaskKanbanColumn key={col.status} status={col.status} tasks={col.tasks} />
-        ))}
+        {columns.map((col) =>
+          col.status === null ? (
+            <NoStatusKanbanColumn key="no-status" tasks={col.tasks} />
+          ) : (
+            <TaskKanbanColumn key={`status:${col.status}`} status={col.status} tasks={col.tasks} />
+          ),
+        )}
       </div>
 
       {/* DragOverlay: renders the card following the cursor without layout thrash */}

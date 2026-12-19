@@ -10,8 +10,9 @@
  *     both views receive the same URL query (invariant pinned by test 9).
  *
  * Earlier sub-changes (DiVoid task #369):
- *  1. Status filter pill row above the table. Default: new, open, in-progress.
- *     Persisted to sessionStorage; empty selection omits the ?status= param.
+ *  1. Status filter pill row above the table: an "All" pill, the base statuses and
+ *     every status seen in fetched tasks. Default: new, open, in-progress.
+ *     Persisted to sessionStorage; "All" omits the ?status= param.
  *  2. "+ New task" button opens CreateTaskDialog pre-populated with
  *     type=task, status=new, linked to the project's Tasks group.
  *     If no Tasks group exists, the dialog shows a blocking message.
@@ -24,16 +25,12 @@
  * detail view in step 1).
  */
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useNodePath } from '@/features/nodes/useNodePath';
 import { NodeResultTable } from '@/components/common/NodeResultTable';
 import { ROUTES } from '@/lib/constants';
-import {
-  useTaskStatusFilter,
-  TASK_FILTER_STATUSES,
-  type TaskFilterStatus,
-} from './useTaskStatusFilter';
+import { useTaskStatusFilter } from './useTaskStatusFilter';
 import { useProjectTasksGroup } from './useProjectTasksGroup';
 import { CreateTaskDialog } from './CreateTaskDialog';
 import { TasksViewToggle, loadTasksView, saveTasksView, type TasksView } from './TasksViewToggle';
@@ -46,12 +43,40 @@ interface TaskListViewProps {
 // ─── Status pill row ──────────────────────────────────────────────────────────
 
 interface StatusPillRowProps {
-  statuses: readonly TaskFilterStatus[];
-  selected: TaskFilterStatus[];
-  onToggle: (s: TaskFilterStatus) => void;
+  statuses: readonly string[];
+  selected: string[];
+  allSelected: boolean;
+  onToggle: (s: string) => void;
+  onSelectAll: () => void;
 }
 
-function StatusPillRow({ statuses, selected, onToggle }: StatusPillRowProps) {
+interface StatusPillProps {
+  label: string;
+  pressed: boolean;
+  onClick: () => void;
+  testId?: string;
+}
+
+function StatusPill({ label, pressed, onClick, testId }: StatusPillProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={pressed}
+      data-testid={testId}
+      className={[
+        'inline-flex items-center rounded-full px-3 py-1 text-xs font-medium border transition-colors',
+        pressed
+          ? 'bg-primary text-primary-foreground border-primary'
+          : 'bg-background text-muted-foreground border-border hover:border-foreground/40',
+      ].join(' ')}
+    >
+      {label}
+    </button>
+  );
+}
+
+function StatusPillRow({ statuses, selected, allSelected, onToggle, onSelectAll }: StatusPillRowProps) {
   return (
     <div
       className="flex flex-wrap gap-2"
@@ -59,25 +84,10 @@ function StatusPillRow({ statuses, selected, onToggle }: StatusPillRowProps) {
       aria-label="Status filter"
       data-testid="status-filter-pills"
     >
-      {statuses.map((s) => {
-        const isSelected = selected.includes(s);
-        return (
-          <button
-            key={s}
-            type="button"
-            onClick={() => onToggle(s)}
-            aria-pressed={isSelected}
-            className={[
-              'inline-flex items-center rounded-full px-3 py-1 text-xs font-medium border transition-colors',
-              isSelected
-                ? 'bg-primary text-primary-foreground border-primary'
-                : 'bg-background text-muted-foreground border-border hover:border-foreground/40',
-            ].join(' ')}
-          >
-            {s}
-          </button>
-        );
-      })}
+      <StatusPill label="All" pressed={allSelected} onClick={onSelectAll} testId="status-filter-all" />
+      {statuses.map((s) => (
+        <StatusPill key={s} label={s} pressed={selected.includes(s)} onClick={() => onToggle(s)} />
+      ))}
     </div>
   );
 }
@@ -85,7 +95,15 @@ function StatusPillRow({ statuses, selected, onToggle }: StatusPillRowProps) {
 // ─── TaskListView ─────────────────────────────────────────────────────────────
 
 export function TaskListView({ projectId }: TaskListViewProps) {
-  const { selectedStatuses, toggleStatus, statusParam } = useTaskStatusFilter();
+  const {
+    selectedStatuses,
+    statusOptions,
+    allSelected,
+    toggleStatus,
+    selectAll,
+    recordSeenStatuses,
+    statusParam,
+  } = useTaskStatusFilter();
   const tasksGroup = useProjectTasksGroup(projectId);
   const [createOpen, setCreateOpen] = useState(false);
   const [view, setView] = useState<TasksView>(() => loadTasksView(projectId));
@@ -102,6 +120,18 @@ export function TaskListView({ projectId }: TaskListViewProps) {
     ...statusFilter,
   });
 
+  const seenStatuses = useMemo(
+    () =>
+      (data?.result ?? [])
+        .map((task) => task.status)
+        .filter((status): status is string => status !== null && status !== ''),
+    [data],
+  );
+
+  useEffect(() => {
+    recordSeenStatuses(seenStatuses);
+  }, [seenStatuses, recordSeenStatuses]);
+
   function handleViewChange(next: TasksView) {
     saveTasksView(projectId, next);
     setView(next);
@@ -112,9 +142,11 @@ export function TaskListView({ projectId }: TaskListViewProps) {
       {/* Toolbar: status filter + new task button + view toggle */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <StatusPillRow
-          statuses={TASK_FILTER_STATUSES}
+          statuses={statusOptions}
           selected={selectedStatuses}
+          allSelected={allSelected}
           onToggle={toggleStatus}
+          onSelectAll={selectAll}
         />
         <div className="flex items-center gap-2 shrink-0">
           <TasksViewToggle view={view} onViewChange={handleViewChange} />
