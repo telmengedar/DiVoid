@@ -54,7 +54,7 @@ public class Startup
     /// method used to configure mvc
     /// </summary>
     /// <param name="options">options to modify</param>
-    protected virtual void ConfigureMvc(MvcOptions options)
+    void ConfigureMvc(MvcOptions options)
     {
         options.InputFormatters.Insert(0, new JsonInputFormatter());
         options.OutputFormatters.Insert(0, new JsonOutputFormatter());
@@ -62,19 +62,10 @@ public class Startup
     }
 
     /// <summary>
-    /// allows for configuration of mvc core builder
-    /// </summary>
-    /// <param name="coreBuilder">builder used to configure</param>
-    protected virtual void ConfigureMvc(IMvcCoreBuilder coreBuilder)
-    {
-
-    }
-
-    /// <summary>
     /// configures services known to web api
     /// </summary>
     /// <param name="services">service collection to add services to</param>
-    public virtual void ConfigureServices(IServiceCollection services)
+    public void ConfigureServices(IServiceCollection services)
     {
         services.AddErrorHandlers();
         // Override the built-in PropertyNotFoundHandler (which maps to 404) and add
@@ -100,7 +91,7 @@ public class Startup
             options.AddProvider(new JsonLoggerProvider());
         });
 
-        ConfigureMvc(services.ConfigureMvc(ConfigureMvc));
+        services.ConfigureMvc(ConfigureMvc);
         services.AddControllers(o =>
         {
             o.ModelBinderProviders.Insert(0, new ArrayParameterBinderProvider());
@@ -270,7 +261,7 @@ public class Startup
     /// </summary>
     /// <param name="app">app to add middlewares to</param>
     /// <param name="env">environment information</param>
-    public virtual void Configure(IApplicationBuilder app, IWebHostEnvironment env)
+    public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
     {
         app.UseRouting();
         app.UseMiddleware<ErrorHandlerMiddleware>();
