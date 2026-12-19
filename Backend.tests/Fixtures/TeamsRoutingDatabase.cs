@@ -66,9 +66,7 @@ public sealed class TeamsRoutingDatabase : IDisposable {
             connectionString = new NpgsqlConnectionStringBuilder(supplied) { SearchPath = schema, ApplicationName = schema }.ConnectionString;
             entities = new EntityManager(ClientFactory.Create(() => new NpgsqlConnection(connectionString), new PostgreInfo(), true));
         } else {
-            string directory = Path.GetFullPath("../../../../.claude/tmp/teams-routing", AppContext.BaseDirectory);
-            Directory.CreateDirectory(directory);
-            sqlitePath = Path.Combine(directory, "messages-" + Guid.NewGuid().ToString("N") + ".db3");
+            sqlitePath = Path.Combine(Path.GetTempPath(), "teams-routing-messages-" + Guid.NewGuid().ToString("N") + ".db3");
             connectionString = new SqliteConnectionStringBuilder { DataSource = sqlitePath }.ConnectionString;
             entities = new EntityManager(ClientFactory.Create(() => {
                 SqliteConnection connection = new(connectionString);
@@ -173,7 +171,10 @@ public sealed class TeamsRoutingDatabase : IDisposable {
         } else {
             using SqliteConnection pool = new(connectionString);
             SqliteConnection.ClearPool(pool);
-            File.Delete(sqlitePath!);
+            try {
+                File.Delete(sqlitePath!);
+            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            }
         }
     }
 }
