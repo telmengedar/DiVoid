@@ -5,6 +5,7 @@ namespace Backend.Services.Teams;
 /// <param name="logger">The worker failure logger.</param>
 public sealed class TeamsAttachmentCaptureWorker(IServiceScopeFactory scopes, ILogger<TeamsAttachmentCaptureWorker> logger) : BackgroundService {
     static readonly SemaphoreSlim wake = new(0, 1);
+    long reconcileCursor;
 
     /// <summary>Wakes the reader after an observation transaction has committed.</summary>
     internal static void Wake() {
@@ -25,6 +26,7 @@ public sealed class TeamsAttachmentCaptureWorker(IServiceScopeFactory scopes, IL
                 stage = "reconcile";
                 await captures.ReconcileAsync(stoppingToken);
                 stage = "cleanup";
+                reconcileCursor = await teams.ReconcileDeletedMessagesAsync(reconcileCursor);
                 await scope.ServiceProvider.GetRequiredService<TeamsMessageService>().CleanupAttachmentsAsync();
                 stage = "capture";
                 if (await captures.CaptureNextAsync(stoppingToken)) continue;

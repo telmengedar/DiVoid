@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Backend.Models.Messages;
 using Backend.Services.Messages;
+using Backend.Services.Teams;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -97,6 +98,18 @@ public sealed class TeamsRoutingFixture : IDisposable {
     /// <returns>The safe diagnostic response.</returns>
     public Task<HttpResponseMessage> Diagnose(long messageId, long? userId = null) =>
         Host.Send(HttpMethod.Post, Rest.Path("api/messages", messageId, "reply", "diagnosis"), UserToken(userId ?? Database.RecipientId));
+
+    /// <summary>Runs one complete reconcile sweep of the deleted-message candidates, as the capture worker does step by step.</summary>
+    /// <returns>The asynchronous sweep.</returns>
+    public async Task ReconcileDeletedMessagesAsync() {
+        using IServiceScope scope = Host.Services.CreateScope();
+        TeamsMessageService teams = scope.ServiceProvider.GetRequiredService<TeamsMessageService>();
+        long cursor = await teams.ReconcileDeletedMessagesAsync(0);
+        for (int steps = 1; cursor != 0; ++steps) {
+            Assert.That(steps, Is.LessThan(100), "the sweep does not return to the start");
+            cursor = await teams.ReconcileDeletedMessagesAsync(cursor);
+        }
+    }
 
     /// <inheritdoc />
     public void Dispose() {

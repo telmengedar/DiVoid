@@ -70,10 +70,13 @@ async def test_teams_unreachable_is_safely_mapped(server, resource):
 @respx.mock
 async def test_list_messages_teams_projection(server):
     teams = {"conversationId": "opaque", "from": {"id": "toni", "name": None}, "mentions": [{"id": "person", "text": "<at>literal</at>"}]}
-    page = {"result": [{"id": 7, "teams": teams}, {"id": 8, "teams": None}], "total": 2, "continue": None}
+    page = {"result": [{"id": 7}, {"id": 8}], "total": 2, "continue": None}
     route = respx.get("http://divoid.test/messages").mock(return_value=httpx.Response(200, json=page))
+    records = respx.get("http://divoid.test/teams/inbox-messages").mock(
+        return_value=httpx.Response(200, json={"result": [{"messageId": 7, "teams": teams}], "total": 1}))
     result = await server._tool_manager.call_tool("divoid_list_messages", {})
     assert route.call_count == 1
-    assert "teams" in route.calls[0].request.url.params.get_list("fields")
-    assert result == page
-    assert len(respx.calls) == 1
+    assert records.call_count == 1
+    assert "teams" not in route.calls[0].request.url.params.get_list("fields")
+    assert result == {"result": [{"id": 7, "replyTransport": "teams", "teams": teams}, {"id": 8}], "total": 2, "continue": None}
+    assert len(respx.calls) == 2

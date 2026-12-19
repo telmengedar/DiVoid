@@ -189,6 +189,7 @@ public class TeamsAuthorDisplayNameTests {
         using HttpResponseMessage consumed = await fixture.Host.Http.Delete<HttpResponseMessage>(Rest.Path(TestSetup.BaseUrl, "api", "messages", id), Options(fixture.UserToken(database.RecipientId)));
         Assert.That(consumed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(await Count<Message>(database), Is.Zero);
+        await fixture.ReconcileDeletedMessagesAsync();
         TeamsMessageOrigin retained = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
         Assert.That(retained.ConsumedAt, Is.Not.Null);
         Assert.That(Json.WriteString(retained), Does.Not.Contain(label).And.Not.Contain("externalAuthorDisplayName"));

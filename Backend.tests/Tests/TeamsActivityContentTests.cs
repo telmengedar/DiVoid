@@ -85,9 +85,10 @@ public class TeamsActivityContentTests {
         Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         using HttpResponseMessage deleted = await fixture.Host.Send(HttpMethod.Delete, Rest.Path("api/messages", inbox.Id), fixture.UserToken(database.RecipientId));
         Assert.That(deleted.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        await fixture.ReconcileDeletedMessagesAsync();
+        Assert.That((await Read(fixture, inbox.Id)).Attachments.Single().ContentType, Is.EqualTo("image/*"));
         TeamsActivityObservation retained = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
         Assert.That(retained.ExpiresAt - retained.ConsumedAt, Is.EqualTo(30 * 24 * 60 * 60));
-        Assert.That((await Read(fixture, inbox.Id)).Attachments.Single().ContentType, Is.EqualTo("image/*"));
         await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ExpiresAt == 1L).Where(row => row.MessageId == inbox.Id).ExecuteAsync();
         await database.Entities.Update<TeamsMessageOrigin>().Set(row => row.ExpiresAt == 1L).Where(row => row.MessageId == inbox.Id).ExecuteAsync();
         using HttpResponseMessage expired = await Get(fixture, inbox.Id);
@@ -189,7 +190,10 @@ public class TeamsActivityContentTests {
         Message inbox = await database.Entities.Load<Message>().ExecuteEntityAsync();
         using HttpResponseMessage deleted = await fixture.Host.Send(HttpMethod.Delete, Rest.Path("api/messages", inbox.Id), fixture.UserToken(database.RecipientId));
         Assert.That(deleted.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        await fixture.ReconcileDeletedMessagesAsync();
+        await Read(fixture, inbox.Id);
         TeamsActivityObservation before = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
+        Assert.That(before.ExpiresAt, Is.Not.Null);
         await database.SetBindingAsync(database.BindingId, database.RecipientId, database.OtherId, "rebound");
         await Post(fixture, wire);
         TeamsActivityDetails read = await Read(fixture, inbox.Id);

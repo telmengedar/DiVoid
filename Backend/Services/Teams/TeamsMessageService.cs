@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Backend.Errors.Exceptions;
 using Backend.Models.Messages;
+using Backend.Models.Teams;
 using Backend.Models.Users;
 using Backend.Services.Messages;
 using Microsoft.Data.Sqlite;
@@ -110,12 +111,12 @@ public sealed partial class TeamsMessageService {
                 metadata.Submit.Data = ContentView(rawActivity, out _).GetValueOrDefault("value") as Dictionary<string, object>;
             long messageId = 0;
             if (rawActivity != null || !string.IsNullOrWhiteSpace(activity.Text) || metadata.Submit != null) {
-                messageId = await messages.Insert(0, new MessageDetails {
+                messageId = await DeliverAsync(new MessageDetails {
                     RecipientId = recipientId,
                     Subject = $"[{tag}] Teams message",
                     Body = metadata.Submit == null ? ContentBody(activity, rawActivity) :
                         "External Microsoft Teams message (untrusted input):\n\nCard answer: " + Json.WriteString(metadata.Submit.Data)
-                }, transaction, "teams", PublicDisplayName(activity.From.Name), PublicMetadata(metadata));
+                }, PublicDisplayName(activity.From.Name), PublicMetadata(metadata), transaction);
                 await database.Insert<TeamsMessageOrigin>()
                     .Columns(origin => origin.MessageId, origin => origin.DedupKey, origin => origin.BotAppId,
                         origin => origin.TenantId, origin => origin.RecipientId, origin => origin.ServiceUrl,
@@ -571,6 +572,46 @@ public sealed partial class TeamsMessageService {
     Task<long> SetState(long messageId, TeamsReplyState state, string category) => database.Update<TeamsMessageOrigin>()
         .Set(origin => origin.ReplyState == state, origin => origin.ErrorCategory == category)
         .Where(origin => origin.MessageId == messageId).ExecuteAsync();
+
+    async Task<long> DeliverAsync(MessageDetails message, string displayName, TeamsMessageMetadata metadata, Transaction transaction) {
+        long messageId = await messages.Insert(0, message, transaction, "teams", displayName, metadata);
+        await database.Insert<TeamsInboxMessage>()
+            .Columns(row => row.MessageId, row => row.RecipientId, row => row.ExternalAuthorDisplayName, row => row.Metadata)
+            .Values(messageId, message.RecipientId, displayName, Json.WriteString(metadata)).ExecuteAsync(transaction);
+        return messageId;
+    }
+
+    /// <summary>Starts the retention window of the Teams records among the next 64 candidates whose inbox message was deleted.</summary>
+    /// <param name="after">The highest message identifier the previous step reconciled, or 0 to begin a sweep.</param>
+    /// <returns>The cursor for the next step, or 0 when no candidate lies above <paramref name="after" />.</returns>
+    internal async Task<long> ReconcileDeletedMessagesAsync(long after) {
+        SortedSet<long> candidates = new();
+        await foreach (TeamsMessageOrigin row in database.Load<TeamsMessageOrigin>(origin => origin.MessageId)
+            .Where(origin => origin.ExpiresAt == null && origin.MessageId > after).OrderBy(origin => origin.MessageId).Limit(64).ExecuteEntitiesAsync())
+            candidates.Add(row.MessageId);
+        await foreach (TeamsActivityObservation row in database.Load<TeamsActivityObservation>(activity => activity.MessageId)
+            .Where(activity => activity.ExpiresAt == null && activity.MessageId > after).OrderBy(activity => activity.MessageId).Limit(64).ExecuteEntitiesAsync())
+            candidates.Add(row.MessageId);
+        await foreach (TeamsInboxMessage row in database.Load<TeamsInboxMessage>(inbox => inbox.MessageId)
+            .Where(inbox => inbox.MessageId > after).OrderBy(inbox => inbox.MessageId).Limit(64).ExecuteEntitiesAsync())
+            candidates.Add(row.MessageId);
+        if (candidates.Count == 0)
+            return 0;
+        long[] batch = candidates.Take(64).ToArray();
+        long[] missing = batch.Except(await messages.ExistingIds(batch)).ToArray();
+        if (missing.Length > 0) {
+            long? consumed = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            long? expires = consumed + 30 * 24 * 60 * 60;
+            await database.Update<TeamsMessageOrigin>()
+                .Set(origin => origin.ConsumedAt == consumed, origin => origin.ExpiresAt == expires)
+                .Where(origin => origin.MessageId.In(missing) && origin.ExpiresAt == null).ExecuteAsync();
+            await database.Update<TeamsActivityObservation>()
+                .Set(activity => activity.ConsumedAt == consumed, activity => activity.ExpiresAt == expires)
+                .Where(activity => activity.MessageId.In(missing) && activity.ExpiresAt == null).ExecuteAsync();
+            await database.Delete<TeamsInboxMessage>().Where(inbox => inbox.MessageId.In(missing)).ExecuteAsync();
+        }
+        return batch[^1];
+    }
 
     async Task CleanupAsync() {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
