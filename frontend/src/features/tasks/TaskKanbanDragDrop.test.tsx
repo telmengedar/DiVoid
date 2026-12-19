@@ -628,3 +628,102 @@ describe('Test 13 — Fix C: pointerWithin returns null in column gap', () => {
     expect(ccResult[0].id).toMatch(/^(open|in-progress)$/);
   });
 });
+
+describe('Off-list statuses on the board', () => {
+  const offListFixtures: Page<NodeDetails> = {
+    result: [
+      { id: 30, type: 'task', name: 'Fix login', status: 'open' },
+      { id: 33, type: 'task', name: 'Wait for review', status: 'blocked' },
+      { id: 34, type: 'task', name: 'Untriaged', status: null },
+    ],
+    total: 3,
+  };
+
+  function serveOffListTasks() {
+    server.use(
+      http.get(`${BASE_URL}/nodes`, ({ request }) => {
+        const url = new URL(request.url);
+        if (url.searchParams.get('linkedto') && url.searchParams.get('name') === 'Tasks') {
+          return HttpResponse.json(tasksGroupFixture);
+        }
+        if (url.searchParams.get('path')) return HttpResponse.json(offListFixtures);
+        return HttpResponse.json(emptyPage);
+      }),
+    );
+  }
+
+  it('TaskKanbanBoard patches status when a card is dropped on an off-list column', async () => {
+    serveOffListTasks();
+    sessionStorage.setItem('divoid.tasks.view.20', 'board');
+
+    const { container } = renderWithProviders(<TaskListView projectId={20} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="kanban-card-30"]')).toBeInTheDocument();
+    });
+
+    const blockedColumn = container.querySelector('[data-testid="kanban-column-blocked"]') as HTMLElement;
+    expect(blockedColumn).toContainElement(
+      container.querySelector('[data-testid="kanban-card-33"]') as HTMLElement,
+    );
+    const restoreTarget = mockElementRect(blockedColumn, {
+      left: 320, right: 620, top: 0, bottom: 200, width: 300, height: 200, x: 320, y: 0,
+    });
+    const sourceCard = container.querySelector('[data-testid="kanban-card-30"]') as HTMLElement;
+    const restoreCard = mockElementRect(sourceCard, {
+      left: 10, right: 200, top: 50, bottom: 90, width: 190, height: 40, x: 10, y: 50,
+    });
+
+    try {
+      await simulatePointerDrag(sourceCard, { x: 50, y: 70 }, { x: 450, y: 100 });
+
+      await waitFor(() => {
+        expect(capturedPatchCalls).toHaveLength(1);
+      }, { timeout: 2000 });
+      expect(capturedPatchCalls[0]).toEqual({
+        id: 30,
+        body: [{ op: 'replace', path: '/status', value: 'blocked' }],
+      });
+    } finally {
+      restoreTarget();
+      restoreCard();
+    }
+  });
+
+  it('TaskKanbanBoard rejects a drop on the no-status column', async () => {
+    serveOffListTasks();
+    sessionStorage.setItem('divoid.tasks.view.20', 'board');
+
+    const { container } = renderWithProviders(<TaskListView projectId={20} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="kanban-card-30"]')).toBeInTheDocument();
+    });
+
+    const noStatusColumn = container.querySelector('[data-testid="kanban-no-status-column"]') as HTMLElement;
+    expect(noStatusColumn).toContainElement(
+      container.querySelector('[data-testid="kanban-card-34"]') as HTMLElement,
+    );
+    const restoreTarget = mockElementRect(noStatusColumn, {
+      left: 320, right: 620, top: 0, bottom: 200, width: 300, height: 200, x: 320, y: 0,
+    });
+    const sourceCard = container.querySelector('[data-testid="kanban-card-30"]') as HTMLElement;
+    const restoreCard = mockElementRect(sourceCard, {
+      left: 10, right: 200, top: 50, bottom: 90, width: 190, height: 40, x: 10, y: 50,
+    });
+
+    try {
+      await simulatePointerDrag(sourceCard, { x: 50, y: 70 }, { x: 450, y: 100 });
+
+      await waitFor(() => {
+        expect(toastWarningMock).toHaveBeenCalledWith(
+          expect.stringContaining('Drop missed a column'),
+        );
+      }, { timeout: 2000 });
+      expect(capturedPatchCalls).toHaveLength(0);
+    } finally {
+      restoreTarget();
+      restoreCard();
+    }
+  });
+});
