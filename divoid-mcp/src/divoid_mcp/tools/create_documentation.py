@@ -14,7 +14,7 @@ A body is always required for documentation, supplied via `content` or `path`
 (no 'new' escape). FastMCP exposes both as plain {"type": "string"} parameters
 without minLength, oneOf, or required enforcement — the invariant guard is the
 sole enforcement layer (catches both missing and whitespace-only content per
-DiVoid #493 §4; `path` failures are resolved by the shared `_content` helper).
+DiVoid's conventions; `path` failures are resolved by the shared `_content` helper).
 
 Partial failure semantics (per architecture §6.3): if step 2 succeeds but step 3, 4
 or 5 fails, the server does NOT roll back. It returns an MCP error naming the surviving
@@ -31,7 +31,7 @@ from typing import Any
 import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
-from ..config import DivoidConfig
+from ..config import ENV_DOCS_GROUP, DivoidConfig
 from ..errors import InvariantViolation, make_error_content, map_http_error, map_unreachable
 from ._content import PATH_DESCRIPTION_CLAUSE, guard_exclusive, resolve_body
 from ._groups import resolve_group
@@ -45,15 +45,15 @@ Create a documentation node atomically: creates the node, sets its content, link
 to the project's Docs group, and sets substance when given — all in one call. Use this \
 for design docs, \
 architectural notes, gotchas, tutorials, anti-patterns, closure notes — anything that \
-is reusable knowledge per DiVoid #190 Rule 2. A body is always required, from either \
-`content` or `path` (there is no 'new' escape for documentation per #493 §4 — do not \
+is reusable knowledge. A body is always required, from either \
+`content` or `path` (there is no 'new' escape for documentation per DiVoid's conventions — do not \
 create a documentation node until you have the document). """ + PATH_DESCRIPTION_CLAUSE + """ \
 Documentation nodes have no status field, but DO carry refinement — e.g. 'draft' or \
 'proposal' to mark a document's own maturity, independent of any workflow position. \
 The Docs group is \
 resolved from project_id by walking the graph; alternatively supply docs_group_id \
-directly if you already know it (e.g. DiVoid Docs = 7). When project_id is given and \
-root_node_id is omitted, root_node_id defaults to project_id (DiVoid #6857 v1.2 — the \
+directly if you already know it. When project_id is given and \
+root_node_id is omitted, root_node_id defaults to project_id (the \
 node's structural home, not the group link) so the doc is not left null-rooted; pass \
 root_node_id explicitly to override. The response reports the resulting rootNodeId so \
 a caller can confirm it landed. substance is an \
@@ -92,14 +92,14 @@ def _check_invariants(
             "no_link_target",
             "Either project_id or docs_group_id is required. "
             "Provide project_id to resolve the Docs group automatically, "
-            "or provide docs_group_id directly (e.g. DiVoid Docs = 7).",
+            "or provide docs_group_id directly.",
         )
 
     guard_exclusive(content, path)
     if path is None and (not content or not content.strip()):
         raise InvariantViolation(
             "content_whitespace_only",
-            "Documentation content must be non-empty and non-whitespace (per #493 §4). "
+            "Documentation content must be non-empty and non-whitespace (per DiVoid's conventions). "
             "A documentation node with no meaningful content is structurally invalid. "
             "Do not create the node until you have the document. Provide it inline via "
             "'content' or from a file via 'path'.",
@@ -113,7 +113,7 @@ async def _resolve_docs_group(project_id: int, config: DivoidConfig) -> tuple[in
     Thin wrapper around the shared `resolve_group` helper so external callers
     (smoke tests) that import this name directly keep working after the refactor.
     """
-    return await resolve_group(project_id, "Docs", config)
+    return await resolve_group(project_id, config.docs_group_name, ENV_DOCS_GROUP, config)
 
 
 def register(mcp_server: fastmcp.FastMCP) -> None:
@@ -141,7 +141,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             name: Search-friendly title (required).
                   Include keywords a future agent would query for.
             content: The document body as a string. Exactly one of `content` or
-                     `path` is required (per DiVoid #493 §4 a content-empty
+                     `path` is required (per DiVoid's conventions a content-empty
                      documentation node is structurally invalid). Do not create
                      the node until you have the content ready. The invariant
                      guard is the sole enforcement layer (FastMCP exposes content
@@ -161,7 +161,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                         omitted — this is what keeps a doc from landing null-rooted
                         just because only project_id was passed.
             docs_group_id: Direct id of the Docs group node. Use when you already
-                           know it (e.g. DiVoid Docs = 7). Mutually exclusive with
+                           know it. Mutually exclusive with
                            project_id.
             extra_links: Additional node ids to link the documentation to (e.g. the
                          task it was produced for, related siblings, the project
@@ -178,7 +178,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                         once ready for review. Open vocabulary, passed through verbatim
                         with no validation and no default. Unset means unclassified,
                         not any particular maturity level.
-            root_node_id: The documentation node's structural home (DiVoid #6857 v1.2) —
+            root_node_id: The documentation node's structural home —
                           the scalar that answers "list(type=documentation, root_node_id=P)"
                           / scoped-search queries, distinct from the Docs-group LINK above
                           (both are set; they are not the same thing). Soft pointer — no
@@ -191,7 +191,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                           explicitly in that case if you want the doc rooted. Omitting both
                           project_id and root_node_id leaves the doc ungrouped
                           (rootNodeId=null), which is a first-class-correct answer for a
-                          genuinely cross-project or homeless doc (#6857 v1.6.2), not an
+                          genuinely cross-project or homeless doc, not an
                           error state.
             substance: Optional client-written condensed form of the content —
                        the facts an agent needs without the prose the content

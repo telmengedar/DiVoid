@@ -8,7 +8,9 @@ under a project share this helper. Extracting it here avoids the 95%-identical
 Usage:
     from ._groups import resolve_group
 
-    group_id, err = await resolve_group(project_id, "Tasks", config)
+    group_id, err = await resolve_group(
+        project_id, config.tasks_group_name, ENV_TASKS_GROUP, config
+    )
     if err is not None:
         # err is a human-readable string starting with a stable error code token
         return {"isError": True, "content": make_error_content("group_not_found", err)}
@@ -34,10 +36,13 @@ logger = logging.getLogger(__name__)
 async def resolve_group(
     project_id: int,
     group_name: str,
+    setting: str,
     config: "DivoidConfig",
 ) -> tuple[int | None, str | None]:
     """
-    Resolve a named structural group under a project by walking the graph.
+    Resolve a named structural group under a project by walking the graph. `group_name` is
+    the configured name and `setting` the environment variable that overrides it; failure
+    messages name both.
 
     Uses the path query:
         GET /nodes?path=[id:<project_id>]/[name:<group_name>]
@@ -81,7 +86,7 @@ async def resolve_group(
             f"group_not_found: No '{group_name}' group found for project #{project_id}. "
             f"Walk the project's adjacency to confirm the group exists "
             f"(GET /api/nodes?linkedto={project_id}). If no '{group_name}' group exists, "
-            f"create one per DiVoid #493 §2."
+            f"create one, or set {setting} to the name your instance uses."
         )
         logger.info("resolve_group project_id=%d group=%r: zero matches", project_id, group_name)
         return None, msg
@@ -91,7 +96,8 @@ async def resolve_group(
         msg = (
             f"group_not_found: Path query returned {len(nodes)} matches for "
             f"[id:{project_id}]/[name:{group_name}] — expected exactly 1. ids={ids}. "
-            "This indicates duplicate group structure; fix manually."
+            f"This indicates duplicate group structure; fix manually, or set {setting} to "
+            "a name that matches exactly one group."
         )
         logger.warning(
             "resolve_group project_id=%d group=%r: multiple matches ids=%s",

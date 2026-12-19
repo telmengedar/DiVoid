@@ -29,7 +29,7 @@ PATH_DESCRIPTION_CLAUSE = """\
 Provide `path` instead of `content` to upload the body from a local file rather \
 than retyping it through the model -- this is a fidelity fix, not a token-cost one: \
 re-emitting a large body risks silent transcription drift (a dropped table row, a \
-normalised dash) that produces a node that looks right and is not (DiVoid #9876). \
+normalised dash) that produces a node that looks right and is not. \
 Mutually exclusive with `content`; giving both is rejected \
 as content_path_conflict before any HTTP call. This tool DOES accept a file \
 body -- a refusal names which of two grounds stopped THIS path from being used, \
@@ -107,8 +107,7 @@ def resolve_body(
             "content": make_error_content(
                 "file_empty",
                 f"{path!r} read as zero bytes. Refusing to upload: an empty body "
-                "would replace the node's existing content with nothing "
-                "(DiVoid #7878 recorded exactly this incident on node #7872).",
+                "would replace the node's existing content with nothing.",
             ),
         }
 

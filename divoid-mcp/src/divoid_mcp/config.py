@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final, NoReturn
 
@@ -22,6 +22,11 @@ logger = logging.getLogger(__name__)
 
 ENV_URL: Final[str] = "DIVOID_MCP_URL"
 ENV_API_KEY: Final[str] = "DIVOID_MCP_API_KEY"
+ENV_TASKS_GROUP: Final[str] = "DIVOID_MCP_TASKS_GROUP"
+ENV_DOCS_GROUP: Final[str] = "DIVOID_MCP_DOCS_GROUP"
+
+DEFAULT_TASKS_GROUP: Final[str] = "Tasks"
+DEFAULT_DOCS_GROUP: Final[str] = "Docs"
 
 LEGACY_SECRET_FILE_PATH = Path.home() / ".claude" / "secrets" / ".divoid-online"
 
@@ -56,11 +61,14 @@ _EMPTY_VALUE_MSG: Final[str] = (
 
 @dataclass(frozen=True)
 class DivoidConfig:
-    """Frozen container for the resolved DiVoid base URL, api key, and credential source."""
+    """Frozen container for the resolved DiVoid base URL, api key, credential source, and the
+    names of the structural groups the composite tools resolve under a project."""
 
     base_url: str
     api_key: str
     source: str
+    tasks_group_name: str = DEFAULT_TASKS_GROUP
+    docs_group_name: str = DEFAULT_DOCS_GROUP
 
 
 def load_secret(
@@ -76,10 +84,13 @@ def load_secret(
         env = os.environ
 
     env_selected = bool(env.get(ENV_URL, "").strip()) or bool(env.get(ENV_API_KEY, "").strip())
-    if env_selected:
-        return _from_env(env, path)
+    credentials = _from_env(env, path) if env_selected else _from_fallback_file(path)
 
-    return _from_fallback_file(path)
+    return replace(
+        credentials,
+        tasks_group_name=env.get(ENV_TASKS_GROUP, "").strip() or DEFAULT_TASKS_GROUP,
+        docs_group_name=env.get(ENV_DOCS_GROUP, "").strip() or DEFAULT_DOCS_GROUP,
+    )
 
 
 def _from_env(env: "os._Environ[str] | dict[str, str]", path: Path) -> DivoidConfig:
