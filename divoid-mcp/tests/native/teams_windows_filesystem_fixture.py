@@ -27,7 +27,7 @@ _ARTIFACT_FILES = (
     "tests/native/teams_windows_filesystem_fixture.py",
     "src/divoid_mcp/errors.py",
     "src/divoid_mcp/paths.py",
-    "src/divoid_mcp/teams_filesystem.py",
+    "src/divoid_mcp/contained_files.py",
     "src/divoid_mcp/config.py",
     "src/divoid_mcp/inbox_event_error.py",
     "src/divoid_mcp/inbox_sse.py",
@@ -124,8 +124,7 @@ class PrimitiveCases(unittest.TestCase):
         self.assertFalse(self.root.exists())
 
     def parent(self, name="parent/output.bin", create=False):
-        return filesystem.WindowsParent(str(self.root / name), paths.roots(), paths.gate,
-                                        create=create)
+        return filesystem.WindowsParent(str(self.root / name), create=create)
 
     def test_native_abi_and_volume(self):
         pointer = ct.sizeof(ct.c_void_p)
@@ -518,7 +517,7 @@ class DownloadCases(unittest.IsolatedAsyncioTestCase):
         source = self.allowed / "source.bin"
         payload = b"\x00\xffsource binary" * 1000
         source.write_bytes(payload)
-        with filesystem.open_source(str(source), paths.roots(), paths.gate) as stream:
+        with filesystem.open_source(str(source)) as (stream, _):
             before = filesystem.fingerprint(stream)
             first = hashlib.sha256(stream.read()).hexdigest()
             stream.seek(0)
@@ -672,7 +671,7 @@ def main() -> int:
         print(json.dumps({"result": "UNVERIFIED", "reason": "pinned_artifact_load_failed",
                           "exception_type": type(error).__name__}))
         return 2
-    paths, filesystem = loaded["paths"], loaded["teams_filesystem"]
+    paths, filesystem = loaded["paths"], loaded["contained_files"]
     downloads, http_client, configuration = (loaded["tools.teams_download_attachment"],
                                              loaded["http_client"], loaded["config"])
     print(json.dumps({"os": platform.system(), "release": platform.release(),

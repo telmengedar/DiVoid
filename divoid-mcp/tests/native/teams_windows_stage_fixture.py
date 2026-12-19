@@ -18,7 +18,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 _REQUIRED_MODULES = (
-    "errors", "paths", "teams_filesystem", "config", "http_client",
+    "errors", "paths", "contained_files", "config", "http_client",
     "tools.teams_stage_file", "tools.teams_send", "tools.message_reply",
 )
 
@@ -31,7 +31,7 @@ def install_stage_cases(loaded: dict[str, ModuleType], scratch: Path) -> type[un
     for name in _REQUIRED_MODULES:
         if name not in loaded:
             raise ValueError("Pinned staging module is missing.")
-    filesystem = loaded["teams_filesystem"]
+    filesystem = loaded["contained_files"]
     if not callable(getattr(filesystem, "open_source", None)) or not callable(getattr(filesystem, "fingerprint", None)):
         raise ValueError("Pinned staging filesystem interface is incomplete.")
     paths = loaded["paths"]
@@ -121,10 +121,10 @@ def install_stage_cases(loaded: dict[str, ModuleType], scratch: Path) -> type[un
             fingerprints = []
 
             @contextmanager
-            def observed_open(path, roots, gate):
-                with original_open(path, roots, gate) as stream:
+            def observed_open(path):
+                with original_open(path) as (stream, source):
                     opened.append(stream)
-                    yield stream
+                    yield stream, source
 
             def observed_fingerprint(stream):
                 fingerprints.append(stream)

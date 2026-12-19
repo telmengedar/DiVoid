@@ -128,25 +128,25 @@ async def test_unqualified_platform_is_explicit_and_never_opens_source(server, t
 @respx.mock
 async def test_shared_source_is_opened_once_and_all_fingerprints_use_same_stream(server, tmp_path, monkeypatch):
     from contextlib import contextmanager
-    from divoid_mcp import teams_filesystem
+    from divoid_mcp import contained_files
     source = tmp_path / "file.md"; source.write_bytes(b"exact\x00\xff")
-    original_open = teams_filesystem.open_source
-    original_fingerprint = teams_filesystem.fingerprint
+    original_open = contained_files.open_source
+    original_fingerprint = contained_files.fingerprint
     streams = []
     fingerprints = []
 
     @contextmanager
-    def observed_open(path, roots, gate):
-        with original_open(path, roots, gate) as stream:
+    def observed_open(path):
+        with original_open(path) as (stream, source):
             streams.append(stream)
-            yield stream
+            yield stream, source
 
     def observed_fingerprint(stream):
         fingerprints.append(stream)
         return original_fingerprint(stream)
 
-    monkeypatch.setattr(teams_filesystem, "open_source", observed_open)
-    monkeypatch.setattr(teams_filesystem, "fingerprint", observed_fingerprint)
+    monkeypatch.setattr(contained_files, "open_source", observed_open)
+    monkeypatch.setattr(contained_files, "fingerprint", observed_fingerprint)
     descriptor = {"name": source.name, "contentType": "text/markdown", "size": 7,
                   "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
     respx.put("http://divoid.test/teams/messages/key/file").mock(return_value=httpx.Response(200, json={**descriptor, "stage": "ready"}))
@@ -159,15 +159,15 @@ async def test_shared_source_is_opened_once_and_all_fingerprints_use_same_stream
 
 @respx.mock
 async def test_fingerprint_change_after_server_200_cannot_initiate_send(server, tmp_path, monkeypatch):
-    from divoid_mcp import teams_filesystem
+    from divoid_mcp import contained_files
     source = tmp_path / "file.md"; source.write_bytes(b"first")
-    original = teams_filesystem.fingerprint
+    original = contained_files.fingerprint
     changed = False
 
     def fingerprint(stream):
         return (*original(stream), int(changed))
 
-    monkeypatch.setattr(teams_filesystem, "fingerprint", fingerprint)
+    monkeypatch.setattr(contained_files, "fingerprint", fingerprint)
     key = str(uuid4())
     descriptor = {"name": source.name, "contentType": "text/markdown", "size": 5,
                   "sha256": hashlib.sha256(b"first").hexdigest()}
@@ -190,11 +190,11 @@ async def test_streamed_digest_detects_mutation_even_if_fingerprint_is_bypassed(
     import os
     if mutate and os.name == "nt":
         pytest.skip("Native Windows sharing exclusion is asserted by the offline staging fixture.")
-    from divoid_mcp import teams_filesystem
+    from divoid_mcp import contained_files
     source = tmp_path / "file.md"; source.write_bytes(b"first")
     descriptor = {"name": source.name, "contentType": "text/markdown", "size": 5,
                   "sha256": hashlib.sha256(b"first").hexdigest()}
-    monkeypatch.setattr(teams_filesystem, "fingerprint", lambda stream: (1, 2, 5, 3, 4))
+    monkeypatch.setattr(contained_files, "fingerprint", lambda stream: (1, 2, 5, 3, 4))
     original_stream = http_client._assert_ready().stream
     attempted = False
 
@@ -247,31 +247,24 @@ async def test_response_without_consuming_source_is_not_success(server, tmp_path
     assert result["isError"]
 
 
-async def test_missing_shared_source_dependency_is_explicit_without_open_or_http(server, tmp_path, monkeypatch):
-    from divoid_mcp import teams_filesystem
-    monkeypatch.delattr(teams_filesystem, "open_source", raising=False)
-    result = await stage("teams/messages/key/file", str(tmp_path / "missing.md"), None, None)
-    assert result["isError"] and "file-platform-unavailable" in str(result["content"])
-
-
 @respx.mock
 async def test_concurrent_explicit_uuids_keep_independent_same_handle_streams(server, tmp_path, monkeypatch):
     import asyncio
     from contextlib import contextmanager
-    from divoid_mcp import teams_filesystem
+    from divoid_mcp import contained_files
     source = tmp_path / "file.md"; source.write_bytes(b"same exact file\x00\xff")
-    original_open = teams_filesystem.open_source
+    original_open = contained_files.open_source
     opened = []
     ready = asyncio.Event()
     count = 0
 
     @contextmanager
-    def observed_open(path, roots, gate):
-        with original_open(path, roots, gate) as stream:
+    def observed_open(path):
+        with original_open(path) as (stream, source):
             opened.append(stream)
-            yield stream
+            yield stream, source
 
-    monkeypatch.setattr(teams_filesystem, "open_source", observed_open)
+    monkeypatch.setattr(contained_files, "open_source", observed_open)
     keys = [str(uuid4()), str(uuid4())]
     descriptor = {"name": source.name, "contentType": "text/markdown", "size": source.stat().st_size,
                   "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
@@ -300,19 +293,19 @@ async def test_concurrent_explicit_uuids_keep_independent_same_handle_streams(se
 async def test_cancelled_transport_releases_actual_source_without_send(server, tmp_path, monkeypatch):
     import asyncio
     from contextlib import contextmanager
-    from divoid_mcp import teams_filesystem
+    from divoid_mcp import contained_files
     source = tmp_path / "file.md"; source.write_bytes(b"private cancellation bytes")
-    original_open = teams_filesystem.open_source
+    original_open = contained_files.open_source
     opened = []
     entered = asyncio.Event()
 
     @contextmanager
-    def observed_open(path, roots, gate):
-        with original_open(path, roots, gate) as stream:
+    def observed_open(path):
+        with original_open(path) as (stream, source):
             opened.append(stream)
-            yield stream
+            yield stream, source
 
-    monkeypatch.setattr(teams_filesystem, "open_source", observed_open)
+    monkeypatch.setattr(contained_files, "open_source", observed_open)
     key = str(uuid4())
 
     async def held(request):
@@ -332,3 +325,47 @@ async def test_cancelled_transport_releases_actual_source_without_send(server, t
     assert not any(call.request.method == "POST" for call in respx.calls)
     with source.open("r+b") as writer:
         writer.write(b"released")
+
+
+@respx.mock
+async def test_stage_filename_comes_from_walked_path_not_second_gate(server, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from divoid_mcp import contained_files
+    source = tmp_path / "walked.md"; source.write_bytes(b"walked bytes")
+    other = tmp_path / "swapped-in.md"; other.write_bytes(b"other bytes")
+    original_open = contained_files.open_source
+    original_gate = paths.gate
+    gated = []
+
+    def counting_gate(path):
+        gated.append(path)
+        return original_gate(path)
+
+    @contextmanager
+    def swap_after_open(path):
+        with original_open(path) as (stream, walked):
+            source.unlink()
+            source.symlink_to(other)
+            yield stream, walked
+
+    monkeypatch.setattr(paths, "gate", counting_gate)
+    monkeypatch.setattr(contained_files, "open_source", swap_after_open)
+    descriptor = {"name": "walked.md", "contentType": "text/markdown", "size": 12,
+                  "sha256": hashlib.sha256(b"walked bytes").hexdigest()}
+    respx.put("http://divoid.test/teams/messages/key/file").mock(return_value=httpx.Response(200, json={**descriptor, "stage": "ready"}))
+    result = await stage("teams/messages/key/file", str(source), None, None)
+    assert source.is_symlink()
+    assert result == {"file": descriptor}
+    assert len(gated) == 1
+
+
+@respx.mock
+async def test_stage_filename_comes_from_resolved_path_not_caller_spelling(server, tmp_path):
+    real = tmp_path / "real.md"; real.write_bytes(b"real bytes")
+    link = tmp_path / "link.md"; link.symlink_to(real)
+    descriptor = {"name": "real.md", "contentType": "text/markdown", "size": 10,
+                  "sha256": hashlib.sha256(b"real bytes").hexdigest()}
+    respx.put("http://divoid.test/teams/messages/key/file").mock(return_value=httpx.Response(200, json={**descriptor, "stage": "ready"}))
+    result = await stage("teams/messages/key/file", str(link), None, None)
+    assert link.is_symlink()
+    assert result == {"file": descriptor}

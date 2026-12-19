@@ -9,7 +9,7 @@ import pytest
 import respx
 from mcp.server.fastmcp import FastMCP
 
-from divoid_mcp import http_client, paths, teams_filesystem
+from divoid_mcp import contained_files, http_client, paths
 from divoid_mcp.config import DivoidConfig
 from divoid_mcp.tools import register_tools
 from divoid_mcp.tools.teams_download_attachment import _execute
@@ -175,7 +175,7 @@ async def test_unsupported_secure_filesystem_never_requests_or_changes_files(ser
         delattr(platform, missing)
     else:
         platform.supports_dir_fd = os.supports_dir_fd - {getattr(os, missing)}
-    monkeypatch.setattr(teams_filesystem, "os", platform)
+    monkeypatch.setattr(contained_files, "os", platform)
     route = respx.get(_URL).mock(return_value=response())
     result = await server._tool_manager.call_tool("divoid_teams_download_attachment", {"message_id": 7, "index": 2, "path": str(destination)})
     assert result["isError"]

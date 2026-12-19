@@ -18,7 +18,7 @@ _FILES = (
     "tests/native/teams_windows_filesystem_fixture.py",
     "src/divoid_mcp/errors.py",
     "src/divoid_mcp/paths.py",
-    "src/divoid_mcp/teams_filesystem.py",
+    "src/divoid_mcp/contained_files.py",
     "src/divoid_mcp/config.py",
     "src/divoid_mcp/inbox_event_error.py",
     "src/divoid_mcp/inbox_sse.py",
@@ -42,7 +42,7 @@ def sparse_fixture(tmp_path, missing=None, portable=False, staging=False):
     shadow = tmp_path / "installed/divoid_mcp"
     shadow.mkdir(parents=True)
     (shadow / "__init__.py").write_text('__version__ = "0.23.0"\n', encoding="utf-8")
-    for module in ("errors", "paths", "teams_filesystem"):
+    for module in ("errors", "paths", "contained_files"):
         (shadow / (module + ".py")).write_text(
             'raise AssertionError("installed source must never be used")\n', encoding="utf-8")
     shadow_tools = shadow / "tools"
@@ -126,13 +126,13 @@ def test_sparse_fixture_refuses_missing_pinned_source_without_installed_fallback
 
 
 def test_native_error_report_exposes_only_numeric_error_api_and_calling_frames(monkeypatch, capsys):
-    from divoid_mcp import teams_filesystem
+    from divoid_mcp import contained_files
 
     fixture = runpy.run_path(str(_PACKAGE / _FILES[0]))
     monkeypatch.setattr(ctypes, "get_last_error", lambda: 87, raising=False)
 
     def native_call():
-        teams_filesystem._WindowsApi.check(0, "SetFileInformationByHandle.FileRenameInfo")
+        contained_files._WindowsApi.check(0, "SetFileInformationByHandle.FileRenameInfo")
 
     try:
         native_call()
@@ -174,7 +174,7 @@ def test_native_lock_probe_emits_per_operation_error_codes_without_exception_tex
 
 
 def test_native_rename_uses_source_relative_basename_and_native_class():
-    from divoid_mcp import teams_filesystem as fs
+    from divoid_mcp import contained_files as fs
 
     api = fs._WindowsApi.__new__(fs._WindowsApi)
     observed = {}
@@ -199,7 +199,7 @@ def test_native_rename_uses_source_relative_basename_and_native_class():
 
 
 def test_native_rename_failure_preserves_ntstatus_without_last_error(monkeypatch):
-    from divoid_mcp import teams_filesystem as fs
+    from divoid_mcp import contained_files as fs
 
     api = fs._WindowsApi.__new__(fs._WindowsApi)
     api.nt_set = lambda *arguments: -1073741811
@@ -215,7 +215,7 @@ def test_native_rename_failure_preserves_ntstatus_without_last_error(monkeypatch
 
 @pytest.mark.parametrize("completion", [0, 0xC000000D])
 def test_native_rename_pending_keeps_buffer_and_waits_for_final_status(completion):
-    from divoid_mcp import teams_filesystem as fs
+    from divoid_mcp import contained_files as fs
 
     api = fs._WindowsApi.__new__(fs._WindowsApi)
     pending = {}

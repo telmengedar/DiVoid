@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import mcp.server.fastmcp as fastmcp
 
-from .. import http_client, paths, teams_filesystem
+from .. import contained_files, http_client
 from ..config import DivoidConfig
 from ..errors import InvariantViolation, make_error_content, map_http_error
 
@@ -34,12 +34,12 @@ async def _execute(message_id: int, index: int, path: str, config: DivoidConfig)
         return {"isError": True, "content": make_error_content("divoid_bad_request", "path must be a non-empty string.")}
     target = None
     try:
-        target = teams_filesystem.prepare_destination(path, paths.roots(), paths.gate)
+        target = contained_files.prepare_destination(path)
         with target:
             return await _download(message_id, index, target, config)
     except InvariantViolation as exc:
         return {"isError": True, "content": make_error_content(exc.code, exc.message)}
-    except teams_filesystem.UnsupportedFilesystem:
+    except contained_files.UnsupportedFilesystem:
         if target is not None:
             return {"isError": True, "content": make_error_content("attachment_download_failed", "Attachment download did not complete.")}
         return {"isError": True, "content": make_error_content(
