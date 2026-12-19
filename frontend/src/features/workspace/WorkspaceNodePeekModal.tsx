@@ -9,7 +9,7 @@
  *  - Focus trap and return-focus are Radix defaults.
  *  - ESC is intercepted by Radix and does not reach xyflow's deleteKeyCode.
  *
- * Design: docs/architecture/workspace-modal-preview.md §5.3 / §8.2
+ * Design: DiVoid #1254 §5.3 / §8.2
  * Task: DiVoid node #1253
  */
 

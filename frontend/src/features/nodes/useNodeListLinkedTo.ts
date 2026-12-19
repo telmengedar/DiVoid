@@ -5,7 +5,7 @@
  * all nodes linked to a known anchor node, optionally filtered by type,
  * status, name, etc.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.5
+ * Design: DiVoid #225 §5.5
  * API reference: DiVoid node #8
  */
 

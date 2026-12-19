@@ -6,7 +6,7 @@
  *  - Mode-switch tabs (Workspace / Tasks) — stubs in PR 1
  *  - User avatar dropdown (logout)
  *
- * Design: docs/architecture/frontend-bootstrap.md §9.5
+ * Design: DiVoid #225 §9.5
  */
 
 import { NavLink } from 'react-router-dom';

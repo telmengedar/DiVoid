@@ -15,7 +15,7 @@
  *    after the toast; callers may add their own behaviour).
  *  - Invalidate relevant TanStack Query caches on success so UI auto-updates.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.6
+ * Design: DiVoid #225 §5.6
  * Task: DiVoid node #229
  */
 

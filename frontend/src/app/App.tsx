@@ -11,7 +11,7 @@
  *
  * No business logic here. No data fetching here.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.1
+ * Design: DiVoid #225 §5.1
  * Theme wiring: DiVoid task #247
  */
 

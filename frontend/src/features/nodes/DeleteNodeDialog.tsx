@@ -6,7 +6,7 @@
  *             (caller navigates to /nodes).
  * On error: the mutation hook surfaces a sonner toast; dialog stays open.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.6, §9.3
+ * Design: DiVoid #225 §5.6, §9.3
  * Task: DiVoid node #229
  */
 

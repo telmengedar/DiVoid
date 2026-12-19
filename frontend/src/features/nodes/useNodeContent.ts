@@ -15,7 +15,7 @@
  *  - Dev-mode request logging
  *  - §6.3 silent-refresh-then-redirect 401 chain (no raw auth.signinRedirect())
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.5, §6.3
+ * Design: DiVoid #225 §5.5, §6.3
  */
 
 import { useQuery } from '@tanstack/react-query';

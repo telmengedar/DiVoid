@@ -5,7 +5,7 @@
  * `similarity` field (0–1) indicating relevance. Use when the retrieval
  * context is a plain-language question rather than a known topology.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.5
+ * Design: DiVoid #225 §5.5
  * API reference: DiVoid node #8 and onboarding node #9
  */
 

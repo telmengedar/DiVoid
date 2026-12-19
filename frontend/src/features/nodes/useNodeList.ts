@@ -6,7 +6,7 @@
  * scoped hooks (useNodeListLinkedTo, useNodePath, useNodeSemantic) when
  * the retrieval context is known.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.5
+ * Design: DiVoid #225 §5.5
  */
 
 import { useQuery } from '@tanstack/react-query';

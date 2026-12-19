@@ -14,7 +14,7 @@
  * "the session is conclusively dead" and short-circuit instead of each calling
  * signinRedirect independently (N-query amplification).
  *
- * Design: docs/architecture/frontend-bootstrap.md §9.1, §9.2
+ * Design: DiVoid #225 §9.1, §9.2
  */
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';

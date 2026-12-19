@@ -10,7 +10,7 @@
  * Also accepts a plain text / markdown drag-drop: when the dragged item is
  * "text/plain" or "text/uri-list" we fall back to a file-picker UX hint.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.6, §9.3
+ * Design: DiVoid #225 §5.6, §9.3
  * Task: DiVoid node #229
  */
 

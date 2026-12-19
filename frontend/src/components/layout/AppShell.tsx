@@ -4,7 +4,7 @@
  * Renders the TopNav + a scrollable main content area.
  * Pure composition: no data fetching, no business logic.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.1
+ * Design: DiVoid #225 §5.1
  */
 
 import { type ReactNode } from 'react';

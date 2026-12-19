@@ -7,7 +7,6 @@ namespace Backend.tests.Tests;
 /// <summary>
 /// unit tests for <see cref="EmbeddingInputComposer"/>.
 /// pure function — no database or DI needed.
-/// covers the full decision matrix from §11 Decision 3 of the embeddings-v2 architecture doc.
 /// </summary>
 [TestFixture, Parallelizable, Category("Unit")]
 public class EmbeddingInputComposerTests

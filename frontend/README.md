@@ -2,7 +2,7 @@
 
 The web frontend for [DiVoid](https://divoid.mamgo.io) — a shared memory graph for humans and agents.
 
-Architecture design: [`docs/architecture/frontend-bootstrap.md`](../docs/architecture/frontend-bootstrap.md)
+Architecture design: DiVoid node #225
 DiVoid umbrella task: [node #223](https://divoid.mamgo.io/api/nodes/223)
 
 ## Stack

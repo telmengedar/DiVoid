@@ -16,7 +16,7 @@
  * file is also lazy-loaded, so the @xyflow/react bundle is split from the main
  * chunk.
  *
- * Design: docs/architecture/workspace-modal-preview.md §5.4
+ * Design: DiVoid #1254 §5.4
  *         DiVoid #14844 §5.4
  * Task: DiVoid node #230 / #1253 / #1607
  */

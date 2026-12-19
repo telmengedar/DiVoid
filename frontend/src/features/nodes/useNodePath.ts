@@ -9,7 +9,7 @@
  * 400 errors from path syntax problems carry the backend's column-pointing
  * message; callers should surface them directly to the user (not swallow them).
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.5
+ * Design: DiVoid #225 §5.5
  * API reference: DiVoid node #8 (path grammar)
  */
 

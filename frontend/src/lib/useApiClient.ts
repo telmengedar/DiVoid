@@ -27,7 +27,7 @@
  *   a single redirect. This collapses the N-concurrent-query amplification where
  *   each in-flight TanStack Query independently calls signinRedirect on 401.
  *
- * Design: docs/architecture/frontend-bootstrap.md §5.4
+ * Design: DiVoid #225 §5.4
  * Fixes: DiVoid bug #257 — per-render reconstruction looped.
  *        DiVoid bug #403 — concurrent 401s each called signinRedirect independently.
  */

@@ -14,7 +14,7 @@
  * The view does NOT own: route-param parsing, the back button, or container
  * chrome (padding, max-width). Those belong to the caller.
  *
- * Design: docs/architecture/workspace-modal-preview.md §5.1
+ * Design: DiVoid #1254 §5.1
  * Task: DiVoid node #1253
  * Extracted from: NodeDetailPage.tsx (DiVoid node #229)
  */
