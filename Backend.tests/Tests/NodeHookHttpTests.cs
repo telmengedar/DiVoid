@@ -191,6 +191,35 @@ public class NodeHookHttpTests {
         Assert.That(body, Does.Not.Contain("secret-substance"));
     }
 
+    /// <summary>combined status and name change produces the exact subject and body</summary>
+    [Test]
+    public async Task NodePatch_StatusAndNameChange_MessageIsExact() {
+        await Hook(tag: "exact");
+        await service.Patch(nodeId, [new() { Op = "replace", Path = "/status", Value = "closed" }, new() { Op = "replace", Path = "/name", Value = "renamed" }], ownerId, false, default);
+        Message[] messages = await Messages();
+        Assert.That(messages, Has.Length.EqualTo(1));
+        Assert.Multiple(() => {
+            Assert.That(messages[0].AuthorId, Is.Zero);
+            Assert.That(messages[0].RecipientId, Is.EqualTo(readerId));
+            Assert.That(messages[0].Subject, Is.EqualTo($"[exact] Node #{nodeId} changed"));
+            Assert.That(messages[0].Body, Is.EqualTo($"Node #{nodeId}:\nStatus changed: open → closed\nName changed"));
+            Assert.That(messages[0].CreatedAt, Is.EqualTo(DateTime.UtcNow).Within(TimeSpan.FromMinutes(1)));
+        });
+    }
+
+    /// <summary>deleting a node sends the exact final notice</summary>
+    [Test]
+    public async Task Delete_FinalNotice_MessageIsExact() {
+        await Hook(tag: "gone");
+        await service.Delete(nodeId, ownerId, false);
+        Message[] messages = await Messages();
+        Assert.That(messages, Has.Length.EqualTo(1));
+        Assert.Multiple(() => {
+            Assert.That(messages[0].Subject, Is.EqualTo($"[gone] Node #{nodeId} changed"));
+            Assert.That(messages[0].Body, Is.EqualTo($"Node #{nodeId}:\nNode #{nodeId} deleted"));
+        });
+    }
+
     /// <summary>content writes upload and edit are compact and noop aware</summary>
     [Test]
     public async Task ContentWrites_UploadAndEdit_AreCompactAndNoopAware() {

@@ -1,6 +1,5 @@
 using System.Linq.Expressions;
 using Npgsql;
-using Backend.Models.Messages;
 using Pooshit.Json;
 using Pooshit.Ocelot.Info;
 using Backend.Extensions;
@@ -8,6 +7,7 @@ using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.Query;
 using Backend.Services.Embeddings;
+using Backend.Services.Messages;
 using Backend.Services.NodeChanges;
 using Backend.Services.Organizations;
 using Pooshit.AspNetCore.Services.Data;
@@ -31,6 +31,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     readonly IEmbeddingCapability embeddingCapability = embeddingCapability;
     readonly IEmbeddingProducer embeddingProducer = embeddingProducer;
     readonly NodeChangeFeed feed = feed;
+    readonly NodeHookNotifier hookNotifier = new(database, new MessageService(database));
 
     const int MaxQueries = 10;
 
@@ -1417,68 +1418,15 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     }
 
 
-    static bool CanRead(Node node, User user) => node != null && user != null && user.Enabled &&
-        NodeAuthorization.IsAllowed(node.OwnerId, node.Access, node.OrganizationId, user.Id,
-            !string.IsNullOrEmpty(user.Permissions) && (Json.Read<string[]>(user.Permissions) ?? []).Contains("admin"), user.OrganizationId);
-
-
-    static string StatusText(string status) => status == null ? "(unset)" : status.Length > 128 ? status[..127] + "…" : status;
-
-
-    static List<(NodeHookEvents Kind, string Text)> Changes(Node before, Node after) {
-        List<(NodeHookEvents Kind, string Text)> changes = [];
-        if (after == null) return [(0, $"Node #{before.Id} deleted")];
-        if (before.Status != after.Status) changes.Add((NodeHookEvents.Status, $"Status changed: {StatusText(before.Status)} → {StatusText(after.Status)}"));
-        if (before.Name != after.Name) changes.Add((NodeHookEvents.Metadata, "Name changed"));
-        if (before.TypeId != after.TypeId) changes.Add((NodeHookEvents.Metadata, "Type changed"));
-        if (before.Severity != after.Severity) changes.Add((NodeHookEvents.Metadata, "Severity changed"));
-        if (before.Refinement != after.Refinement) changes.Add((NodeHookEvents.Metadata, "Refinement changed"));
-        if (before.RootNodeId != after.RootNodeId) changes.Add((NodeHookEvents.Metadata, "Root node changed"));
-        if (before.Substance != after.Substance) changes.Add((NodeHookEvents.Metadata, "Substance changed"));
-        if (before.SkipEmbedding != after.SkipEmbedding) changes.Add((NodeHookEvents.Metadata, "Embedding preference changed"));
-        if (before.OwnerId != after.OwnerId) changes.Add((NodeHookEvents.Metadata, "Owner changed"));
-        if (before.OrganizationId != after.OrganizationId) changes.Add((NodeHookEvents.Metadata, "Organization changed"));
-        if (before.Access != after.Access) changes.Add((NodeHookEvents.Metadata, "Access changed"));
-        if (before.X != after.X || before.Y != after.Y) changes.Add((NodeHookEvents.Metadata, "Position changed"));
-        if (before.ContentType != after.ContentType || !(before.Content ?? []).SequenceEqual(after.Content ?? []) ||
-            (before.Content == null) != (after.Content == null)) changes.Add((NodeHookEvents.Content, "Content changed"));
-        return changes;
-    }
-
-
     async Task Notify(Transaction transaction, List<NodeChangeDelta> deltas, Node before, Node after, string edgeChange = null) {
         NodeHookEvents events = before == null || after == null ? NodeHookEvents.All :
-            Changes(before, after).Aggregate((NodeHookEvents)0, (mask, change) => mask | change.Kind);
+            NodeHookNotifier.Changes(before, after).Aggregate((NodeHookEvents)0, (mask, change) => mask | change.Kind);
         if (edgeChange != null)
             events |= NodeHookEvents.Links;
         if (events != 0)
             deltas.Add(new NodeChangeDelta(await FeedFact(transaction, before), await FeedFact(transaction, after), events));
         if (before == null) return;
-        List<(NodeHookEvents Kind, string Text)> changes = Changes(before, after);
-        if (edgeChange != null) changes.Add((NodeHookEvents.Links, edgeChange));
-        if (changes.Count == 0) return;
-        NodeHookEvents kinds = changes.Aggregate((NodeHookEvents)0, (mask, change) => mask | change.Kind);
-        bool endsSubscription = after == null || before.OwnerId != after.OwnerId || before.Access != after.Access || before.OrganizationId != after.OrganizationId;
-        NodeHookEvents selection = endsSubscription ? NodeHookEvents.All : kinds;
-        long nodeId = before.Id;
-        List<NodeHook> hooks = [];
-        await foreach (NodeHook hook in database.Load<NodeHook>().Where(h => h.NodeId == nodeId && (h.Events & selection) != 0).ExecuteEntitiesAsync(transaction))
-            hooks.Add(hook);
-        foreach (NodeHook hook in hooks) {
-            User user = await database.Load<User>(u => u.Id, u => u.Enabled, u => u.Permissions, u => u.OrganizationId)
-                                      .Where(u => u.Id == hook.UserId).ExecuteEntityAsync(transaction);
-            bool readableBefore = CanRead(before, user);
-            bool readableAfter = CanRead(after, user);
-            if (!readableBefore && !readableAfter) continue;
-            if ((hook.Events & kinds) == 0 && !(readableBefore && !readableAfter)) continue;
-            string body = after != null && !readableAfter
-                ? $"Access changed for node #{nodeId}."
-                : $"Node #{nodeId}:\n" + string.Join("\n", changes.Select(change => change.Text));
-            await database.Insert<Message>()
-                          .Columns(m => m.AuthorId, m => m.RecipientId, m => m.Subject, m => m.Body, m => m.CreatedAt)
-                          .Values(0L, hook.UserId, $"[{hook.Tag}] Node #{nodeId} changed", body, DateTime.UtcNow)
-                          .ExecuteAsync(transaction);
-        }
+        await hookNotifier.Notify(transaction, before, after, edgeChange);
     }
 
 
@@ -1510,7 +1458,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             Node node = await Snapshot(transaction, hook.NodeId);
             User recipient = await database.Load<User>(u => u.Id, u => u.Enabled, u => u.Permissions, u => u.OrganizationId)
                                            .Where(u => u.Id == hook.UserId).ExecuteEntityAsync(transaction);
-            if (!CanRead(node, recipient)) throw new NotFoundException<Node>(hook.NodeId);
+            if (!NodeAuthorization.CanRead(node, recipient)) throw new NotFoundException<Node>(hook.NodeId);
             if (await database.Load<NodeHook>(DB.Count()).Where(h => h.NodeId == hook.NodeId && h.UserId == hook.UserId && h.Tag == hook.Tag)
                               .ExecuteScalarAsync<long>(transaction) == 0)
                 await database.Insert<NodeHook>().Columns(h => h.NodeId, h => h.UserId, h => h.Tag, h => h.Events)
