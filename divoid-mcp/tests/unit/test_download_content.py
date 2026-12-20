@@ -28,6 +28,7 @@ from divoid_mcp import http_client, paths
 from divoid_mcp.config import DivoidConfig
 from divoid_mcp.tools.download_content import _execute as _execute_download_content
 from divoid_mcp.tools.download_content import register as register_download_content
+from .namespace_spellings import _NAMESPACE_SPELLINGS
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -490,3 +491,26 @@ async def test_download_content_404_unparseable_uses_shared_message(
     assert "node_not_found" in text
     assert "caller's access" in text
     assert not target.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("candidate", _NAMESPACE_SPELLINGS)
+async def test_download_refuses_namespace_prefix_in_any_separator_spelling(
+    server: FastMCP, tmp_path: Any, candidate: str
+) -> None:
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": str(tmp_path)})
+    http_called = False
+
+    with respx.mock(assert_all_called=False) as mock:
+        def detect(req: httpx.Request) -> httpx.Response:
+            nonlocal http_called
+            http_called = True
+            return httpx.Response(200, content=b"irrelevant")
+
+        mock.get(_CONTENT_URL).mock(side_effect=detect)
+        result = await _call(server, {"node_id": _NODE_ID, "path": candidate})
+
+    text = result.get("content", [{}])[0].get("text", "")
+    assert result.get("isError") is True
+    assert "path_outside_root" in text and "namespace prefix" in text
+    assert not http_called

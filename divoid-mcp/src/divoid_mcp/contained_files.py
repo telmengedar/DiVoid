@@ -98,13 +98,7 @@ def _file_root(destination: str, windows: bool = False) -> str:
     target = normalize(destination)
     if any(target == normalize(root) for root in roots):
         raise ValueError("A configured filesystem root is a directory, not a file target.")
-    candidates = []
-    for root in roots:
-        try:
-            if normalize(flavor.commonpath((root, destination))) == normalize(root):
-                candidates.append(root)
-        except ValueError:
-            continue
+    candidates = paths.containing_roots(destination, flavor)
     if not candidates:
         raise ValueError("No authorized filesystem file parent.")
     return max(candidates, key=len)
@@ -312,20 +306,18 @@ class WindowsParent:
     """Retain verified non-reparse ancestors through a local NTFS parent directory."""
 
     def __init__(self, path: str, create: bool = False, missing_ok: bool = False) -> None:
-        absolute = ntpath.abspath(path)
-        gated = paths.gate(absolute)
+        gated = paths.gate(path)
         root = _file_root(gated, True)
         self.api = _WindowsApi()
         self.destination = gated
-        self.path = absolute
         self.handles: list[int] = []
         self.pending: list[str] = []
-        drive, components = _local_path(self.path)
+        drive, components = _local_path(gated)
         raw_drive, raw_tail = ntpath.splitdrive(path.replace("/", "\\"))
         if raw_drive and not raw_tail.startswith("\\"):
             raise UnsupportedFilesystem("Drive-relative Windows paths are unsupported.")
         for component in raw_tail.split("\\"):
-            if component:
+            if component and component not in (".", ".."):
                 _component(component)
         if not components:
             raise ValueError("No authorized Windows file parent.")
@@ -494,7 +486,7 @@ def _posix_parent(destination: str, create: bool) -> int:
         for part in (() if relative == "." else relative.split(os.sep)):
             if create:
                 try:
-                    os.mkdir(part, dir_fd=directory)
+                    os.mkdir(part, 0o700, dir_fd=directory)
                 except FileExistsError:
                     pass
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
