@@ -17,6 +17,7 @@ Architecture reference: DiVoid task #6597.
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -24,7 +25,7 @@ import pytest
 import respx
 from mcp.server.fastmcp import FastMCP
 
-from divoid_mcp import http_client, paths
+from divoid_mcp import contained_files, http_client, paths
 from divoid_mcp.config import DivoidConfig
 from divoid_mcp.tools.download_content import _execute as _execute_download_content
 from divoid_mcp.tools.download_content import register as register_download_content
@@ -164,7 +165,7 @@ async def test_parent_dirs_created(server: FastMCP, tmp_path: Any) -> None:
     """
     Writing to a path whose parent directory does not yet exist creates the parents.
 
-    Substitution probe: remove os.makedirs from the tool — open() raises FileNotFoundError
+    Substitution probe: stop creating missing parents — the writer raises FileNotFoundError
     and the tool returns isError=True with write_failed; the success assertion fails.
     """
     target = tmp_path / "nested" / "deep" / "output.bin"
@@ -402,43 +403,6 @@ async def test_result_path_is_resolved_absolute_not_raw_caller_string(
 
 
 @pytest.mark.asyncio
-async def test_execute_writes_to_the_resolved_path_not_the_raw_caller_string(
-    server: FastMCP, tmp_path: Any, monkeypatch: Any
-) -> None:
-    """Spies on the builtin open() to capture the exact write target _execute uses."""
-    monkeypatch.chdir(tmp_path)
-    raw_relative = "relative_write_target.bin"
-    expected_resolved = paths.gate(raw_relative)
-
-    captured_files: list[Any] = []
-    real_open = open
-
-    def spy_open(file, *args, **kwargs):
-        captured_files.append(file)
-        return real_open(file, *args, **kwargs)
-
-    monkeypatch.setattr("builtins.open", spy_open)
-
-    with respx.mock(assert_all_called=True) as mock:
-        mock.get(_CONTENT_URL).mock(
-            return_value=httpx.Response(
-                200, content=b"data", headers={"content-type": "text/plain"}
-            )
-        )
-        result = await _call(server, {"node_id": _NODE_ID, "path": raw_relative})
-
-    assert result.get("success") is True, f"Expected success, got: {result}"
-    assert expected_resolved in captured_files, (
-        f"Expected open() to be called with the resolved path {expected_resolved!r}, "
-        f"but it was called with: {captured_files!r}"
-    )
-    assert raw_relative not in captured_files, (
-        f"open() must not be called with the raw caller string {raw_relative!r} directly -- "
-        f"got: {captured_files!r}"
-    )
-
-
-@pytest.mark.asyncio
 async def test_no_usable_root_returns_file_root_unusable(server: FastMCP, tmp_path: Any) -> None:
     paths._roots = ()
     target = tmp_path / "would_be_fine.bin"
@@ -514,3 +478,237 @@ async def test_download_refuses_namespace_prefix_in_any_separator_spelling(
     assert result.get("isError") is True
     assert "path_outside_root" in text and "namespace prefix" in text
     assert not http_called
+
+
+def _ok_response(payload: bytes = b"GRAPH-BYTES") -> httpx.Response:
+    return httpx.Response(200, content=payload, headers={"content-type": "text/plain"})
+
+
+def _no_temporaries(directory: Any) -> None:
+    assert not list(directory.rglob(".divoid-attachment-*"))
+
+
+@pytest.mark.asyncio
+async def test_download_content_hardlink_destination_leaves_outside_file_unchanged(
+    server: FastMCP, tmp_path: Any
+) -> None:
+    root_dir = tmp_path / "root"
+    outside_dir = tmp_path / "outside"
+    root_dir.mkdir()
+    outside_dir.mkdir()
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
+    victim = outside_dir / "victim.txt"
+    victim.write_bytes(b"ORIGINAL-OUTSIDE")
+    linked = root_dir / "notes.txt"
+    os.link(victim, linked)
+    assert os.path.samefile(victim, linked) and victim.stat().st_nlink == 2
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(_CONTENT_URL).mock(return_value=_ok_response())
+        result = await _call(server, {"node_id": _NODE_ID, "path": str(linked)})
+
+    assert result.get("success") is True, f"Expected success, got: {result}"
+    assert victim.read_bytes() == b"ORIGINAL-OUTSIDE"
+    assert victim.stat().st_nlink == 1
+    assert linked.read_bytes() == b"GRAPH-BYTES"
+    assert not os.path.samefile(victim, linked)
+
+
+@pytest.mark.asyncio
+async def test_download_content_symlink_swap_after_gate_cannot_write_outside_root(
+    server: FastMCP, tmp_path: Any, monkeypatch: Any
+) -> None:
+    root_dir = tmp_path / "root"
+    parent = root_dir / "sub"
+    outside = tmp_path / "outside"
+    parent.mkdir(parents=True)
+    outside.mkdir()
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
+    original_gate = paths.gate
+    swaps: list[bool] = []
+
+    def gate_then_swap(path: str) -> str:
+        resolved = original_gate(path)
+        parent.rmdir()
+        parent.symlink_to(outside, target_is_directory=True)
+        swaps.append(True)
+        return resolved
+
+    monkeypatch.setattr(paths, "gate", gate_then_swap)
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(_CONTENT_URL).mock(return_value=_ok_response())
+        result = await _call(server, {"node_id": _NODE_ID, "path": str(parent / "escape.txt")})
+
+    assert swaps == [True] and parent.is_symlink()
+    assert result.get("isError") is True, f"Expected refusal, got: {result}"
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_download_content_failure_preserves_existing_bytes(
+    server: FastMCP, tmp_path: Any, monkeypatch: Any
+) -> None:
+    target = tmp_path / "keep.txt"
+    target.write_bytes(b"old")
+    unrelated = tmp_path / ".divoid-attachment-unrelated"
+    unrelated.write_bytes(b"preserve")
+    attempted: list[bool] = []
+
+    def failing_replace(*args: Any, **kwargs: Any) -> None:
+        attempted.append(True)
+        raise OSError("synthetic publish failure")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(_CONTENT_URL).mock(return_value=_ok_response())
+        result = await _call(server, {"node_id": _NODE_ID, "path": str(target)})
+
+    assert attempted == [True]
+    assert result.get("isError") is True
+    assert "write_failed" in result["content"][0]["text"]
+    assert target.read_bytes() == b"old"
+    assert set(tmp_path.iterdir()) == {target, unrelated}
+
+
+@pytest.mark.asyncio
+async def test_download_content_transport_failure_preserves_existing_bytes(
+    server: FastMCP, tmp_path: Any
+) -> None:
+    target = tmp_path / "keep.txt"
+    target.write_bytes(b"old")
+
+    with respx.mock(assert_all_called=True) as mock:
+        route = mock.get(_CONTENT_URL).mock(side_effect=httpx.ConnectError("synthetic"))
+        result = await _call(server, {"node_id": _NODE_ID, "path": str(target)})
+
+    assert route.call_count == 1
+    assert result.get("isError") is True
+    assert target.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write a read-only file at base too")
+async def test_download_content_readonly_destination_refused_and_preserved(
+    server: FastMCP, tmp_path: Any
+) -> None:
+    target = tmp_path / "readonly.txt"
+    target.write_bytes(b"old")
+    target.chmod(0o444)
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(_CONTENT_URL).mock(return_value=_ok_response())
+        result = await _call(server, {"node_id": _NODE_ID, "path": str(target)})
+
+    assert result.get("isError") is True
+    assert "write_failed" in result["content"][0]["text"]
+    assert target.read_bytes() == b"old"
+    assert target.stat().st_mode & 0o777 == 0o444
+    _no_temporaries(tmp_path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "missing", ["O_DIRECTORY", "O_NOFOLLOW", "supports_dir_fd", "stat", "access", "rename"]
+)
+async def test_download_content_unsupported_platform_refused_before_http(
+    server: FastMCP, tmp_path: Any, monkeypatch: Any, missing: str
+) -> None:
+    target = tmp_path / "sub" / "file.bin"
+    platform = SimpleNamespace(**vars(os))
+    if missing in ("O_DIRECTORY", "O_NOFOLLOW", "supports_dir_fd"):
+        delattr(platform, missing)
+    else:
+        platform.supports_dir_fd = os.supports_dir_fd - {getattr(os, missing)}
+    monkeypatch.setattr(contained_files, "os", platform)
+
+    with respx.mock(assert_all_called=False) as mock:
+        route = mock.get(_CONTENT_URL).mock(return_value=_ok_response())
+        result = await _call(server, {"node_id": _NODE_ID, "path": str(target)})
+
+    assert result.get("isError") is True
+    assert result["content"][0]["text"].startswith("file_platform_unsupported:")
+    assert route.call_count == 0
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_download_content_publishes_owner_only_file(server: FastMCP, tmp_path: Any) -> None:
+    target = tmp_path / "shared.sh"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(_CONTENT_URL).mock(return_value=_ok_response())
+        result = await _call(server, {"node_id": _NODE_ID, "path": str(target)})
+
+    assert result.get("success") is True
+    assert target.read_bytes() == b"GRAPH-BYTES"
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spelling", ["exact", "dot"])
+async def test_download_content_root_directory_target_refused_before_http(
+    server: FastMCP, tmp_path: Any, spelling: str
+) -> None:
+    target = str(tmp_path) + (os.sep + "." if spelling == "dot" else "")
+
+    with respx.mock(assert_all_called=False) as mock:
+        route = mock.get(_CONTENT_URL).mock(return_value=_ok_response())
+        result = await _call(server, {"node_id": _NODE_ID, "path": target})
+
+    assert result.get("isError") is True
+    assert result["content"][0]["text"].startswith("path_outside_root:")
+    assert route.call_count == 0
+    assert tmp_path.is_dir()
+    _no_temporaries(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_download_content_destination_the_process_cannot_write_refused_and_preserved(
+    server: FastMCP, tmp_path: Any, monkeypatch: Any
+) -> None:
+    target = tmp_path / "foreign.txt"
+    target.write_bytes(b"old")
+    target.chmod(0o644)
+    probed: list[str] = []
+
+    def cannot_write(name: str, mode: int, **kwargs: Any) -> bool:
+        probed.append(name)
+        return False
+
+    platform = SimpleNamespace(**vars(os))
+    platform.access = cannot_write
+    platform.supports_dir_fd = os.supports_dir_fd | {cannot_write}
+    monkeypatch.setattr(contained_files, "os", platform)
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(_CONTENT_URL).mock(return_value=_ok_response())
+        result = await _call(server, {"node_id": _NODE_ID, "path": str(target)})
+
+    assert probed == ["foreign.txt"]
+    assert result.get("isError") is True
+    assert "write_failed" in result["content"][0]["text"]
+    assert target.read_bytes() == b"old"
+    _no_temporaries(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_download_content_prepare_io_failure_maps_to_write_failed(
+    server: FastMCP, tmp_path: Any, monkeypatch: Any
+) -> None:
+    def failing_prepare(path: str) -> None:
+        raise PermissionError(13, "synthetic ancestor failure")
+
+    monkeypatch.setattr(contained_files, "prepare_destination", failing_prepare)
+
+    with respx.mock(assert_all_called=False) as mock:
+        route = mock.get(_CONTENT_URL).mock(return_value=_ok_response())
+        result = await _call(server, {"node_id": _NODE_ID, "path": str(tmp_path / "x.bin")})
+
+    assert result.get("isError") is True
+    assert result["content"][0]["text"].startswith("write_failed:")
+    assert route.call_count == 0
