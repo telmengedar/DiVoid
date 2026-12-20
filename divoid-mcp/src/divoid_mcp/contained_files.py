@@ -472,9 +472,10 @@ class WindowsDestination:
 
 
 def _posix_supported() -> bool:
+    required = {os.open, os.mkdir, os.unlink, os.rename, os.stat, os.access}
     return (
         all(getattr(os, flag, 0) != 0 for flag in ("O_DIRECTORY", "O_NOFOLLOW"))
-        and {os.open, os.mkdir, os.unlink, os.rename} <= getattr(os, "supports_dir_fd", set())
+        and required <= getattr(os, "supports_dir_fd", set())
     )
 
 
@@ -524,6 +525,15 @@ class PosixDestination:
         self.stream.flush()
         os.fsync(self.stream.fileno())
         self.stream.close()
+        try:
+            existing = os.stat(os.path.basename(self.target.destination),
+                               dir_fd=self.directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            if not os.access(os.path.basename(self.target.destination), os.W_OK,
+                             dir_fd=self.directory, follow_symlinks=False):
+                raise PermissionError("Destination is not writable and is not replaced.")
         os.replace(self.temporary, os.path.basename(self.target.destination),
                    src_dir_fd=self.directory, dst_dir_fd=self.directory)
         self.temporary = None

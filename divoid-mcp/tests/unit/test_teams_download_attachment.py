@@ -240,3 +240,17 @@ async def test_interrupted_stream_removes_only_own_temp_and_preserves_destinatio
     assert destination.read_bytes() == b"old"
     assert unrelated.read_bytes() == b"preserve"
     assert set(tmp_path.iterdir()) == {destination, unrelated}
+
+
+@respx.mock
+async def test_teams_download_readonly_destination_refused_and_preserved(server, tmp_path):
+    destination = tmp_path / "readonly.zip"
+    destination.write_bytes(b"old")
+    destination.chmod(0o444)
+    route = respx.get(_URL).mock(return_value=response())
+    result = await _execute(7, 2, str(destination), server.config)
+    assert route.call_count == 1
+    assert result["content"][0]["text"].startswith("attachment_download_failed:")
+    assert destination.read_bytes() == b"old"
+    assert destination.stat().st_mode & 0o777 == 0o444
+    assert list(tmp_path.iterdir()) == [destination]
