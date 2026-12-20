@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using System.Text;
 using System.Threading.Tasks;
 using Backend.Models.Nodes;
@@ -24,7 +25,7 @@ public class EmbeddingBackfillTests
     static readonly IEmbeddingCapability EnabledCapability  = new EmbeddingCapability(true, EmbeddingProducers.Function);
 
     static NodeService MakeNodeService(DatabaseFixture fixture)
-        => new(fixture.EntityManager, DisabledCapability, new NodeChangeFeed());
+        => new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
 
     static EmbeddingBackfillService MakeBackfill(DatabaseFixture fixture, IEmbeddingCapability capability)
         => new(fixture.EntityManager, capability, new EmbeddingModelGuard(fixture.EntityManager, capability, NullLogger<EmbeddingModelGuard>.Instance), NullLogger<EmbeddingBackfillService>.Instance);

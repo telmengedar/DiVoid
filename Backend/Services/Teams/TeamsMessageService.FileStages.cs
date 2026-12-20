@@ -4,7 +4,6 @@ using System.Security.Cryptography;
 using System.Text;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
-using Backend.Services.Messages;
 using Pooshit.Json;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
@@ -97,7 +96,7 @@ public sealed partial class TeamsMessageService {
         try {
             data.Chunks = await VerifyFileStream(descriptor, bytes, async (ordinal, chunk, token) => {
                 token.ThrowIfCancellationRequested();
-                await MessageService.Transact(database, async transaction => {
+                await units.RunAsync(async transaction => {
                     long held = await database.Update<TeamsFileTransfer>().Set(x => x.LeaseUntil == row.LeaseUntil)
                         .Where(x => x.Key == row.Key && x.Stage == "staging" && x.AttemptId == row.AttemptId && x.ExpiresAt > FileNow && x.LeaseUntil > FileNow).ExecuteAsync(transaction);
                     if (held != 1) throw new IOException("File staging claim is unavailable.");

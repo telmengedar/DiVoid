@@ -3,6 +3,7 @@ using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.Services.Embeddings;
 using Backend.Services.Nodes;
+using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
@@ -122,7 +123,7 @@ public class OrganizationBoundaryTests {
         using OrganizationTestEnvironment environment = await OrganizationTestEnvironment.Create(true);
         long reader = await environment.User(environment.OrganizationId);
         long other = await environment.User(environment.OtherOrganizationId);
-        NodeService semantic = new(environment.Database, new EmbeddingCapability(true, EmbeddingProducers.Function), environment.Graph.Feed);
+        NodeService semantic = new(environment.Database, new EmbeddingCapability(true, EmbeddingProducers.Function), new UnitOfWorkRunner(environment.Database, environment.Graph.Feed, []));
         NodeDetails hidden = await semantic.CreateNode(new NodeDetails { Type = "secret", Name = "target query", Access = NodeAccess.OrgRead }, other);
         NodeDetails visible = await semantic.CreateNode(new NodeDetails { Type = "public", Name = "different visible query", Access = NodeAccess.Read }, environment.Graph.OwnerId);
         AsyncPageResponseWriter<NodeDetails> writer = await semantic.ListPaged(new NodeFilter { Query = "target query", Count = 1 }, reader, false);

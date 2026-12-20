@@ -4,7 +4,7 @@ using System.Text;
 using System.Threading.Tasks;
 using Backend.Extensions;
 using Backend.Services.MessageChanges;
-using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using Backend.Models.Auth;
 using Backend.Models.Users;
 using Microsoft.Extensions.Configuration;
@@ -27,7 +27,7 @@ public class ApiKeyService : IApiKeyService {
     readonly IKeyGenerator keyGenerator;
     readonly ILogger<ApiKeyService> logger;
     readonly byte[] pepper;
-    readonly NodeChangeFeed feed;
+    readonly UnitOfWorkRunner units;
 
     /// <summary>
     /// creates a new <see cref="ApiKeyService"/>
@@ -36,12 +36,12 @@ public class ApiKeyService : IApiKeyService {
     /// <param name="keyGenerator">generator for random keys</param>
     /// <param name="configuration">application configuration (reads DIVOID_KEY_PEPPER)</param>
     /// <param name="logger">logger</param>
-    /// <param name="feed">The process-local commit coordinator.</param>
-    public ApiKeyService(IEntityManager database, IKeyGenerator keyGenerator, IConfiguration configuration, ILogger<ApiKeyService> logger, NodeChangeFeed feed) {
+    /// <param name="units">The unit-of-work runner.</param>
+    public ApiKeyService(IEntityManager database, IKeyGenerator keyGenerator, IConfiguration configuration, ILogger<ApiKeyService> logger, UnitOfWorkRunner units) {
         this.database = database;
         this.keyGenerator = keyGenerator;
         this.logger = logger;
-        this.feed = feed;
+        this.units = units;
 
         string pepperValue = configuration["DIVOID_KEY_PEPPER"];
         bool authEnabled = configuration.GetValue("Auth:Enabled", true);
@@ -262,26 +262,27 @@ public class ApiKeyService : IApiKeyService {
 
     /// <inheritdoc />
     public async Task<ApiKeyDetails> UpdateApiKey(long keyId, params PatchOperation[] patches) {
-        await feed.UpdateAuthorityAsync(database, async transaction => {
+        await units.RunAsync(async work => {
             ApiKey before = await database.Load<ApiKey>(key => key.UserId, key => key.Enabled, key => key.Permissions, key => key.ExpiresAt)
-                .Where(key => key.Id == keyId).ExecuteEntityAsync(transaction);
-            if (await database.Update<ApiKey>().Patch(patches).Where(key => key.Id == keyId).ExecuteAsync(transaction) == 0)
+                .Where(key => key.Id == keyId).ExecuteEntityAsync(work.Transaction);
+            if (await database.Update<ApiKey>().Patch(patches).Where(key => key.Id == keyId).ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<ApiKey>(keyId);
             ApiKey after = await database.Load<ApiKey>(key => key.UserId, key => key.Enabled, key => key.Permissions, key => key.ExpiresAt)
-                .Where(key => key.Id == keyId).ExecuteEntityAsync(transaction);
-            return before.UserId != after.UserId || before.Enabled != after.Enabled || before.Permissions != after.Permissions || before.ExpiresAt != after.ExpiresAt;
-        }, keyId: keyId);
+                .Where(key => key.Id == keyId).ExecuteEntityAsync(work.Transaction);
+            if (before.UserId != after.UserId || before.Enabled != after.Enabled || before.Permissions != after.Permissions || before.ExpiresAt != after.ExpiresAt)
+                work.RecordAuthority(keyId: keyId);
+        }, serializable: false);
         return await GetApiKeyById(keyId);
     }
 
     /// <inheritdoc />
     public async Task DeleteApiKey(long keyId) {
         ApiKeyDetails key = await GetApiKeyById(keyId);
-        await feed.UpdateAuthorityAsync(database, async transaction => {
-            if (await database.Delete<ApiKey>().Where(key => key.Id == keyId).ExecuteAsync(transaction) == 0)
+        await units.RunAsync(async work => {
+            if (await database.Delete<ApiKey>().Where(key => key.Id == keyId).ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<ApiKey>(keyId);
-            return true;
-        }, keyId: keyId);
+            work.RecordAuthority(keyId: keyId);
+        }, serializable: false);
         logger.LogInformation("event=apikey.deleted keyId={KeyId}", key.KeyId);
     }
 

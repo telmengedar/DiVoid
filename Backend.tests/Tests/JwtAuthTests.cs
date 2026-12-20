@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 #nullable enable
 using System;
 using System.Collections.Concurrent;
@@ -251,7 +252,7 @@ public class JwtAuthTests
             db,
             new KeyGenerator(),
             config,
-            NullLogger<ApiKeyService>.Instance, new NodeChangeFeed());
+            NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new NodeChangeFeed(), []));
 
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,

@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using System.Collections;
 using System.Reflection;
 using Backend.Models.Nodes;
@@ -21,7 +22,7 @@ public class NodeServiceTests
     /// </summary>
     static readonly IEmbeddingCapability DisabledCapability = new EmbeddingCapability(false);
 
-    static NodeService MakeService(DatabaseFixture fixture) => new(fixture.EntityManager, DisabledCapability, new NodeChangeFeed());
+    static NodeService MakeService(DatabaseFixture fixture) => new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
 
     // -----------------------------------------------------------------------
     // Helpers
@@ -2022,7 +2023,7 @@ public class NodeServiceTests
         IDBClient spyClient = CancellationTokenRejectingDbClientSpy.Wrap(fixture.EntityManager.DBClient);
         IEntityManager spyManager = new EntityManager(spyClient);
 
-        NodeService spySvc = new(spyManager, DisabledCapability, new NodeChangeFeed());
+        NodeService spySvc = new(spyManager, DisabledCapability, new UnitOfWorkRunner(spyManager, new NodeChangeFeed(), []));
         using CancellationTokenSource cts = new();
 
         AsyncPageResponseWriter<NodeLink> writer = await spySvc.ListLinks(

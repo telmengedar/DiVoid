@@ -1,6 +1,7 @@
 using Backend.Models.Auth;
 using Backend.Services.Auth;
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
@@ -75,7 +76,7 @@ public class CliCreateAdminSmokeTests {
         await using SqliteConnection connection = new($"Data Source={database};Pooling=False");
         connection.Open();
         IEntityManager entities = new EntityManager(ClientFactory.Create(connection, new SQLiteInfo()));
-        return await new ApiKeyService(entities, new KeyGenerator(), configuration, NullLogger<ApiKeyService>.Instance, new NodeChangeFeed()).GetApiKey(key);
+        return await new ApiKeyService(entities, new KeyGenerator(), configuration, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(entities, new NodeChangeFeed(), [])).GetApiKey(key);
     }
 
     static long CountUsers(string database) {

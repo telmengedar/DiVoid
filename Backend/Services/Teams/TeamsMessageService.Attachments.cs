@@ -1,5 +1,4 @@
 using Backend.Models.Messages;
-using Backend.Services.Messages;
 using Pooshit.AspNetCore.Services.Errors.Exceptions;
 using Pooshit.Ocelot.Clients;
 
@@ -49,7 +48,7 @@ public sealed partial class TeamsMessageService {
         await foreach (TeamsActivityObservation parent in database.Load<TeamsActivityObservation>()
             .Where(row => row.ExpiresAt != null && row.ExpiresAt <= now).Limit(64).ExecuteEntitiesAsync()) ids.Add(parent.MessageId);
         foreach (long id in ids)
-            await MessageService.Transact(database, async transaction => {
+            await units.RunAsync(async transaction => {
                 long removed = await database.Delete<TeamsActivityObservation>().Where(row => row.MessageId == id && row.ExpiresAt <= now).ExecuteAsync(transaction);
                 if (removed == 1) {
                     await database.Delete<TeamsAttachmentChunk>().Where(row => row.MessageId == id).ExecuteAsync(transaction);

@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Backend.Extensions;
 using Backend.Services.Organizations;
-using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using Backend.Models.Auth;
 using Backend.Models.Users;
 using Pooshit.AspNetCore.Services.Data;
@@ -22,16 +22,16 @@ namespace Backend.Services.Users;
 /// <inheritdoc />
 public class UserService : IUserService {
     readonly IEntityManager database;
-    readonly NodeChangeFeed feed;
+    readonly UnitOfWorkRunner units;
 
     /// <summary>
     /// creates a new <see cref="UserService"/>
     /// </summary>
     /// <param name="database">access to database</param>
-    /// <param name="feed">The process-local commit coordinator.</param>
-    public UserService(IEntityManager database, NodeChangeFeed feed) {
+    /// <param name="units">The unit-of-work runner.</param>
+    public UserService(IEntityManager database, UnitOfWorkRunner units) {
         this.database = database;
-        this.feed = feed;
+        this.units = units;
     }
 
     /// <inheritdoc />
@@ -70,22 +70,22 @@ public class UserService : IUserService {
 
     /// <inheritdoc />
     public async Task<UserDetails> UpdateUser(long userId, params PatchOperation[] patches) {
-        await feed.UpdateAuthorityAsync(database, async transaction => {
-            await OrganizationService.ValidatePatchReference(database, patches, "/organizationId", transaction);
-            if (await database.Update<User>().Patch(patches).Where(user => user.Id == userId).ExecuteAsync(transaction) == 0)
+        await units.RunAsync(async work => {
+            await OrganizationService.ValidatePatchReference(database, patches, "/organizationId", work.Transaction);
+            if (await database.Update<User>().Patch(patches).Where(user => user.Id == userId).ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<User>(userId);
-            return true;
-        }, userId: userId);
+            work.RecordAuthority(userId: userId);
+        }, serializable: false);
         return await GetUserById(userId);
     }
 
     /// <inheritdoc />
     public async Task DeleteUser(long userId) {
-        await feed.UpdateAuthorityAsync(database, async transaction => {
-            if (await database.Delete<User>().Where(user => user.Id == userId).ExecuteAsync(transaction) == 0)
+        await units.RunAsync(async work => {
+            if (await database.Delete<User>().Where(user => user.Id == userId).ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<User>(userId);
-            return true;
-        }, userId: userId);
+            work.RecordAuthority(userId: userId);
+        }, serializable: false);
     }
 
     /// <inheritdoc />

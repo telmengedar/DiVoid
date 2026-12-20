@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,7 +36,7 @@ public class NodeAutoPositionTests
 {
     static readonly IEmbeddingCapability DisabledCapability = new EmbeddingCapability(false);
 
-    static NodeService MakeService(DatabaseFixture fixture) => new(fixture.EntityManager, DisabledCapability, new NodeChangeFeed());
+    static NodeService MakeService(DatabaseFixture fixture) => new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
 
     /// <summary>
     /// computes the expected auto-position — must stay in sync with NodeService.ComputeAutoPosition.

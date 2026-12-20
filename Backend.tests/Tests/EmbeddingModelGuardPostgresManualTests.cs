@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using Backend.Models;
 using Backend.Models.Nodes;
 using Backend.Services.Embeddings;
@@ -50,7 +51,7 @@ public class EmbeddingModelGuardPostgresManualTests
     {
         using EmbeddingPostgresDatabase database = new();
         await database.Start();
-        NodeService service = new(database.Entities, new EmbeddingCapability(false), new NodeChangeFeed());
+        NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
         NodeDetails node = await service.CreateNode(new NodeDetails { Type = "doc", Name = "vectored" }, callerId: 0);
         database.Scalar<object?>($"UPDATE node SET embedding = array_fill(0.1::real, ARRAY[768])::vector WHERE id = {node.Id} RETURNING 1");
 
@@ -73,7 +74,7 @@ public class EmbeddingModelGuardPostgresManualTests
     {
         using EmbeddingPostgresDatabase database = new();
         await database.Start();
-        NodeService service = new(database.Entities, new EmbeddingCapability(false), new NodeChangeFeed());
+        NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
         await service.CreateNode(new NodeDetails { Type = "doc", Name = "unembedded" }, callerId: 0);
 
         Assert.DoesNotThrowAsync(() => MakeGuard(database.Entities).EnsureAsync(Gemma));

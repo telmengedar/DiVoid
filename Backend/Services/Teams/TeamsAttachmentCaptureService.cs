@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Backend.Models.Messages;
 using Backend.Models.Users;
-using Backend.Services.Messages;
+using Backend.Services.Transactions;
 using Microsoft.Extensions.DependencyInjection;
 using Pooshit.Http;
 using Pooshit.Json;
@@ -17,12 +17,13 @@ namespace Backend.Services.Teams;
 
 /// <summary>Durable bounded safe-GET capture with atomic complete-byte publication.</summary>
 /// <param name="database">The private application database.</param>
+/// <param name="units">The unit-of-work runner.</param>
 /// <param name="options">The configured transport authority.</param>
 /// <param name="inlineSources">The qualified native inline HTTP service.</param>
 /// <param name="personalSources">The qualified personal-file HTTP service.</param>
 /// <param name="logger">The bounded capture event logger.</param>
 /// <param name="fileTokens">The isolated federated file-token provider.</param>
-public sealed class TeamsAttachmentCaptureService(IEntityManager database, TeamsRoutingOptions options,
+public sealed class TeamsAttachmentCaptureService(IEntityManager database, UnitOfWorkRunner units, TeamsRoutingOptions options,
     [FromKeyedServices("TeamsAttachmentInline")] IHttpService inlineSources,
     [FromKeyedServices("TeamsAttachmentFile")] IHttpService personalSources, TeamsFileTokenService fileTokens, ILogger<TeamsAttachmentCaptureService> logger) {
     /// <summary>The initial local per-file byte bound.</summary>
@@ -127,7 +128,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
     public async Task ReconcileAsync(CancellationToken ct) {
         await foreach (TeamsActivityObservation parent in database.Load<TeamsActivityObservation>().Where(row => !row.AttachmentCapturesSeeded).Limit(64).ExecuteEntitiesAsync()) {
             ct.ThrowIfCancellationRequested();
-            await MessageService.Transact(database, async transaction => {
+            await units.RunAsync(async transaction => {
                 long claimed = await database.Update<TeamsActivityObservation>().Set(row => row.AttachmentCapturesSeeded == true)
                     .Where(row => row.MessageId == parent.MessageId && !row.AttachmentCapturesSeeded).ExecuteAsync(transaction);
                 if (claimed == 1 && parent.RawActivity != null) await SeedAsync(database, parent.MessageId, parent.RawActivity, transaction, options.FederatedTokenFile != null);
@@ -147,7 +148,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
         if (row == null) return false;
         string priorAttempt = row.AttemptId;
         string attempt = Guid.NewGuid().ToString("N");
-        bool claimed = await MessageService.Transact(database, async transaction => {
+        bool claimed = await units.RunAsync(async transaction => {
             if (!await EntitledAsync(row.MessageId, transaction) || row.Attempts >= 2) {
                 string reason = row.Attempts >= 2 ? "timeout" : "authority-unavailable";
                 long removed = await database.Update<TeamsAttachmentCapture>().Set(item => item.State == "unavailable", item => item.Reason == reason, item => item.Locator == null)
@@ -198,7 +199,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
         catch (Exception) { reason = "storage-error"; }
         if (reason != null) {
             string nextState = retry && row.Attempts < 2 ? "pending" : "unavailable";
-            await MessageService.Transact(database, async transaction => {
+            await units.RunAsync(async transaction => {
                 await DeleteAttempt(row, attempt, transaction);
                 await database.Update<TeamsAttachmentCapture>().Set(item => item.State == nextState,
                     item => item.Reason == reason, item => item.SourceStatus == row.SourceStatus, item => item.DueAt == due)
@@ -281,7 +282,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
         (long size, string digest, int ordinal) = await TeamsPrivateChunkWriter.CopyAsync(source, MaxBytes, declared, null,
             (index, bytes, token) => WriteChunk(row, index, bytes, token), ct);
         ct.ThrowIfCancellationRequested();
-        await MessageService.Transact(database, async transaction => {
+        await units.RunAsync(async transaction => {
             if (!await EntitledAsync(row.MessageId, transaction)) {
                 await DeleteAttempt(row, row.AttemptId, transaction);
                 await database.Update<TeamsAttachmentCapture>().Set(item => item.State == "unavailable", item => item.Reason == "authority-unavailable", item => item.Locator == null)
@@ -301,7 +302,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, Teams
 
     async Task WriteChunk(TeamsAttachmentCapture row, int ordinal, byte[] bytes, CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
-        await MessageService.Transact(database, async transaction => {
+        await units.RunAsync(async transaction => {
             long active = await database.Update<TeamsAttachmentCapture>().Set(item => item.LeaseUntil == item.LeaseUntil)
                 .Where(item => item.Key == row.Key && item.State == "capturing" && item.AttemptId == row.AttemptId && item.LeaseUntil > Now).ExecuteAsync(transaction);
             if (active != 1 || !await EntitledAsync(row.MessageId, transaction)) throw new InvalidDataException("authority-unavailable");
