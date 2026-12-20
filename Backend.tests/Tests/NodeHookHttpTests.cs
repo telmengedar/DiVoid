@@ -26,7 +26,6 @@ public class NodeHookHttpTests {
 
     JwtAuthFixture fixture = null!;
     IEntityManager db = null!;
-    INodeService service = null!;
     HttpClient owner = null!;
     HttpClient reader = null!;
     HttpClient admin = null!;
@@ -40,14 +39,13 @@ public class NodeHookHttpTests {
     public async Task Setup() {
         fixture = new();
         db = fixture.EntityManager;
-        service = fixture.Services.GetRequiredService<INodeService>();
         ownerId = await User("owner");
         readerId = await User("reader");
         adminId = await User("admin", "[\"admin\",\"write\",\"read\"]");
         owner = Client(ownerId);
         reader = Client(readerId);
         admin = Client(adminId);
-        nodeId = (await service.CreateNode(new NodeDetails { Name = "private-name", Status = "open" }, ownerId)).Id;
+        nodeId = (await Service.CreateNode(new NodeDetails { Name = "private-name", Status = "open" }, ownerId)).Id;
     }
 
     /// <summary>teardown</summary>
@@ -58,6 +56,8 @@ public class NodeHookHttpTests {
         admin.Dispose();
         fixture.Dispose();
     }
+
+    INodeService Service => fixture.Services.GetRequiredService<INodeService>();
 
     async Task<long> User(string name, string permissions = "[\"write\",\"read\"]") =>
         await db.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.Permissions, u => u.CreatedAt)
@@ -70,7 +70,7 @@ public class NodeHookHttpTests {
     }
 
     Task<NodeHook> Hook(long? userId = null, string tag = "route", long? watched = null, NodeHookEvents events = NodeHookEvents.All) =>
-        service.RegisterHook(new NodeHook { NodeId = watched ?? nodeId, UserId = userId ?? readerId, Tag = tag, Events = events }, adminId, true);
+        Service.RegisterHook(new NodeHook { NodeId = watched ?? nodeId, UserId = userId ?? readerId, Tag = tag, Events = events }, adminId, true);
 
     async Task<Message[]> Messages(long? recipient = null) {
         long id = recipient ?? readerId;
@@ -81,7 +81,7 @@ public class NodeHookHttpTests {
 
     Task Clear() => db.Delete<Message>().ExecuteAsync();
 
-    Task Patch(string path, object value) => service.Patch(nodeId,
+    Task Patch(string path, object value) => Service.Patch(nodeId,
         [new PatchOperation { Op = "replace", Path = path, Value = value }], ownerId, false, default);
 
     static async Task AssertStatus(HttpResponseMessage response, HttpStatusCode expected) {
@@ -164,7 +164,7 @@ public class NodeHookHttpTests {
     public async Task NodePatch_SameValueAndEmpty_EmitNothing() {
         await Hook();
         await Patch("/status", "open");
-        await service.Patch(nodeId, [], ownerId, false, default);
+        await Service.Patch(nodeId, [], ownerId, false, default);
         Assert.That(await Messages(), Is.Empty);
     }
 
@@ -172,7 +172,7 @@ public class NodeHookHttpTests {
     [Test]
     public async Task NodePatch_AllMetadataChanges_EmitCompactSummary() {
         await Hook();
-        await service.Patch(nodeId, [
+        await Service.Patch(nodeId, [
             new() { Op = "replace", Path = "/name", Value = "new-name" },
             new() { Op = "replace", Path = "/type", Value = "task" },
             new() { Op = "replace", Path = "/severity", Value = 3 },
@@ -194,7 +194,7 @@ public class NodeHookHttpTests {
     [Test]
     public async Task NodePatch_StatusAndNameChange_MessageIsExact() {
         await Hook(tag: "exact");
-        await service.Patch(nodeId, [new() { Op = "replace", Path = "/status", Value = "closed" }, new() { Op = "replace", Path = "/name", Value = "renamed" }], ownerId, false, default);
+        await Service.Patch(nodeId, [new() { Op = "replace", Path = "/status", Value = "closed" }, new() { Op = "replace", Path = "/name", Value = "renamed" }], ownerId, false, default);
         Message[] messages = await Messages();
         Assert.That(messages, Has.Length.EqualTo(1));
         Assert.Multiple(() => {
@@ -210,7 +210,7 @@ public class NodeHookHttpTests {
     [Test]
     public async Task Delete_FinalNotice_MessageIsExact() {
         await Hook(tag: "gone");
-        await service.Delete(nodeId, ownerId, false);
+        await Service.Delete(nodeId, ownerId, false);
         Message[] messages = await Messages();
         Assert.That(messages, Has.Length.EqualTo(1));
         Assert.Multiple(() => {
@@ -224,13 +224,13 @@ public class NodeHookHttpTests {
     public async Task ContentWrites_UploadAndEdit_AreCompactAndNoopAware() {
         await Hook();
         using MemoryStream data = new(Encoding.UTF8.GetBytes("secret-body"));
-        await service.UploadContent(nodeId, "text/plain", data, ownerId, false);
+        await Service.UploadContent(nodeId, "text/plain", data, ownerId, false);
         Assert.That((await Messages()).Single().Body, Does.Contain("Content changed").And.Not.Contain("secret-body"));
         await Clear();
         data.Position = 0;
-        await service.UploadContent(nodeId, "text/plain", data, ownerId, false);
+        await Service.UploadContent(nodeId, "text/plain", data, ownerId, false);
         Assert.That(await Messages(), Is.Empty);
-        await service.PatchContent(nodeId, [new ContentEdit { Unit = ContentEditUnit.Char, Start = 0, Length = 6, Value = "edited" }], ownerId, false, default);
+        await Service.PatchContent(nodeId, [new ContentEdit { Unit = ContentEditUnit.Char, Start = 0, Length = 6, Value = "edited" }], ownerId, false, default);
         Assert.That((await Messages()).Single().Body, Does.Contain("Content changed").And.Not.Contain("edited-body"));
     }
 
@@ -238,11 +238,11 @@ public class NodeHookHttpTests {
     [Test]
     public async Task ContentWrite_SubstanceClear_IsReported() {
         using MemoryStream data = new(Encoding.UTF8.GetBytes("body"));
-        await service.UploadContent(nodeId, "text/plain", data, ownerId, false);
+        await Service.UploadContent(nodeId, "text/plain", data, ownerId, false);
         await Patch("/substance", "summary");
         await Hook();
         data.Position = 0;
-        await service.UploadContent(nodeId, "text/plain", data, ownerId, false);
+        await Service.UploadContent(nodeId, "text/plain", data, ownerId, false);
         Assert.That((await Messages()).Single().Body, Does.Contain("Substance changed").And.Not.Contain("Content changed"));
     }
 
@@ -250,7 +250,7 @@ public class NodeHookHttpTests {
     [Test]
     public async Task AccessRevocation_GenericNotice_ThenSuppressesUntilReadable() {
         await Hook();
-        await service.Patch(nodeId, [new() { Op = "replace", Path = "/status", Value = "secret" }, new() { Op = "replace", Path = "/access", Value = "None" }], ownerId, false, default);
+        await Service.Patch(nodeId, [new() { Op = "replace", Path = "/status", Value = "secret" }, new() { Op = "replace", Path = "/access", Value = "None" }], ownerId, false, default);
         Assert.That((await Messages()).Single().Body, Is.EqualTo($"Access changed for node #{nodeId}."));
         await Clear();
         await Patch("/status", "more-secret");
@@ -274,23 +274,23 @@ public class NodeHookHttpTests {
     /// <summary>link changes notify both endpoints and suppress noops</summary>
     [Test]
     public async Task LinkChanges_NotifyBothEndpoints_AndSuppressNoops() {
-        long target = (await service.CreateNode(new NodeDetails { Name = "hidden-target", Access = NodeAccess.None, X = 100, Y = 100 }, ownerId)).Id;
+        long target = (await Service.CreateNode(new NodeDetails { Name = "hidden-target", Access = NodeAccess.None, X = 100, Y = 100 }, ownerId)).Id;
         await Hook();
         await Hook(ownerId, watched: target);
-        await service.LinkNodes(nodeId, target, ownerId, false, context: "private-context");
+        await Service.LinkNodes(nodeId, target, ownerId, false, context: "private-context");
         Assert.That((await Messages()).Single().Body, Does.Contain("Link added").And.Contain("Position changed").And.Not.Contain("hidden-target").And.Not.Contain("private-context").And.Not.Contain($"#{target}"));
         Assert.That((await Messages(ownerId)).Single().Body, Does.Contain("Link added"));
         await Clear();
-        await service.LinkNodes(nodeId, target, ownerId, false);
-        await service.PatchLink(nodeId, target, [new() { Op = "replace", Path = "/context", Value = "private-context" }], ownerId, false, default);
+        await Service.LinkNodes(nodeId, target, ownerId, false);
+        await Service.PatchLink(nodeId, target, [new() { Op = "replace", Path = "/context", Value = "private-context" }], ownerId, false, default);
         Assert.That(await Messages(), Is.Empty);
-        await service.PatchLink(nodeId, target, [new() { Op = "replace", Path = "/context", Value = "changed" }], ownerId, false, default);
+        await Service.PatchLink(nodeId, target, [new() { Op = "replace", Path = "/context", Value = "changed" }], ownerId, false, default);
         Assert.That((await Messages()).Single().Body, Does.Contain("Link changed"));
         await Clear();
-        await service.UnlinkNodes(nodeId, target, ownerId, false);
+        await Service.UnlinkNodes(nodeId, target, ownerId, false);
         Assert.That((await Messages()).Single().Body, Does.Contain("Link removed"));
         await Clear();
-        await service.UnlinkNodes(nodeId, target, ownerId, false);
+        await Service.UnlinkNodes(nodeId, target, ownerId, false);
         Assert.That(await Messages(), Is.Empty);
     }
 
@@ -298,29 +298,29 @@ public class NodeHookHttpTests {
     [Test]
     public async Task CreateLinks_NotifyExistingEndpointOnce() {
         await Hook();
-        await service.CreateNode(new NodeDetails { Name = "new", Links = [nodeId, nodeId] }, ownerId);
+        await Service.CreateNode(new NodeDetails { Name = "new", Links = [nodeId, nodeId] }, ownerId);
         Assert.That((await Messages()).Single().Body, Does.Contain("Link added"));
     }
 
     /// <summary>delete node final notice removes hooks and notifies neighbors</summary>
     [Test]
     public async Task DeleteNode_FinalNotice_RemovesHooksAndNotifiesNeighbors() {
-        long target = (await service.CreateNode(new NodeDetails { Name = "neighbor", Links = [nodeId] }, ownerId)).Id;
+        long target = (await Service.CreateNode(new NodeDetails { Name = "neighbor", Links = [nodeId] }, ownerId)).Id;
         await Hook();
         await Hook(watched: target);
-        await service.Delete(nodeId, ownerId, false);
+        await Service.Delete(nodeId, ownerId, false);
         Message[] messages = await Messages();
         Assert.That(messages, Has.Length.EqualTo(2));
         Assert.That(messages.Any(m => m.Body.Contains($"Node #{nodeId} deleted")), Is.True);
         Assert.That(messages.Any(m => m.Body.Contains("Link removed")), Is.True);
-        Assert.That(await service.ListHooks(nodeId, readerId, readerId, false), Is.Empty);
+        Assert.That(await Service.ListHooks(nodeId, readerId, readerId, false), Is.Empty);
     }
 
     /// <summary>layout position change notifies once</summary>
     [Test]
     public async Task LayoutPositionChange_NotifiesOnce() {
         await Hook();
-        LayoutNodesService layout = new(db, NullLogger<LayoutNodesService>.Instance, service);
+        LayoutNodesService layout = new(db, NullLogger<LayoutNodesService>.Instance, Service);
         await layout.RunAsync();
         Assert.That((await Messages()).Single().Body, Does.Contain("Position changed"));
         await Clear();
@@ -335,7 +335,7 @@ public class NodeHookHttpTests {
         await Hook(tag: "second");
         await db.DBClient.NonQueryAsync("CREATE TRIGGER reject_message BEFORE INSERT ON message WHEN NEW.subject LIKE '[second]%' BEGIN SELECT RAISE(ABORT, 'test insertion failure'); END");
         Assert.CatchAsync(async () => await Patch("/status", "closed"));
-        Assert.That((await service.GetNodeById(nodeId, ownerId, false)).Status, Is.EqualTo("open"));
+        Assert.That((await Service.GetNodeById(nodeId, ownerId, false)).Status, Is.EqualTo("open"));
         Assert.That(await Messages(), Is.Empty);
     }
 
@@ -376,12 +376,12 @@ public class NodeHookHttpTests {
     [Test]
     public async Task ContentTypeChange_Notifies_AndSameEditDoesNot() {
         using MemoryStream data = new(Encoding.UTF8.GetBytes("body"));
-        await service.UploadContent(nodeId, "text/plain", data, ownerId, false);
+        await Service.UploadContent(nodeId, "text/plain", data, ownerId, false);
         await Hook();
-        await service.PatchContent(nodeId, [new ContentEdit { Unit = ContentEditUnit.Char, Start = 0, Length = 4, Value = "body" }], ownerId, false, default);
+        await Service.PatchContent(nodeId, [new ContentEdit { Unit = ContentEditUnit.Char, Start = 0, Length = 4, Value = "body" }], ownerId, false, default);
         Assert.That(await Messages(), Is.Empty);
         data.Position = 0;
-        await service.UploadContent(nodeId, "text/markdown", data, ownerId, false);
+        await Service.UploadContent(nodeId, "text/markdown", data, ownerId, false);
         Assert.That((await Messages()).Single().Body, Does.Contain("Content changed"));
     }
 
@@ -390,18 +390,18 @@ public class NodeHookHttpTests {
         if (events != null) await Hook(tag: tag, events: events.Value);
         await Hook(ownerId, tag: "control");
         using MemoryStream data = new(Encoding.UTF8.GetBytes("body"));
-        await service.UploadContent(nodeId, "text/plain", data, ownerId, false);
-        await service.LinkNodes(nodeId, target, ownerId, false);
+        await Service.UploadContent(nodeId, "text/plain", data, ownerId, false);
+        await Service.LinkNodes(nodeId, target, ownerId, false);
         await Patch("/name", "renamed");
         await Patch("/status", "closed");
         await Patch("/x", 9.0);
-        await service.Patch(nodeId, [new() { Op = "replace", Path = "/ownerId", Value = adminId }], adminId, true, default);
+        await Service.Patch(nodeId, [new() { Op = "replace", Path = "/ownerId", Value = adminId }], adminId, true, default);
         Assert.That(await Messages(ownerId), Has.Length.EqualTo(6));
         return await Messages();
     }
 
     async Task<long> PositionedTarget() =>
-        (await service.CreateNode(new NodeDetails { Name = "target", X = 100, Y = 100 }, ownerId)).Id;
+        (await Service.CreateNode(new NodeDetails { Name = "target", X = 100, Y = 100 }, ownerId)).Id;
 
     /// <summary>omitted or zero events are stored as all and notify every kind</summary>
     /// <param name="events">events value sent or null when omitted</param>
@@ -412,7 +412,7 @@ public class NodeHookHttpTests {
             ? new { nodeId, userId = readerId, tag = "route" }
             : new { nodeId, userId = readerId, tag = "route", events };
         await AssertStatus(await reader.PostAsJsonAsync("/api/nodehooks", payload), HttpStatusCode.OK);
-        Assert.That((await service.ListHooks(nodeId, readerId, readerId, false)).Single().Events, Is.EqualTo(NodeHookEvents.All));
+        Assert.That((await Service.ListHooks(nodeId, readerId, readerId, false)).Single().Events, Is.EqualTo(NodeHookEvents.All));
         Message[] messages = await ExerciseEveryKind(await PositionedTarget(), "unused", null);
         Assert.That(messages.Count(m => m.Subject.StartsWith("[route]")), Is.EqualTo(7));
     }
@@ -442,7 +442,7 @@ public class NodeHookHttpTests {
     [Test]
     public async Task Patch_FilteredHookMatchedOperation_BodyListsAllChanges() {
         await Hook(events: NodeHookEvents.Status);
-        await service.Patch(nodeId, [new() { Op = "replace", Path = "/status", Value = "closed" }, new() { Op = "replace", Path = "/name", Value = "renamed" }], ownerId, false, default);
+        await Service.Patch(nodeId, [new() { Op = "replace", Path = "/status", Value = "closed" }, new() { Op = "replace", Path = "/name", Value = "renamed" }], ownerId, false, default);
         Assert.That((await Messages()).Single().Body, Does.Contain("Status changed: open → closed").And.Contain("Name changed"));
     }
 
@@ -450,7 +450,7 @@ public class NodeHookHttpTests {
     [Test]
     public async Task Delete_FilteredHook_AlwaysSendsFinalNotice() {
         await Hook(events: NodeHookEvents.Content);
-        await service.Delete(nodeId, ownerId, false);
+        await Service.Delete(nodeId, ownerId, false);
         Assert.That((await Messages()).Single().Body, Does.Contain($"Node #{nodeId} deleted"));
     }
 
@@ -469,9 +469,9 @@ public class NodeHookHttpTests {
     /// <summary>owner change that removes read access reaches a status only hook</summary>
     [Test]
     public async Task Patch_StatusOnlyHookOwnerChange_NotifiesOnReadLoss() {
-        await service.Patch(nodeId, [new() { Op = "replace", Path = "/ownerId", Value = readerId }, new() { Op = "replace", Path = "/access", Value = "None" }], adminId, true, default);
+        await Service.Patch(nodeId, [new() { Op = "replace", Path = "/ownerId", Value = readerId }, new() { Op = "replace", Path = "/access", Value = "None" }], adminId, true, default);
         await Hook(events: NodeHookEvents.Status);
-        await service.Patch(nodeId, [new() { Op = "replace", Path = "/ownerId", Value = adminId }], adminId, true, default);
+        await Service.Patch(nodeId, [new() { Op = "replace", Path = "/ownerId", Value = adminId }], adminId, true, default);
         Assert.That((await Messages()).Single().Body, Is.EqualTo($"Access changed for node #{nodeId}."));
     }
 
@@ -480,12 +480,12 @@ public class NodeHookHttpTests {
     public async Task RegisterHook_ReRegisterWithNewEvents_UpdatesFilterInPlace() {
         await Hook(events: NodeHookEvents.Content);
         NodeHook stored = await Hook(events: NodeHookEvents.Status);
-        NodeHook[] hooks = await service.ListHooks(nodeId, readerId, readerId, false);
+        NodeHook[] hooks = await Service.ListHooks(nodeId, readerId, readerId, false);
         Assert.That(hooks, Has.Length.EqualTo(1));
         Assert.That(hooks.Single().Events, Is.EqualTo(NodeHookEvents.Status));
         Assert.That(stored.Events, Is.EqualTo(NodeHookEvents.Status));
         using MemoryStream data = new(Encoding.UTF8.GetBytes("body"));
-        await service.UploadContent(nodeId, "text/plain", data, ownerId, false);
+        await Service.UploadContent(nodeId, "text/plain", data, ownerId, false);
         Assert.That(await Messages(), Is.Empty);
         await Patch("/status", "closed");
         Assert.That(await Messages(), Has.Length.EqualTo(1));
@@ -497,6 +497,6 @@ public class NodeHookHttpTests {
     [TestCase(-1)]
     public async Task RegisterHook_UnknownEventFlags_Returns400(int events) {
         await AssertStatus(await reader.PostAsJsonAsync("/api/nodehooks", new { nodeId, userId = readerId, tag = "route", events }), HttpStatusCode.BadRequest);
-        Assert.That(await service.ListHooks(nodeId, readerId, readerId, false), Is.Empty);
+        Assert.That(await Service.ListHooks(nodeId, readerId, readerId, false), Is.Empty);
     }
 }

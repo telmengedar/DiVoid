@@ -20,6 +20,7 @@ namespace Backend.tests.Tests;
 [TestFixture, Parallelizable]
 public class CliLayoutNodesHookTests {
 
+    /// <summary>a CLI layout run that positions a hooked node writes the hook message</summary>
     [Test, Parallelizable]
     public async Task LayoutNodes_HookedUnpositionedNode_WritesHookMessage() {
         string database = Path.Combine(Path.GetTempPath(), $"layout-hook-cli-{Guid.NewGuid():N}.db3");
