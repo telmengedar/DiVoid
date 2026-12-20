@@ -4,36 +4,113 @@ using Backend.Models.Users;
 using Backend.Services.Messages;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Pooshit.Http;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
 
 namespace Backend.tests.Tests;
 
-/// <summary>Checks the core message list carries no channel fields.</summary>
+/// <summary>Checks the core message list carries no channel fields and tolerates the retired field names.</summary>
 [TestFixture, Parallelizable]
 public class MessageListFieldTests {
-    /// <summary>Checks a channel field is rejected as a field and absent from the default list.</summary>
-    /// <param name="field">The field name that used to expose Teams data.</param>
-    /// <returns>The asynchronous check.</returns>
-    [TestCase("teams"), TestCase("replytransport"), TestCase("externalauthordisplayname"), Parallelizable]
-    public async Task List_TeamsFieldRequested_Returns400(string field) {
-        using JwtAuthFixture fixture = new();
+    static readonly string[] CoreFields = ["id", "authorid", "recipientid", "subject", "body", "createdat"];
+    static readonly string[] RetiredFields = ["replytransport", "externalauthordisplayname", "teams"];
+
+    static async Task<(JwtAuthFixture Fixture, long UserId, long MessageId, HttpOptions Options)> Seed(TeamsLogCapture capture) {
+        JwtAuthFixture fixture = new(configureServices: services => services.AddSingleton<ILoggerProvider>(capture));
         long userId = await fixture.EntityManager.Insert<User>()
             .Columns(user => user.Name, user => user.Email, user => user.Enabled, user => user.Permissions, user => user.CreatedAt)
-            .Values("field-" + field, field + "@test.com", true, Json.WriteString(new[] { "read" }), DateTime.UtcNow).ReturnID().ExecuteAsync();
-        await fixture.Services.GetRequiredService<IMessageService>().Create(userId, new MessageDetails { RecipientId = userId, Subject = "listed", Body = "body" });
-        HttpOptions options = new() { TokenProvider = new NodeChangeTokenProvider(fixture.MintToken(userId: userId)) };
-        IHttpService http = fixture.HttpService();
+            .Values("fields-" + Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N") + "@test.com", true, Json.WriteString(new[] { "read" }), DateTime.UtcNow).ReturnID().ExecuteAsync();
+        MessageDetails created = await fixture.Services.GetRequiredService<IMessageService>().Create(userId, new MessageDetails { RecipientId = userId, Subject = "listed", Body = "listed body" });
+        return (fixture, userId, created.Id, new HttpOptions { TokenProvider = new NodeChangeTokenProvider(fixture.MintToken(userId: userId)) });
+    }
 
-        using HttpResponseMessage control = await http.Get<HttpResponseMessage>(Rest.PathQuery(new QueryParameters("fields", "id,subject"), TestSetup.BaseUrl, "api", "messages"), options);
-        using HttpResponseMessage standard = await http.Get<HttpResponseMessage>(Rest.Path(TestSetup.BaseUrl, "api", "messages"), options);
-        using HttpResponseMessage requested = await http.Get<HttpResponseMessage>(Rest.PathQuery(new QueryParameters("fields", "id," + field), TestSetup.BaseUrl, "api", "messages"), options);
+    static Task<HttpResponseMessage> List(JwtAuthFixture fixture, HttpOptions options, params string[] fields) {
+        string path = Rest.Path(TestSetup.BaseUrl, "api", "messages") + (fields.Length > 0 ? "?" + string.Join("&", fields.Select(field => "fields=" + field)) : "");
+        return fixture.HttpService().Get<HttpResponseMessage>(path, options);
+    }
 
-        string standardBody = await standard.Content.ReadAsStringAsync();
-        Assert.That(control.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(standardBody, Does.Contain("listed"));
-        Assert.That(standardBody.ToLowerInvariant(), Does.Not.Contain("teams").And.Not.Contain("replytransport").And.Not.Contain("externalauthordisplayname"));
-        Assert.That(requested.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    static async Task<Dictionary<string, object>> Row(HttpResponseMessage response) {
+        string body = await response.Content.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
+        return Json.Read<Page<Dictionary<string, object>>>(body).Result.Single();
+    }
+
+    static string[] Warnings(TeamsLogCapture capture) => capture.Messages.Where(message => message.Contains("message.list.retiredfields")).ToArray();
+
+    /// <summary>Checks the exact request of an old client is served with every core field valued and logs the caller once.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task List_RetiredFieldRequested_ServesRemainingFieldsAndLogsCaller() {
+        TeamsLogCapture capture = new();
+        (JwtAuthFixture fixture, long userId, long messageId, HttpOptions options) = await Seed(capture);
+        using (fixture) {
+            using HttpResponseMessage old = await List(fixture, options, [.. CoreFields, .. RetiredFields]);
+            using HttpResponseMessage standard = await List(fixture, options);
+
+            Dictionary<string, object> row = await Row(old);
+            Assert.That(row.Keys, Is.EquivalentTo(new[] { "id", "authorId", "recipientId", "subject", "body", "createdAt" }));
+            Assert.That(Convert.ToInt64(row["id"]), Is.EqualTo(messageId));
+            Assert.That(Convert.ToInt64(row["authorId"]), Is.EqualTo(userId));
+            Assert.That(Convert.ToInt64(row["recipientId"]), Is.EqualTo(userId));
+            Assert.That(row["subject"], Is.EqualTo("listed"));
+            Assert.That(row["body"], Is.EqualTo("listed body"));
+            Assert.That(Convert.ToDateTime(row["createdAt"]), Is.GreaterThan(DateTime.UtcNow.AddMinutes(-5)));
+            Assert.That(Warnings(capture), Has.Length.EqualTo(1));
+            Assert.That(Warnings(capture)[0], Does.Contain("caller=" + userId).And.EndWith("fields=replytransport,externalauthordisplayname,teams"));
+            string standardBody = await standard.Content.ReadAsStringAsync();
+            Assert.That(standardBody, Does.Contain("listed"));
+            Assert.That(standardBody.ToLowerInvariant(), Does.Not.Contain("teams").And.Not.Contain("replytransport").And.Not.Contain("externalauthordisplayname"));
+            Assert.That(Warnings(capture), Has.Length.EqualTo(1));
+        }
+    }
+
+    /// <summary>Checks retired names match regardless of case, as the field mapper does for every other name.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task List_RetiredFieldInMixedCase_ServesRemainingFields() {
+        (JwtAuthFixture fixture, _, long messageId, HttpOptions options) = await Seed(new TeamsLogCapture());
+        using (fixture) {
+            using HttpResponseMessage response = await List(fixture, options, "Id", "Subject", "replyTransport", "TEAMS", "externalAuthorDisplayName");
+
+            Dictionary<string, object> row = await Row(response);
+            Assert.That(Convert.ToInt64(row["id"]), Is.EqualTo(messageId));
+            Assert.That(row["subject"], Is.EqualTo("listed"));
+        }
+    }
+
+    /// <summary>Checks a genuinely unknown field beside a retired one is still rejected and named.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task List_UnknownFieldBesideRetiredField_Returns400NamingUnknown() {
+        (JwtAuthFixture fixture, _, _, HttpOptions options) = await Seed(new TeamsLogCapture());
+        using (fixture) {
+            using HttpResponseMessage control = await List(fixture, options, "id", "teams");
+            using HttpResponseMessage response = await List(fixture, options, "id", "teams", "bogusfield");
+
+            string body = await response.Content.ReadAsStringAsync();
+            Assert.That(control.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), body);
+            Assert.That(body, Does.Contain("bogusfield").And.Not.Contain("Unknown field 'teams'"));
+        }
+    }
+
+    /// <summary>Checks a request naming only retired fields gets the same valued row as the default list.</summary>
+    /// <param name="field">The retired field name.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase("teams"), TestCase("replytransport"), TestCase("externalauthordisplayname"), Parallelizable]
+    public async Task List_OnlyRetiredFieldsRequested_ServesDefaultFields(string field) {
+        (JwtAuthFixture fixture, long userId, long messageId, HttpOptions options) = await Seed(new TeamsLogCapture());
+        using (fixture) {
+            using HttpResponseMessage standard = await List(fixture, options);
+            using HttpResponseMessage response = await List(fixture, options, field);
+
+            Dictionary<string, object> expected = await Row(standard);
+            Assert.That(Convert.ToInt64(expected["id"]), Is.EqualTo(messageId));
+            Assert.That(Convert.ToInt64(expected["authorId"]), Is.EqualTo(userId));
+            Assert.That(expected["body"], Is.EqualTo("listed body"));
+            Assert.That(await Row(response), Is.EqualTo(expected));
+        }
     }
 }
