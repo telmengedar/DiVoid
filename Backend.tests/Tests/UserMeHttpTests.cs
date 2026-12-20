@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -148,7 +149,7 @@ public class UserMeHttpTests
             db,
             new KeyGenerator(),
             config,
-            NullLogger<ApiKeyService>.Instance, new NodeChangeFeed());
+            NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new NodeChangeFeed(), []));
 
         // Key carries only "read" — deliberately different from user's "admin"
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {

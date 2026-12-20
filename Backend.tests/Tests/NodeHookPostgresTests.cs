@@ -1,8 +1,10 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.Services.Embeddings;
+using Backend.Services.Messages;
 using Backend.Services.Nodes;
 using Backend.tests.Fixtures;
 using Npgsql;
@@ -32,7 +34,7 @@ public class NodeHookPostgresTests {
         database = new();
         await database.Start();
         db = database.Entities;
-        service = new(db, new EmbeddingCapability(false), EmbeddingProducers.Function, new NodeChangeFeed());
+        service = new(db, new EmbeddingCapability(false), EmbeddingProducers.Function, new UnitOfWorkRunner(db, new NodeChangeFeed(), [new NodeHookNotifier(db, new MessageService(db))]));
         userId = await db.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.CreatedAt).Values("subscriber", true, DateTime.UtcNow).ReturnID().ExecuteAsync();
         nodeId = (await service.CreateNode(new NodeDetails { Name = "watched", Status = "open" }, userId)).Id;
     }

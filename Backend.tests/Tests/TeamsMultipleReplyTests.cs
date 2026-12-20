@@ -2,8 +2,9 @@ using System.Net;
 using Backend.Errors.Exceptions;
 using Backend.Models.Messages;
 using Backend.Models.Users;
-using Backend.Services.Messages;
+using Backend.Services.NodeChanges;
 using Backend.Services.Teams;
+using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
 using Pooshit.AspNetCore.Services.Errors;
@@ -334,7 +335,7 @@ public class TeamsMultipleReplyTests {
         using HttpResponseMessage first = await fixture.CreateReply(id, key);
         string saved = key.ToString("D");
         await new SchemaService(database.Entities.DBClient).CreateOrUpdateSchema<TeamsMessageReply>();
-        Assert.CatchAsync(async () => await MessageService.Transact(database.Entities, async transaction => {
+        Assert.CatchAsync(async () => await new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []).RunAsync(async transaction => {
             await database.Entities.Insert<TeamsMessageReply>().Columns(row => row.MessageId, row => row.ReplyId)
                 .Values(id, saved).ExecuteAsync(transaction);
             return true;

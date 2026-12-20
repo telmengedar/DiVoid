@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -10,6 +11,7 @@ using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.Services.Embeddings;
 using Backend.Services.Layout;
+using Backend.Services.Messages;
 using Backend.Services.Nodes;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -41,7 +43,7 @@ public class NodeHookHttpTests {
     public async Task Setup() {
         fixture = new();
         db = fixture.EntityManager;
-        service = new(db, new EmbeddingCapability(false), EmbeddingProducers.Function, new NodeChangeFeed());
+        service = new(db, new EmbeddingCapability(false), EmbeddingProducers.Function, new UnitOfWorkRunner(db, new NodeChangeFeed(), [new NodeHookNotifier(db, new MessageService(db))]));
         ownerId = await User("owner");
         readerId = await User("reader");
         adminId = await User("admin", "[\"admin\",\"write\",\"read\"]");
