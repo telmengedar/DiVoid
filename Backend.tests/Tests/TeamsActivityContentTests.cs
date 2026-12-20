@@ -48,7 +48,6 @@ public class TeamsActivityContentTests {
             Assert.That(retained.RawActivity, Is.EqualTo(Encoding.UTF8.GetBytes(wire)));
             Assert.That(inbox.Body, Does.Contain("vor😂nachMax"));
             Assert.That(inbox.Body, Does.Not.Contain("hidden"));
-            Assert.That(inbox.ReplyTransport, Is.EqualTo("teams"));
         });
         TeamsActivityDetails view = await Read(fixture, inbox.Id);
         string content = Json.WriteString(view.Activity);
@@ -358,7 +357,7 @@ public class TeamsActivityContentTests {
         Assert.That(Json.WriteString(view), Does.Not.Contain("secret-access"));
         Assert.That(inbox.Body, Does.Not.Contain("secret-access"));
         if (!signIn) {
-            TeamsMessageMetadata metadata = Json.Read<TeamsMessageMetadata>(inbox.TeamsMetadata);
+            TeamsMessageMetadata metadata = (await TeamsInboxRecords.Read(fixture, database.RecipientId, inbox.Id)).Teams;
             Assert.That(metadata.Submit.Data["state"], Is.EqualTo("functional-state"));
             Assert.That(metadata.Submit.Data["token"], Is.EqualTo("functional-token"));
             Assert.That(metadata.Submit.Data["proof"], Is.EqualTo("user-proof"));

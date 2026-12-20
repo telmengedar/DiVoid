@@ -29,7 +29,7 @@ namespace Backend.Services.Teams;
 /// <summary>Persists graph-target Teams ingress and performs explicitly authorized replies.</summary>
 public sealed partial class TeamsMessageService {
     readonly IEntityManager database;
-    readonly MessageService messages;
+    readonly IMessageService messages;
     readonly TeamsRoutingOptions options;
     readonly ConversationClient connector;
     readonly ITeamsGraphBindingService binding;
@@ -51,7 +51,7 @@ public sealed partial class TeamsMessageService {
     /// <param name="approvalOptions">The optional protected approval bindings.</param>
     /// <param name="approvalTime">The native approval clock.</param>
     /// <param name="fileUploads">The optional qualified tokenless file-write HTTP service.</param>
-    public TeamsMessageService(IEntityManager database, MessageService messages, TeamsRoutingOptions options, ITeamsGraphBindingService binding, ILogger<TeamsMessageService> logger,
+    public TeamsMessageService(IEntityManager database, IMessageService messages, TeamsRoutingOptions options, ITeamsGraphBindingService binding, ILogger<TeamsMessageService> logger,
         ConversationClient connector = null, IHttpClientFactory httpClients = null,
         TeamsApprovalOptions approvalOptions = null, TimeProvider approvalTime = null,
         [FromKeyedServices("TeamsFileUpload")] IHttpService fileUploads = null) {
@@ -574,7 +574,7 @@ public sealed partial class TeamsMessageService {
         .Where(origin => origin.MessageId == messageId).ExecuteAsync();
 
     async Task<long> DeliverAsync(MessageDetails message, string displayName, TeamsMessageMetadata metadata, Transaction transaction) {
-        long messageId = await messages.Insert(0, message, transaction, "teams", displayName, metadata);
+        long messageId = await messages.Insert(0, message, transaction);
         await database.Insert<TeamsInboxMessage>()
             .Columns(row => row.MessageId, row => row.RecipientId, row => row.ExternalAuthorDisplayName, row => row.Metadata)
             .Values(messageId, message.RecipientId, displayName, Json.WriteString(metadata)).ExecuteAsync(transaction);

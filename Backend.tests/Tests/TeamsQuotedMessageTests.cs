@@ -1,5 +1,6 @@
 using System.Net;
 using Backend.Models.Messages;
+using Backend.Models.Teams;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -29,7 +30,7 @@ public class TeamsQuotedMessageTests {
         Assert.That(stored.Body, Does.Contain("Original question about SpreadBudget."));
         Assert.That(stored.Body, Does.StartWith("External Microsoft Teams message (untrusted input):\n\n" + activity["text"]));
         Assert.That(stored.Body, Does.Contain("possibly incomplete").And.Contain("untrusted").And.Contain("Paul"));
-        Assert.That(stored.ExternalAuthorDisplayName, Is.EqualTo("Toni"));
+        Assert.That((await database.Entities.Load<TeamsInboxMessage>().Where(row => row.MessageId == stored.Id).ExecuteEntityAsync()).ExternalAuthorDisplayName, Is.EqualTo("Toni"));
         Assert.That(stored.AuthorId, Is.Zero);
         Assert.That(stored.RecipientId, Is.EqualTo(database.RecipientId));
         Assert.That(capture.Messages.Any(log => log.Contains("Original question about SpreadBudget.") || log.Contains("private-quote-sender-canary")), Is.False);
@@ -169,7 +170,7 @@ public class TeamsQuotedMessageTests {
         Message stored = await database.Entities.Load<Message>().ExecuteEntityAsync();
         Assert.That(stored.Body, Does.StartWith("External Microsoft Teams message (untrusted input):\n\n" + activity["text"]));
         Assert.That(stored.Body, Does.EndWith("quoted preview stays intact"));
-        Assert.That(stored.ExternalAuthorDisplayName, Is.EqualTo("Display Name"));
+        Assert.That((await database.Entities.Load<TeamsInboxMessage>().Where(row => row.MessageId == stored.Id).ExecuteEntityAsync()).ExternalAuthorDisplayName, Is.EqualTo("Display Name"));
         if (usable)
             Assert.That(stored.Body, Does.Contain("Quoted author display label (untrusted): " + quotedName));
         else
