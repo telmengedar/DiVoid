@@ -50,11 +50,11 @@ namespace Backend.tests.Tests;
 [TestFixture]
 public class SemanticSearchTests
 {
-    static readonly IEmbeddingCapability EnabledCapability = new EmbeddingCapability(true);
+    static readonly IEmbeddingCapability EnabledCapability = new EmbeddingCapability(true, EmbeddingProducers.Function);
     static readonly IEmbeddingCapability DisabledCapability = new EmbeddingCapability(false);
 
     static NodeService MakeService(DatabaseFixture fixture, IEmbeddingCapability? capability = null)
-        => new(fixture.EntityManager, capability ?? DisabledCapability, EmbeddingProducers.Function, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        => new(fixture.EntityManager, capability ?? DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
 
     static Task<NodeDetails> CreateNode(NodeService svc, string type = "task", string name = "node")
         => svc.CreateNode(new NodeDetails { Type = type, Name = name }, callerId: 0);

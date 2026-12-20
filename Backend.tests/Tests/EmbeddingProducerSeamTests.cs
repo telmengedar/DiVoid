@@ -107,7 +107,7 @@ public class EmbeddingProducerSeamTests
         Mock<IDBClient> client = new();
         client.SetupGet(c => c.DBInfo).Returns(new PostgreInfo());
         client.Setup(c => c.ReaderAsync(It.IsAny<Transaction>(), It.IsAny<string>(), It.IsAny<IEnumerable<object>>(), It.IsAny<CancellationToken>())).Throws<QueryExecuted>();
-        return new(new EntityManager(client.Object), new EmbeddingCapability(true), producer, new UnitOfWorkRunner(new EntityManager(client.Object), new NodeChangeFeed(), []));
+        return new(new EntityManager(client.Object), new EmbeddingCapability(true, producer), new UnitOfWorkRunner(new EntityManager(client.Object), new NodeChangeFeed(), []));
     }
 
     [Test, Parallelizable]
@@ -127,7 +127,7 @@ public class EmbeddingProducerSeamTests
     {
         RecordingEmbeddingProducer producer = new();
         Mock<IDBClient> client = CreateClient(sql => sql.Contains("INNER JOIN nodetype") ? NodeRow() : NameTable("named"));
-        NodeService service = new(new EntityManager(client.Object), new EmbeddingCapability(true), producer, new UnitOfWorkRunner(new EntityManager(client.Object), new NodeChangeFeed(), []));
+        NodeService service = new(new EntityManager(client.Object), new EmbeddingCapability(true, producer), new UnitOfWorkRunner(new EntityManager(client.Object), new NodeChangeFeed(), []));
 
         await service.UploadContent(5, "text/markdown", new MemoryStream(Encoding.UTF8.GetBytes("body")), callerId: 0, isAdmin: true);
 
@@ -140,7 +140,7 @@ public class EmbeddingProducerSeamTests
     {
         RecordingEmbeddingProducer producer = new();
         Mock<IDBClient> client = CreateClient(sql => sql.Contains("INNER JOIN nodetype") ? NodeRow() : NodeFields("renamed", "text/plain", Encoding.UTF8.GetBytes("body")));
-        NodeService service = new(new EntityManager(client.Object), new EmbeddingCapability(true), producer, new UnitOfWorkRunner(new EntityManager(client.Object), new NodeChangeFeed(), []));
+        NodeService service = new(new EntityManager(client.Object), new EmbeddingCapability(true, producer), new UnitOfWorkRunner(new EntityManager(client.Object), new NodeChangeFeed(), []));
 
         await service.Patch(5, [new PatchOperation { Op = "replace", Path = "/name", Value = "renamed" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -153,7 +153,7 @@ public class EmbeddingProducerSeamTests
     {
         RecordingEmbeddingProducer producer = new();
         Mock<IDBClient> client = CreateClient(sql => sql.Contains("INNER JOIN nodetype") ? NodeRow() : NameTable("named"));
-        NodeService service = new(new EntityManager(client.Object), new EmbeddingCapability(true), producer, new UnitOfWorkRunner(new EntityManager(client.Object), new NodeChangeFeed(), []));
+        NodeService service = new(new EntityManager(client.Object), new EmbeddingCapability(true, producer), new UnitOfWorkRunner(new EntityManager(client.Object), new NodeChangeFeed(), []));
 
         await service.CreateNode(new NodeDetails { Type = "task", Name = "named" }, callerId: 0);
 
@@ -166,7 +166,7 @@ public class EmbeddingProducerSeamTests
     {
         RecordingEmbeddingProducer producer = new();
         Mock<IDBClient> client = CreateClient(_ => CandidateTable());
-        EmbeddingBackfillService backfill = new(new EntityManager(client.Object), new EmbeddingCapability(true), new Mock<IEmbeddingModelGuard>().Object, NullLogger<EmbeddingBackfillService>.Instance, producer);
+        EmbeddingBackfillService backfill = new(new EntityManager(client.Object), new EmbeddingCapability(true, producer), new Mock<IEmbeddingModelGuard>().Object, NullLogger<EmbeddingBackfillService>.Instance);
 
         await backfill.RunAsync();
 
@@ -181,7 +181,7 @@ public class EmbeddingProducerSeamTests
         List<string> order = [];
         Mock<IEmbeddingModelGuard> guard = new();
         guard.Setup(g => g.EnsureAsync(It.IsAny<string>())).Callback(() => order.Add("guard")).Returns(Task.CompletedTask);
-        EmbeddingBackfillService backfill = new(new EntityManager(client.Object), new EmbeddingCapability(true), guard.Object, NullLogger<EmbeddingBackfillService>.Instance, producer);
+        EmbeddingBackfillService backfill = new(new EntityManager(client.Object), new EmbeddingCapability(true, producer), guard.Object, NullLogger<EmbeddingBackfillService>.Instance);
 
         await backfill.RunAsync();
 
@@ -194,7 +194,7 @@ public class EmbeddingProducerSeamTests
         RecordingEmbeddingProducer producer = new();
         Mock<IEmbeddingModelGuard> guard = new();
         guard.Setup(g => g.EnsureAsync(It.IsAny<string>())).ThrowsAsync(new InvalidOperationException("mismatch"));
-        EmbeddingBackfillService backfill = new(new EntityManager(CreateClient(_ => CandidateTable()).Object), new EmbeddingCapability(true), guard.Object, NullLogger<EmbeddingBackfillService>.Instance, producer);
+        EmbeddingBackfillService backfill = new(new EntityManager(CreateClient(_ => CandidateTable()).Object), new EmbeddingCapability(true, producer), guard.Object, NullLogger<EmbeddingBackfillService>.Instance);
 
         Assert.ThrowsAsync<InvalidOperationException>(() => backfill.RunAsync());
 
@@ -301,23 +301,16 @@ public class EmbeddingProducerSeamTests
     }
 
     [Test, Parallelizable]
-    [Description("DiVoid #17524 unit 1: the Postgres function producer names the gemini model")]
-    public void PostgresFunctionProducer_NamesGeminiModel()
-    {
-        Assert.That(EmbeddingProducers.Function.Model, Is.EqualTo("gemini-embedding-001"));
-    }
-
-    [Test, Parallelizable]
-    [Description("DiVoid #17524 unit 1: the shared registration helper registers the function producer and derives the capability from the database type")]
+    [Description("DiVoid #17524 unit 1: the shared registration helper derives the capability from the database type and exposes the function producer through it only on a vector database")]
     [TestCase("Postgres", true)]
     [TestCase("Sqlite", false)]
-    public void AddEmbedding_RegistersFunctionProducerAndCapability(string databaseType, bool enabled)
+    public void AddEmbedding_FunctionProducerConfigured_ExposesProducerOnlyOnVectorDatabase(string databaseType, bool enabled)
     {
         IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Database:Type"] = databaseType, ["Embedding:Producer"] = "PostgresFunction" }).Build();
         using ServiceProvider provider = new ServiceCollection().AddEmbedding(configuration).BuildServiceProvider();
 
         Assert.Multiple(() => {
-            Assert.That(provider.GetRequiredService<IEmbeddingProducer>(), Is.TypeOf<PostgresFunctionEmbeddingProducer>());
+            Assert.That(provider.GetRequiredService<IEmbeddingCapability>().Producer is PostgresFunctionEmbeddingProducer, Is.EqualTo(enabled));
             Assert.That(provider.GetRequiredService<IEmbeddingCapability>().IsEnabled, Is.EqualTo(enabled));
         });
     }

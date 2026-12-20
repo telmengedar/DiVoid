@@ -22,7 +22,7 @@ public class EmbeddingWindowsPostgresManualTests
     static bool EqualsProducerEmbedding(EmbeddingPostgresDatabase database, long id, string text)
     {
         return database.Scalar<bool>($"SELECT embedding = {ProducerEmbeddingSql} FROM node WHERE id = @id",
-                                     ("id", id), ("model", PostgresFunctionEmbeddingProducer.ModelId), ("text", text));
+                                     ("id", id), ("model", StubFunctionEmbeddingProducer.ModelId), ("text", text));
     }
 
     [Test, Parallelizable]
@@ -33,8 +33,8 @@ public class EmbeddingWindowsPostgresManualTests
     {
         using EmbeddingPostgresDatabase database = new();
         await database.Start();
-        NodeService service = new(database.Entities, new EmbeddingCapability(true), EmbeddingProducers.Function, new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
-        EmbeddingBackfillService backfill = new(database.Entities, new EmbeddingCapability(true), new EmbeddingModelGuard(database.Entities, new EmbeddingCapability(true), NullLogger<EmbeddingModelGuard>.Instance), NullLogger<EmbeddingBackfillService>.Instance, EmbeddingProducers.Function);
+        NodeService service = new(database.Entities, new EmbeddingCapability(true, EmbeddingProducers.Function), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
+        EmbeddingBackfillService backfill = new(database.Entities, new EmbeddingCapability(true, EmbeddingProducers.Function), new EmbeddingModelGuard(database.Entities, new EmbeddingCapability(true), NullLogger<EmbeddingModelGuard>.Instance), NullLogger<EmbeddingBackfillService>.Instance);
         byte[] body = "short body"u8.ToArray();
 
         NodeDetails node = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "short node" }, callerId: 0);
@@ -65,7 +65,7 @@ public class EmbeddingWindowsPostgresManualTests
     {
         using EmbeddingPostgresDatabase database = new();
         await database.Start();
-        NodeService service = new(database.Entities, new EmbeddingCapability(true), EmbeddingProducers.Function, new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
+        NodeService service = new(database.Entities, new EmbeddingCapability(true, EmbeddingProducers.Function), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
         byte[] body = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 5000).Select(i => $"w{i} "))[..20000]);
         string[] windows = EmbeddingInputComposer.ComposeWindows("long node", body, "text/markdown");
 
@@ -74,7 +74,7 @@ public class EmbeddingWindowsPostgresManualTests
 
         double norm = database.Scalar<double>("SELECT vector_norm(embedding) FROM node WHERE id = @id", ("id", node.Id));
         double cosine = database.Scalar<double>("SELECT 1 - (n.embedding <=> (SELECT avg(l2_normalize(subvector(embedding(@model, w)::vector, 1, 768))) FROM unnest(@windows) w)) FROM node n WHERE n.id = @id",
-                                                ("id", node.Id), ("model", PostgresFunctionEmbeddingProducer.ModelId), ("windows", windows));
+                                                ("id", node.Id), ("model", StubFunctionEmbeddingProducer.ModelId), ("windows", windows));
         Assert.Multiple(() => {
             Assert.That(windows, Has.Length.EqualTo(5));
             Assert.That(norm, Is.EqualTo(1.0).Within(1e-4));

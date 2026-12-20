@@ -1,9 +1,9 @@
 namespace Backend.Services.Embeddings;
 
 /// <summary>
-/// indicates whether the active database supports the server-side embedding() function.
-/// registered as a singleton at startup, derived from Database:Type configuration.
-/// true only for Postgres deployments where the embedding function is expected to exist.
+/// tells whether semantic search is available on the active database and carries the registered embedding producer.
+/// registered as a singleton at startup, derived from Database:Type configuration and the producer registration.
+/// enabled only for Postgres deployments, the producer is null when none is registered.
 /// </summary>
 public interface IEmbeddingCapability {
 
@@ -13,4 +13,9 @@ public interface IEmbeddingCapability {
     /// false on SQLite (test fixture) — the embedding step is skipped entirely.
     /// </summary>
     bool IsEnabled { get; }
+
+    /// <summary>
+    /// the registered embedding producer, null when none is registered
+    /// </summary>
+    IEmbeddingProducer Producer { get; }
 }

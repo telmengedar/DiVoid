@@ -1,5 +1,3 @@
-using Backend.Services.NodeChanges;
-using Backend.Services.Transactions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -9,11 +7,10 @@ using System.Text.Json.Serialization;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
-using Backend.Services.Embeddings;
 using Backend.Services.Layout;
-using Backend.Services.Messages;
 using Backend.Services.Nodes;
 using Backend.tests.Fixtures;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using Pooshit.AspNetCore.Services.Patches;
@@ -29,7 +26,7 @@ public class NodeHookHttpTests {
 
     JwtAuthFixture fixture = null!;
     IEntityManager db = null!;
-    NodeService service = null!;
+    INodeService service = null!;
     HttpClient owner = null!;
     HttpClient reader = null!;
     HttpClient admin = null!;
@@ -43,7 +40,7 @@ public class NodeHookHttpTests {
     public async Task Setup() {
         fixture = new();
         db = fixture.EntityManager;
-        service = new(db, new EmbeddingCapability(false), EmbeddingProducers.Function, new UnitOfWorkRunner(db, new NodeChangeFeed(), [new NodeHookNotifier(db, new MessageService(db))]));
+        service = fixture.Services.GetRequiredService<INodeService>();
         ownerId = await User("owner");
         readerId = await User("reader");
         adminId = await User("admin", "[\"admin\",\"write\",\"read\"]");

@@ -123,7 +123,7 @@ public class OrganizationBoundaryTests {
         using OrganizationTestEnvironment environment = await OrganizationTestEnvironment.Create(true);
         long reader = await environment.User(environment.OrganizationId);
         long other = await environment.User(environment.OtherOrganizationId);
-        NodeService semantic = new(environment.Database, new EmbeddingCapability(true), EmbeddingProducers.Function, new UnitOfWorkRunner(environment.Database, environment.Graph.Feed, []));
+        NodeService semantic = new(environment.Database, new EmbeddingCapability(true, EmbeddingProducers.Function), new UnitOfWorkRunner(environment.Database, environment.Graph.Feed, []));
         NodeDetails hidden = await semantic.CreateNode(new NodeDetails { Type = "secret", Name = "target query", Access = NodeAccess.OrgRead }, other);
         NodeDetails visible = await semantic.CreateNode(new NodeDetails { Type = "public", Name = "different visible query", Access = NodeAccess.Read }, environment.Graph.OwnerId);
         AsyncPageResponseWriter<NodeDetails> writer = await semantic.ListPaged(new NodeFilter { Query = "target query", Count = 1 }, reader, false);

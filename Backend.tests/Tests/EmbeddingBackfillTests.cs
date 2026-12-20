@@ -22,13 +22,13 @@ namespace Backend.tests.Tests;
 public class EmbeddingBackfillTests
 {
     static readonly IEmbeddingCapability DisabledCapability = new EmbeddingCapability(false);
-    static readonly IEmbeddingCapability EnabledCapability  = new EmbeddingCapability(true);
+    static readonly IEmbeddingCapability EnabledCapability  = new EmbeddingCapability(true, EmbeddingProducers.Function);
 
     static NodeService MakeNodeService(DatabaseFixture fixture)
-        => new(fixture.EntityManager, DisabledCapability, EmbeddingProducers.Function, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        => new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
 
     static EmbeddingBackfillService MakeBackfill(DatabaseFixture fixture, IEmbeddingCapability capability)
-        => new(fixture.EntityManager, capability, new EmbeddingModelGuard(fixture.EntityManager, capability, NullLogger<EmbeddingModelGuard>.Instance), NullLogger<EmbeddingBackfillService>.Instance, EmbeddingProducers.Function);
+        => new(fixture.EntityManager, capability, new EmbeddingModelGuard(fixture.EntityManager, capability, NullLogger<EmbeddingModelGuard>.Instance), NullLogger<EmbeddingBackfillService>.Instance);
 
     // -----------------------------------------------------------------------
     // 1. Capability disabled (SQLite) — exits immediately, no DB writes
@@ -185,7 +185,7 @@ public class EmbeddingBackfillTests
     static EmbeddingBackfillService MakeRecordingBackfill(DatabaseFixture fixture, Func<Task>? beforeWrite = null, ILogger<EmbeddingBackfillService>? logger = null)
     {
         IEntityManager recording = new EntityManager(EmbeddingWriteMarkerClient.Wrap(fixture.EntityManager.DBClient, beforeWrite));
-        return new EmbeddingBackfillService(recording, EnabledCapability, new EmbeddingModelGuard(recording, EnabledCapability, NullLogger<EmbeddingModelGuard>.Instance), logger ?? NullLogger<EmbeddingBackfillService>.Instance, EmbeddingProducers.Function);
+        return new EmbeddingBackfillService(recording, EnabledCapability, new EmbeddingModelGuard(recording, EnabledCapability, NullLogger<EmbeddingModelGuard>.Instance), logger ?? NullLogger<EmbeddingBackfillService>.Instance);
     }
 
     static async Task<long[]> EmbeddedIds(DatabaseFixture fixture)

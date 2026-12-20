@@ -73,29 +73,32 @@ public class EmbeddingRegistrationTests {
 
 
     [Test, Parallelizable]
-    [Description("An unknown producer name refuses startup and names the accepted values.")]
-    public void AddEmbedding_UnknownProducer_ThrowsNamingAcceptedValues() {
+    [Description("A producer name nothing claims refuses startup and names the value without listing accepted values.")]
+    public void AddEmbedding_ProducerNamedButUnclaimed_ThrowsNamingValue() {
         InvalidOperationException? exception = Assert.Throws<InvalidOperationException>(() => Provider(Configuration("PostgreSQL", "Ollama")));
 
         Assert.Multiple(() => {
+            Assert.That(exception, Is.Not.Null);
             Assert.That(exception!.Message, Does.Contain("Ollama"));
-            Assert.That(exception.Message, Does.Contain("Local"));
-            Assert.That(exception.Message, Does.Contain("PostgresFunction"));
+            Assert.That(exception.Message, Does.Not.Contain("Local"));
+            Assert.That(exception.Message, Does.Not.Contain("PostgresFunction"));
         });
     }
 
 
     [Test, Parallelizable]
-    [Description("SQLite has no embeddings, so the producer setting is not read and an invalid value does not matter.")]
+    [Description("SQLite has no embeddings, so the producer setting is not read, an invalid value does not matter and no producer is registered.")]
     [TestCase(null)]
     [TestCase("Local")]
     [TestCase("Ollama")]
     public void AddEmbedding_Sqlite_IgnoresProducerSetting(string? producer) {
         using ServiceProvider provider = Provider(Configuration("Sqlite", producer));
 
+        IEmbeddingCapability capability = provider.GetRequiredService<IEmbeddingCapability>();
+
         Assert.Multiple(() => {
-            Assert.That(provider.GetRequiredService<IEmbeddingProducer>(), Is.TypeOf<PostgresFunctionEmbeddingProducer>());
-            Assert.That(provider.GetRequiredService<IEmbeddingCapability>().IsEnabled, Is.False);
+            Assert.That(capability.IsEnabled, Is.False);
+            Assert.That(capability.Producer, Is.Null);
         });
     }
 

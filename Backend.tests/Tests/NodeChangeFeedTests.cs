@@ -677,7 +677,7 @@ public class NodeChangeFeedTests {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
         NodeChangeFeed external = new();
-        NodeService externalWriter = new(fixture.Database, new EmbeddingCapability(false), EmbeddingProducers.Function, new UnitOfWorkRunner(fixture.Database, external, []));
+        NodeService externalWriter = new(fixture.Database, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.Database, external, []));
         long member = (await externalWriter.CreateNode(new NodeDetails { Name = "external", RootNodeId = fixture.RootId }, fixture.OwnerId)).Id;
         Assert.That(member, Is.GreaterThan(0));
         Assert.That(sub.Reader.TryRead(out _), Is.False);

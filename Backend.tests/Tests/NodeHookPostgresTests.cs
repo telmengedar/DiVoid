@@ -1,12 +1,9 @@
-using Backend.Services.NodeChanges;
-using Backend.Services.Transactions;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
-using Backend.Services.Embeddings;
-using Backend.Services.Messages;
 using Backend.Services.Nodes;
 using Backend.tests.Fixtures;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using System.Text;
 using NUnit.Framework;
@@ -22,8 +19,9 @@ namespace Backend.tests.Tests;
 [TestFixture]
 public class NodeHookPostgresTests {
     EmbeddingPostgresDatabase database = null!;
+    JwtAuthFixture host = null!;
     IEntityManager db = null!;
-    NodeService service = null!;
+    INodeService service = null!;
     long userId;
     long nodeId;
 
@@ -34,14 +32,18 @@ public class NodeHookPostgresTests {
         database = new();
         await database.Start();
         db = database.Entities;
-        service = new(db, new EmbeddingCapability(false), EmbeddingProducers.Function, new UnitOfWorkRunner(db, new NodeChangeFeed(), [new NodeHookNotifier(db, new MessageService(db))]));
+        host = new(db);
+        service = host.Services.GetRequiredService<INodeService>();
         userId = await db.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.CreatedAt).Values("subscriber", true, DateTime.UtcNow).ReturnID().ExecuteAsync();
         nodeId = (await service.CreateNode(new NodeDetails { Name = "watched", Status = "open" }, userId)).Id;
     }
 
     /// <summary>teardown</summary>
     [TearDown]
-    public void Teardown() => database?.Dispose();
+    public void Teardown() {
+        host?.Dispose();
+        database?.Dispose();
+    }
 
     Task<NodeHook> Register(string tag = "route") => service.RegisterHook(new NodeHook { NodeId = nodeId, UserId = userId, Tag = tag }, userId, false);
 

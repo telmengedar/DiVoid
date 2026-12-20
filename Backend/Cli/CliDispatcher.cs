@@ -105,7 +105,6 @@ public static class CliDispatcher {
         return RunWithContainerAsync(
             (services, _) => {
                 services.AddSingleton<IEmbeddingCapability>(new EmbeddingCapability(false));
-                services.AddSingleton<IEmbeddingProducer, PostgresFunctionEmbeddingProducer>();
                 services.AddTransient<INodeService, NodeService>();
                 services.AddTransient<LayoutNodesService>();
             },

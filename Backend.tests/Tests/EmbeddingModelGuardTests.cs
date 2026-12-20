@@ -28,7 +28,7 @@ public class EmbeddingModelGuardTests
     const string Gemini = "gemini-embedding-001";
     const string Gemma = "embeddinggemma-2";
 
-    static readonly IEmbeddingCapability Enabled = new EmbeddingCapability(true);
+    static readonly IEmbeddingCapability Enabled = new EmbeddingCapability(true, EmbeddingProducers.Function);
     static readonly IEmbeddingCapability Disabled = new EmbeddingCapability(false);
 
     static EmbeddingModelGuard MakeGuard(IEntityManager database, IEmbeddingCapability? capability = null, ILogger<EmbeddingModelGuard>? logger = null)
@@ -47,7 +47,7 @@ public class EmbeddingModelGuardTests
 
     static async Task<long> SeedNodeWithVector(DatabaseFixture fixture)
     {
-        NodeService service = new(fixture.EntityManager, Disabled, EmbeddingProducers.Function, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService service = new(fixture.EntityManager, Disabled, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
         NodeDetails node = await service.CreateNode(new NodeDetails { Type = "doc", Name = "vectored" }, callerId: 0);
         await fixture.EntityManager.DBClient.NonQueryAsync("UPDATE node SET embedding = x'00000000' WHERE id = @1", node.Id);
         return node.Id;
@@ -69,7 +69,7 @@ public class EmbeddingModelGuardTests
     public async Task Absent_NodesWithoutVectors_LocalProducer_InsertsConfigured()
     {
         using DatabaseFixture fixture = new();
-        NodeService service = new(fixture.EntityManager, Disabled, EmbeddingProducers.Function, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService service = new(fixture.EntityManager, Disabled, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
         await service.CreateNode(new NodeDetails { Type = "doc", Name = "unembedded" }, callerId: 0);
 
         Assert.DoesNotThrowAsync(() => MakeGuard(fixture.EntityManager).EnsureAsync(Gemma));
@@ -242,7 +242,7 @@ public class EmbeddingModelGuardTests
 
         await backfill.RunAsync();
 
-        Assert.That(await RecordedModels(fixture.EntityManager), Is.EqualTo(new[] { PostgresFunctionEmbeddingProducer.ModelId }));
+        Assert.That(await RecordedModels(fixture.EntityManager), Is.EqualTo(new[] { StubFunctionEmbeddingProducer.ModelId }));
     }
 
     [Test, Parallelizable]
@@ -250,7 +250,7 @@ public class EmbeddingModelGuardTests
     public async Task Backfill_Mismatch_RefusesBeforeAnyWrite()
     {
         using DatabaseFixture fixture = new();
-        NodeService service = new(fixture.EntityManager, Disabled, EmbeddingProducers.Function, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService service = new(fixture.EntityManager, Disabled, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
         NodeDetails node = await service.CreateNode(new NodeDetails { Type = "doc", Name = "candidate" }, callerId: 0);
         await Record(fixture.EntityManager, Gemma);
         EmbeddingBackfillService backfill = MakeBackfill(fixture);
@@ -267,7 +267,7 @@ public class EmbeddingModelGuardTests
     static EmbeddingBackfillService MakeBackfill(DatabaseFixture fixture, IEmbeddingProducer? producer = null)
     {
         IEntityManager recording = new EntityManager(EmbeddingWriteMarkerClient.Wrap(fixture.EntityManager.DBClient));
-        return new EmbeddingBackfillService(recording, Enabled, MakeGuard(recording), NullLogger<EmbeddingBackfillService>.Instance, producer ?? EmbeddingProducers.Function);
+        return new EmbeddingBackfillService(recording, new EmbeddingCapability(true, producer ?? EmbeddingProducers.Function), MakeGuard(recording), NullLogger<EmbeddingBackfillService>.Instance);
     }
 
     [Test, Parallelizable]
@@ -278,7 +278,7 @@ public class EmbeddingModelGuardTests
 
         IEntityManager database = factory.Services.GetRequiredService<IEntityManager>();
 
-        Assert.That(await RecordedModels(database), Is.EqualTo(new[] { PostgresFunctionEmbeddingProducer.ModelId }));
+        Assert.That(await RecordedModels(database), Is.EqualTo(new[] { StubFunctionEmbeddingProducer.ModelId }));
     }
 
     [Test, Parallelizable]
@@ -286,10 +286,7 @@ public class EmbeddingModelGuardTests
     public async Task Host_Startup_RecordsModelOfRegisteredProducer()
     {
         RecordingEmbeddingProducer producer = new();
-        await using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory(databasePath: TempDatabase(), configureServices: services => {
-            Enable(services);
-            services.AddSingleton<IEmbeddingProducer>(producer);
-        });
+        await using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory(databasePath: TempDatabase(), configureServices: services => services.AddSingleton<IEmbeddingCapability>(new EmbeddingCapability(true, producer)));
 
         IEntityManager database = factory.Services.GetRequiredService<IEntityManager>();
 
