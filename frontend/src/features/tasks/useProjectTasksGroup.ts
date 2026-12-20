@@ -1,7 +1,7 @@
 /**
- * useProjectTasksGroup — resolves the "Tasks" group node for a given project.
+ * useProjectTasksGroup — resolves the tasks group node (configured name, default "Tasks") for a given project.
  *
- * Queries GET /api/nodes?linkedto=<projectId>&name=Tasks and returns the
+ * Queries GET /api/nodes?linkedto=<projectId>&name=<TASKS_GROUP_NAME> and returns the
  * first result. If no result exists, id is undefined and hasGroup is false.
  *
  * This hook is the single source of truth for the project-tasks topology
@@ -13,6 +13,7 @@
  */
 
 import { useNodeListLinkedTo } from '@/features/nodes/useNodeListLinkedTo';
+import { TASKS_GROUP_NAME } from '@/lib/constants';
 
 export interface ProjectTasksGroup {
   /** The Tasks group node id, or undefined when not found. */
@@ -27,7 +28,7 @@ export interface ProjectTasksGroup {
 
 export function useProjectTasksGroup(projectId: number): ProjectTasksGroup {
   const { data, isLoading, error } = useNodeListLinkedTo(projectId, {
-    name: ['Tasks'],
+    name: [TASKS_GROUP_NAME],
     count: 1,
   });
 

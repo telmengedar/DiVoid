@@ -23,6 +23,8 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
+import { useStatusVocabulary } from '@/features/vocabulary/useStatusVocabulary';
+import { StatusField } from '@/components/common/StatusField';
 import { NodeAccessFields } from './NodeAccessFields';
 import { useCreateNode } from './mutations';
 import { createNodeSchema, statusOptionsForType, type CreateNodeFormValues } from './schemas';
@@ -54,7 +56,8 @@ export function CreateNodeDialog({ open, onOpenChange, onCreated, initialPositio
   });
 
   const typeValue = watch('type');
-  const statusOptions = statusOptionsForType(typeValue);
+  const { vocabulary } = useStatusVocabulary();
+  const statusOptions = statusOptionsForType(typeValue, vocabulary);
 
   // When the dialog closes, reset the form and mutation state.
   // Done in onOpenChange (an event) rather than useEffect to avoid depending on
@@ -74,7 +77,7 @@ export function CreateNodeDialog({ open, onOpenChange, onCreated, initialPositio
       ...(trimmedType ? { type: trimmedType } : {}),
       name: values.name.trim(),
       ...(values.access !== undefined && values.access !== 3 ? { access: values.access } : {}),
-      ...(values.status && statusOptions ? { status: values.status } : {}),
+      ...(values.status?.trim() && statusOptions !== null ? { status: values.status.trim() } : {}),
       ...(initialPosition != null ? { x: initialPosition.x, y: initialPosition.y } : {}),
     };
 
@@ -159,24 +162,8 @@ export function CreateNodeDialog({ open, onOpenChange, onCreated, initialPositio
             </div>
 
             {/* Status — only for task/bug */}
-            {statusOptions && (
-              <div className="flex flex-col gap-1">
-                <label htmlFor="create-status" className="text-sm font-medium">
-                  Status
-                </label>
-                <select
-                  id="create-status"
-                  className="h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
-                  {...register('status')}
-                >
-                  <option value="">— none —</option>
-                  {statusOptions.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {statusOptions !== null && (
+              <StatusField id="create-status" registration={register('status')} suggestions={statusOptions} />
             )}
 
             <Controller

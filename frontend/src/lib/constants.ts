@@ -29,6 +29,9 @@ export const OIDC_REDIRECT_URI = getEnv('VITE_OIDC_REDIRECT_URI');
 /** OIDC post-logout redirect URI (must match Keycloak client config). */
 export const OIDC_POST_LOGOUT_REDIRECT_URI = getEnv('VITE_OIDC_POST_LOGOUT_REDIRECT_URI');
 
+/** Name of the group node that holds a project's tasks; build variable `VITE_TASKS_GROUP_NAME`. */
+export const TASKS_GROUP_NAME = getEnv('VITE_TASKS_GROUP_NAME') || 'Tasks';
+
 /** Application routes */
 export const ROUTES = {
   HOME: '/',

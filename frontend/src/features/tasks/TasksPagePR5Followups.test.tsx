@@ -148,8 +148,14 @@ vi.mock('@/features/auth/AppSession', () => ({
   })),
 }));
 
+vi.mock('@/features/vocabulary/useStatusVocabulary', async () => {
+  const { lifecycleVocabulary } = await import('@/features/vocabulary/lifecycleFixtures');
+  return { useStatusVocabulary: () => ({ vocabulary: lifecycleVocabulary, isLoading: false }) };
+});
+
 vi.mock('@/lib/constants', () => ({
   API_BASE_URL: BASE_URL,
+  TASKS_GROUP_NAME: 'Tasks',
   API: {
     USERS: { ME: '/users/me' },
     NODES: {

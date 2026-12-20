@@ -35,7 +35,6 @@ export {
   editNodeSchema,
   linkSearchSchema,
   statusOptionsForType,
-  TASK_STATUSES,
   BUG_STATUSES,
   STATUS_BEARING_TYPES,
 } from './schemas';

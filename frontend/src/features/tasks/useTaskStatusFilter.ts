@@ -1,16 +1,5 @@
-import { useState, useCallback, useMemo } from 'react';
-import { orderStatuses } from './taskStatusOrder';
-
-/** Status pills always offered in the task list, in display order; statuses seen in data join them. */
-export const TASK_FILTER_STATUSES = ['new', 'open', 'in-progress', 'closed', 'fixed'] as const;
-
-/** Statuses left out of the default selection because they mark finished work. */
-export const TASK_FILTER_DEFAULT_EXCLUDED = new Set<string>(['closed', 'fixed']);
-
-/** Selection used when nothing is persisted: every base pill except the finished ones. */
-export const TASK_FILTER_DEFAULT_SELECTION: string[] = TASK_FILTER_STATUSES.filter(
-  (s) => !TASK_FILTER_DEFAULT_EXCLUDED.has(s),
-);
+import { useState, useCallback, useEffect, useMemo } from 'react';
+import { mergeStatuses, type StatusVocabulary } from '@/features/vocabulary/statusVocabulary';
 
 const STORAGE_KEY = 'divoid.tasks.statusFilter';
 const KNOWN_STORAGE_KEY = 'divoid.tasks.statusFilter.known';
@@ -42,8 +31,10 @@ function saveStringArray(key: string, values: string[]): void {
 export interface TaskStatusFilter {
   /** Selected status values; an empty selection means "All". */
   selectedStatuses: string[];
-  /** Pills to offer: the base pills, statuses seen in fetched data and selected values, in display order. */
+  /** Pills to offer: the declared task statuses, then statuses seen in data and selected values by name. */
   statusOptions: string[];
+  /** Declared task statuses in lifecycle order; empty when the graph declares none. */
+  declaredStatuses: readonly string[];
   /** True when the selection is "All", so no status parameter is sent. */
   allSelected: boolean;
   /** Toggle a single status value on or off. */
@@ -60,60 +51,71 @@ export interface TaskStatusFilter {
 
 /**
  * Status pill state for the task list: selection, offered pills and the derived API parameter.
+ * The default selection is every declared status that is not terminal, which is "All" when the
+ * vocabulary declares no task statuses; statuses seen in data are offered but not preselected.
+ * @param vocabulary Status vocabulary read from the graph.
  * @returns The current filter state and its actions.
  */
-export function useTaskStatusFilter(): TaskStatusFilter {
-  const [selectedStatuses, setSelectedStatuses] = useState<string[]>(
-    () => loadStringArray(STORAGE_KEY) ?? TASK_FILTER_DEFAULT_SELECTION,
+export function useTaskStatusFilter(vocabulary: StatusVocabulary): TaskStatusFilter {
+  const { ordered: declaredStatuses, terminal } = vocabulary.forType('task');
+  const [persistedSelection, setPersistedSelection] = useState<string[] | null>(() =>
+    loadStringArray(STORAGE_KEY),
   );
   const [knownStatuses, setKnownStatuses] = useState<string[]>(
     () => loadStringArray(KNOWN_STORAGE_KEY) ?? [],
   );
 
-  const toggleStatus = useCallback((value: string) => {
-    setSelectedStatuses((prev) => {
-      const next = prev.includes(value)
-        ? prev.filter((v) => v !== value)
-        : [...prev, value];
-      saveStringArray(STORAGE_KEY, next);
-      return next;
-    });
-  }, []);
+  useEffect(() => {
+    if (persistedSelection !== null) saveStringArray(STORAGE_KEY, persistedSelection);
+  }, [persistedSelection]);
+
+  useEffect(() => {
+    saveStringArray(KNOWN_STORAGE_KEY, knownStatuses);
+  }, [knownStatuses]);
+
+  const defaultSelection = useMemo(
+    () => declaredStatuses.filter((s) => !terminal.has(s)),
+    [declaredStatuses, terminal],
+  );
+  const selectedStatuses = persistedSelection ?? defaultSelection;
+
+  const toggleStatus = useCallback(
+    (value: string) => {
+      setPersistedSelection((prev) => {
+        const base = prev ?? defaultSelection;
+        return base.includes(value) ? base.filter((v) => v !== value) : [...base, value];
+      });
+    },
+    [defaultSelection],
+  );
 
   const selectAll = useCallback(() => {
-    saveStringArray(STORAGE_KEY, []);
-    setSelectedStatuses([]);
+    setPersistedSelection([]);
   }, []);
 
   const recordSeenStatuses = useCallback((values: readonly string[]) => {
     setKnownStatuses((prev) => {
       const unseen = values.filter((v) => !prev.includes(v));
-      if (unseen.length === 0) return prev;
-      const next = [...prev, ...new Set(unseen)];
-      saveStringArray(KNOWN_STORAGE_KEY, next);
-      return next;
+      return unseen.length === 0 ? prev : [...prev, ...new Set(unseen)];
     });
   }, []);
 
   const statusOptions = useMemo(
-    () =>
-      orderStatuses(
-        [...TASK_FILTER_STATUSES, ...knownStatuses, ...selectedStatuses],
-        TASK_FILTER_STATUSES,
-      ),
-    [knownStatuses, selectedStatuses],
+    () => mergeStatuses(declaredStatuses, [...knownStatuses, ...selectedStatuses]),
+    [declaredStatuses, knownStatuses, selectedStatuses],
   );
 
   const allSelected = selectedStatuses.length === 0;
   const statusParam = allSelected ? undefined : selectedStatuses.join(',');
 
   const filterActive =
-    selectedStatuses.length !== TASK_FILTER_DEFAULT_SELECTION.length ||
-    !TASK_FILTER_DEFAULT_SELECTION.every((s) => selectedStatuses.includes(s));
+    selectedStatuses.length !== defaultSelection.length ||
+    !defaultSelection.every((s) => selectedStatuses.includes(s));
 
   return {
     selectedStatuses,
     statusOptions,
+    declaredStatuses,
     allSelected,
     toggleStatus,
     selectAll,

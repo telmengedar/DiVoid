@@ -3,13 +3,17 @@ import { renderHook } from '@testing-library/react';
 import type { NodeDetails } from '@/types/divoid';
 import { useKanbanColumns } from './useKanbanColumns';
 
+const LIFECYCLE = ['new', 'open', 'in-progress', 'closed'];
+
 function columnsFor(
   tasks: NodeDetails[],
   selectedStatuses: string[],
   optimisticOverrides = new Map<number, string>(),
+  declaredStatuses: readonly string[] = LIFECYCLE,
 ) {
-  return renderHook(() => useKanbanColumns({ tasks, selectedStatuses, optimisticOverrides }))
-    .result.current;
+  return renderHook(() =>
+    useKanbanColumns({ tasks, selectedStatuses, declaredStatuses, optimisticOverrides }),
+  ).result.current;
 }
 
 function summary(columns: ReturnType<typeof columnsFor>) {
@@ -57,7 +61,7 @@ describe('useKanbanColumns', () => {
     ]);
   });
 
-  it('gives every base status a column under "All", followed by the present off-list statuses', () => {
+  it('gives every declared status a column under "All", followed by the present undeclared statuses', () => {
     const columns = columnsFor(
       [
         { id: 1, type: 'task', name: 'A', status: 'cancelled' },
@@ -73,6 +77,47 @@ describe('useKanbanColumns', () => {
       ['closed', [2]],
       ['cancelled', [1]],
     ]);
+  });
+
+  it('useKanbanColumns builds columns from the present statuses by name when nothing is declared', () => {
+    const columns = columnsFor(
+      [
+        { id: 1, type: 'task', name: 'A', status: 'open' },
+        { id: 2, type: 'task', name: 'B', status: 'blocked' },
+        { id: 3, type: 'task', name: 'C', status: null },
+      ],
+      [],
+      new Map(),
+      [],
+    );
+
+    expect(summary(columns)).toEqual([
+      ['blocked', [2]],
+      ['open', [1]],
+      [null, [3]],
+    ]);
+  });
+
+  it('useKanbanColumns places a present unselected declared status at its lifecycle position', () => {
+    const columns = columnsFor(
+      [
+        { id: 1, type: 'task', name: 'A', status: 'closed' },
+        { id: 2, type: 'task', name: 'B', status: 'new' },
+      ],
+      ['new', 'in-progress'],
+    );
+
+    expect(summary(columns)).toEqual([
+      ['new', [2]],
+      ['in-progress', []],
+      ['closed', [1]],
+    ]);
+  });
+
+  it('useKanbanColumns follows the declared order, not name order', () => {
+    const columns = columnsFor([], [], new Map(), ['zeta', 'alpha', 'mid']);
+
+    expect(columns.map((c) => c.status)).toEqual(['zeta', 'alpha', 'mid']);
   });
 
   it('moves a card into the off-list column its optimistic override names', () => {
