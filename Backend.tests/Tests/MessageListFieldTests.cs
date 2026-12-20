@@ -27,7 +27,10 @@ public class MessageListFieldTests {
     }
 
     static Task<HttpResponseMessage> List(JwtAuthFixture fixture, HttpOptions options, params string[] fields) {
-        string path = Rest.Path(TestSetup.BaseUrl, "api", "messages") + (fields.Length > 0 ? "?" + string.Join("&", fields.Select(field => "fields=" + field)) : "");
+        QueryParameters query = new();
+        foreach (string field in fields)
+            query.Add("fields", field);
+        string path = fields.Length > 0 ? Rest.PathQuery(query, TestSetup.BaseUrl, "api", "messages") : Rest.Path(TestSetup.BaseUrl, "api", "messages");
         return fixture.HttpService().Get<HttpResponseMessage>(path, options);
     }
 
