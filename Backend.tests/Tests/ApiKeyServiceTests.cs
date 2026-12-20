@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using System;
 using System.Text;
 using System.Security.Cryptography;
@@ -30,7 +31,7 @@ public class ApiKeyServiceTests
                 ["Auth:Enabled"] = "true"
             })
             .Build();
-        return new(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new NodeChangeFeed());
+        return new(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
     }
 
     // -----------------------------------------------------------------------
@@ -165,7 +166,7 @@ public class ApiKeyServiceTests
             .Build();
 
         Assert.Throws<MissingPepperException>(() =>
-            new ApiKeyService(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new NodeChangeFeed()));
+            new ApiKeyService(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), [])));
     }
 
     [Test]
@@ -180,7 +181,7 @@ public class ApiKeyServiceTests
             .Build();
 
         Assert.Throws<MissingPepperException>(() =>
-            new ApiKeyService(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new NodeChangeFeed()));
+            new ApiKeyService(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), [])));
     }
 
     [Test]
@@ -195,7 +196,7 @@ public class ApiKeyServiceTests
             .Build();
 
         Assert.DoesNotThrow(() =>
-            new ApiKeyService(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new NodeChangeFeed()));
+            new ApiKeyService(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), [])));
     }
 
     // -----------------------------------------------------------------------

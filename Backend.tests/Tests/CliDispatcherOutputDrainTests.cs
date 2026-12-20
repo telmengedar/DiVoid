@@ -67,6 +67,19 @@ public class CliDispatcherOutputDrainTests
     }
 
     [Test]
+    [Description("layout-nodes registers no embedding producer and still runs to exit 0.")]
+    public async Task RunAsync_LayoutNodesWithoutProducer_ExitsZero()
+    {
+        (int exitCode, _, string log) = await RunWithSlowConsole("layout-nodes");
+
+        Assert.Multiple(() => {
+            Assert.That(log, Does.Contain("event=layout.complete"));
+            Assert.That(log, Does.Not.Contain("exitCode=1"));
+            Assert.That(exitCode, Is.Zero);
+        });
+    }
+
+    [Test]
     public async Task CreateAdmin_SlowConsole_LogLineWrittenBeforeReturn()
     {
         (int exitCode, string output, string log) = await RunWithSlowConsole("create-admin", "--name", "drain-admin");

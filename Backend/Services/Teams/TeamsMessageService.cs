@@ -7,6 +7,7 @@ using Backend.Models.Messages;
 using Backend.Models.Teams;
 using Backend.Models.Users;
 using Backend.Services.Messages;
+using Backend.Services.Transactions;
 using Microsoft.Data.Sqlite;
 using Microsoft.Teams.Apps;
 using Microsoft.Teams.Apps.Schema.Entities;
@@ -30,6 +31,7 @@ namespace Backend.Services.Teams;
 public sealed partial class TeamsMessageService {
     readonly IEntityManager database;
     readonly IMessageService messages;
+    readonly UnitOfWorkRunner units;
     readonly TeamsRoutingOptions options;
     readonly ConversationClient connector;
     readonly ITeamsGraphBindingService binding;
@@ -43,6 +45,7 @@ public sealed partial class TeamsMessageService {
     /// <summary>Creates the concrete Teams inbox transport.</summary>
     /// <param name="database">The application database.</param>
     /// <param name="messages">The existing inbox insertion service.</param>
+    /// <param name="units">The unit-of-work runner.</param>
     /// <param name="options">The trusted bot configuration.</param>
     /// <param name="binding">The protected graph resolver.</param>
     /// <param name="logger">The application failure logger.</param>
@@ -51,12 +54,13 @@ public sealed partial class TeamsMessageService {
     /// <param name="approvalOptions">The optional protected approval bindings.</param>
     /// <param name="approvalTime">The native approval clock.</param>
     /// <param name="fileUploads">The optional qualified tokenless file-write HTTP service.</param>
-    public TeamsMessageService(IEntityManager database, IMessageService messages, TeamsRoutingOptions options, ITeamsGraphBindingService binding, ILogger<TeamsMessageService> logger,
+    public TeamsMessageService(IEntityManager database, IMessageService messages, UnitOfWorkRunner units, TeamsRoutingOptions options, ITeamsGraphBindingService binding, ILogger<TeamsMessageService> logger,
         ConversationClient connector = null, IHttpClientFactory httpClients = null,
         TeamsApprovalOptions approvalOptions = null, TimeProvider approvalTime = null,
         [FromKeyedServices("TeamsFileUpload")] IHttpService fileUploads = null) {
         this.database = database;
         this.messages = messages;
+        this.units = units;
         this.options = options;
         this.connector = connector;
         this.binding = binding;
@@ -382,7 +386,7 @@ public sealed partial class TeamsMessageService {
     }
 
     Task<(TeamsMessageOrigin origin, TeamsMessageReply reply, bool send)> ClaimReplyAsync(long callerId, long messageId, string key, string hash, bool allowInsert) =>
-        MessageService.Transact(database, async transaction => {
+        units.RunAsync(async transaction => {
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             long locked = await database.Update<TeamsMessageOrigin>().Set(origin => origin.RecipientId == callerId)
                 .Where(origin => origin.MessageId == messageId && origin.RecipientId == callerId &&
@@ -622,7 +626,7 @@ public sealed partial class TeamsMessageService {
             ids.Add(origin.MessageId);
         ids.Sort();
         if (ids.Count > 0)
-            await MessageService.Transact(database, async transaction => {
+            await units.RunAsync(async transaction => {
                 foreach (long id in ids) {
                     long removed = await database.Delete<TeamsMessageOrigin>()
                         .Where(origin => origin.MessageId == id && origin.ExpiresAt != null && origin.ExpiresAt <= now).ExecuteAsync(transaction);

@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 using System.Text;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
-using Backend.Services.Messages;
 using Pooshit.Json;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
@@ -40,7 +39,7 @@ public sealed partial class TeamsMessageService {
         route.BodyHash = hash; route.Format = "file"; route.CreatedAt = FileNow;
         ct.ThrowIfCancellationRequested();
         try {
-            await MessageService.Transact(database, async transaction => {
+            await units.RunAsync(async transaction => {
                 await ClaimSend(route, hash, transaction);
                 await database.Update<TeamsSend>().Set(x => x.State == TeamsReplyState.Pending).Where(x => x.Key == route.Key && x.BodyHash == hash).ExecuteAsync(transaction);
                 await MoveFile(file, data, route.NativeConversationId == null ? "personal-pending" : "consent-pending", "ready", transaction);
@@ -71,7 +70,7 @@ public sealed partial class TeamsMessageService {
         data.AadId = (raw.GetValueOrDefault("from") as Dictionary<string, object>)?.GetValueOrDefault("aadObjectId") as string;
         ct.ThrowIfCancellationRequested();
         try {
-            await MessageService.Transact(database, async transaction => {
+            await units.RunAsync(async transaction => {
                 await AuthorizedOrigin(caller, message, transaction);
                 await database.Insert<TeamsMessageReply>().Columns(x => x.MessageId, x => x.ReplyId, x => x.BodyHash, x => x.State)
                     .Values(message, id.ToString("D"), hash, TeamsReplyState.Pending).ExecuteAsync(transaction);
@@ -140,7 +139,7 @@ public sealed partial class TeamsMessageService {
         TeamsReplyState logical = FileLogicalState(stage);
         long? started = logical == TeamsReplyState.Sending ? FileNow : data.Route?.AttemptStartedAt;
         if (data.Route != null && logical == TeamsReplyState.Sending) data.Route.AttemptStartedAt = started;
-        await MessageService.Transact(database, async transaction => {
+        await units.RunAsync(async transaction => {
             await MoveFile(row, data, stage, previous, transaction);
             TeamsReplyState state = FileLogicalState(stage);
             if (row.MessageId == 0) {

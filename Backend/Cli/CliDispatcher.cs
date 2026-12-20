@@ -8,7 +8,9 @@ using Backend.Models.Auth;
 using Backend.Services.Auth;
 using Backend.Services.Embeddings;
 using Backend.Services.Layout;
+using Backend.Services.Messages;
 using Backend.Services.Nodes;
+using Backend.Services.Transactions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -103,7 +105,6 @@ public static class CliDispatcher {
         return RunWithContainerAsync(
             (services, _) => {
                 services.AddSingleton<IEmbeddingCapability>(new EmbeddingCapability(false));
-                services.AddSingleton<IEmbeddingProducer, PostgresFunctionEmbeddingProducer>();
                 services.AddTransient<INodeService, NodeService>();
                 services.AddTransient<LayoutNodesService>();
             },
@@ -292,6 +293,9 @@ public static class CliDispatcher {
     static async Task<int> RunWithContainerAsync(Action<IServiceCollection, IConfiguration> register, Func<IServiceProvider, Task<int>> job) {
         IServiceCollection services = new ServiceCollection();
         services.AddSingleton<NodeChangeFeed>();
+        services.AddTransient<MessageService>();
+        services.AddTransient<INodeChangeObserver, NodeHookNotifier>();
+        services.AddTransient<UnitOfWorkRunner>();
 
         IConfiguration configuration = new ConfigurationBuilder()
             .AddJsonFile("appsettings.json", optional: true)

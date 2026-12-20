@@ -14,6 +14,7 @@ using Backend.Services.Nodes;
 using Backend.Services.Users;
 using Backend.Services.Organizations;
 using Backend.Services.Teams;
+using Backend.Services.Transactions;
 using Backend.Binder;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -106,6 +107,8 @@ public class Startup
         services.AddHostedService(provider => provider.GetRequiredService<MessageChangeFeed>());
         services.AddSingleton<NodeChangeFeed>();
         services.AddHostedService(provider => provider.GetRequiredService<NodeChangeFeed>());
+        services.AddTransient<INodeChangeObserver, NodeHookNotifier>();
+        services.AddTransient<UnitOfWorkRunner>();
         services.AddTransient<INodeService, NodeService>();
         services.AddTransient<IKeyGenerator, KeyGenerator>();
         services.AddTransient<IUserService, UserService>();

@@ -4,7 +4,6 @@ using Backend.Models.Auth;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
 using Backend.Models.Users;
-using Backend.Services.Messages;
 using Microsoft.Teams.Apps;
 using Microsoft.Teams.Core.Http;
 using Microsoft.Teams.Core.Schema;
@@ -193,7 +192,7 @@ public sealed partial class TeamsMessageService {
             ServiceUrl = snapshot.ServiceUrl, BotId = snapshot.BotId, NativeConversationId = snapshot.ConversationId,
             ResolvedConversationId = snapshot.ConversationId, State = TeamsReplyState.Pending
         };
-        await MessageService.Transact(database, async transaction => {
+        await units.RunAsync(async transaction => {
             if (!(await ApprovalEligibility(row, transaction)).Valid)
                 throw TeamsApprovalCodec.Error(HttpStatusCode.Conflict, "approval_invalidated");
             long? started = ApprovalNow;
@@ -211,7 +210,7 @@ public sealed partial class TeamsMessageService {
         try {
             await SendNativeAsync(token => connector.SendActivityAsync(snapshot.ConversationId, payload, new Uri(snapshot.ServiceUrl),
                     requestContext: new BotRequestContext { BotAppId = snapshot.BotAppId }, cancellationToken: token),
-                (state, category, activity) => MessageService.Transact(database, async transaction => {
+                (state, category, activity) => units.RunAsync(async transaction => {
                     if (state == TeamsReplyState.Sent && await database.Load<TeamsSend>(DB.Count()).Where(value =>
                             value.BotAppId == snapshot.BotAppId && value.TenantId == snapshot.TenantId &&
                             value.NativeConversationId == snapshot.ConversationId && value.OutboundActivityId == activity &&

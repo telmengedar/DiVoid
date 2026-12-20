@@ -11,6 +11,7 @@ import pytest
 
 from divoid_mcp import paths
 from divoid_mcp.errors import InvariantViolation
+from .namespace_spellings import _NAMESPACE_SPELLINGS
 
 
 def test_init_defaults_to_cwd_when_env_unset(tmp_path, monkeypatch):
@@ -277,6 +278,36 @@ def test_gate_rejects_extended_length_and_device_prefixes(tmp_path, prefix, monk
         "os.path.realpath must not be called at all for a rejected extended-length/"
         f"device prefix -- the syntactic pre-filter must reject it first (called {call_count['n']}x)"
     )
+
+
+@pytest.mark.parametrize("candidate", _NAMESPACE_SPELLINGS)
+def test_gate_rejects_namespace_prefix_in_any_separator_spelling(tmp_path, monkeypatch, candidate):
+    root_dir = tmp_path / "workspace"
+    root_dir.mkdir()
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
+    resolved = []
+    real_realpath = paths.os.path.realpath
+    monkeypatch.setattr(paths.os.path, "realpath",
+                        lambda path: resolved.append(path) or real_realpath(path))
+
+    with pytest.raises(InvariantViolation) as exc_info:
+        paths.gate(candidate)
+
+    assert exc_info.value.code == "path_outside_root"
+    assert "namespace prefix" in exc_info.value.message
+    assert resolved == []
+
+
+@pytest.mark.parametrize("candidate", ["/\\x\\y", "/?/x", "//.hidden/x", "/./x", "\\\\server\\x"])
+def test_gate_namespace_prefix_filter_does_not_match_ordinary_spellings(tmp_path, candidate):
+    root_dir = tmp_path / "workspace"
+    root_dir.mkdir()
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
+
+    with pytest.raises(InvariantViolation) as exc_info:
+        paths.gate(candidate)
+
+    assert "namespace prefix" not in exc_info.value.message
 
 
 def test_gate_rejects_extended_prefix_without_ever_resolving_it(tmp_path, monkeypatch):
@@ -775,36 +806,77 @@ def test_gate_sensitive_denial_message_names_component_and_forbids_copy_workarou
     assert "deliberate refusal" in message.lower()
 
 
-@pytest.mark.parametrize(
-    "case_variant_relative,sensitive_on_posix",
-    [
-        (os.path.join("sub", ".MCP.JSON"), False),
-        (os.path.join("sub", "Settings.JSON"), False),
-        (os.path.join("sub", "ID_RSA"), False),
-        (os.path.join("sub", ".mcp.json"), True),
-        (os.path.join("sub", "settings.json"), True),
-        (os.path.join("sub", "id_rsa"), True),
-    ],
-)
-def test_gate_sensitive_case_matching_on_non_existent_components_follows_platform(
-    tmp_path, case_variant_relative, sensitive_on_posix
-):
-    """Pins Windows folding (#10773 W-1) and POSIX identity (#10543 §10.6) without on-disk canonicalization."""
+@pytest.mark.parametrize("name", [
+    ".mcp.json", ".MCP.JSON", "settings.json", "Settings.JSON", "ID_RSA", ".ENV", ".Env.Local",
+    "\u017fettings.json", "KEY.PEM", ".Git",
+])
+def test_gate_sensitive_names_casefolded_on_every_os(tmp_path, name):
+    root_dir = tmp_path / "workspace"
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
+    candidate = str(root_dir / "sub" / name)
+    assert not os.path.exists(os.path.dirname(candidate))
+
+    with pytest.raises(InvariantViolation) as exc_info:
+        paths.gate(candidate)
+
+    assert exc_info.value.code == "path_denied_sensitive"
+
+
+@pytest.mark.parametrize("name", [".github", "id_rsa.pub", "ID_GENERATOR.py", "NOTES.MD"])
+def test_gate_sensitive_casefold_does_not_overmatch_ordinary_names(tmp_path, name):
+    root_dir = tmp_path / "workspace"
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
+    candidate = str(root_dir / "sub" / name)
+    assert not os.path.exists(os.path.dirname(candidate))
+
+    assert paths.gate(candidate) == candidate
+
+
+def test_gate_sensitive_names_nfc_normalised(tmp_path, monkeypatch):
+    composed = "caf\u00e9.cfg"
+    decomposed = "cafe\u0301.cfg"
+    assert composed != decomposed
+    monkeypatch.setattr(paths, "_SENSITIVE_NAME_PATTERNS", (composed,))
     root_dir = tmp_path / "workspace"
     paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
 
-    candidate = str(root_dir / case_variant_relative)
-    assert not os.path.exists(os.path.dirname(candidate)), (
-        "the parent directory must not exist on disk, or realpath may canonicalize "
-        "case and this test would not isolate the normcase fold"
-    )
-
-    if sys.platform == "win32" or sensitive_on_posix:
+    for spelling in (composed, decomposed):
         with pytest.raises(InvariantViolation) as exc_info:
-            paths.gate(candidate)
+            paths.gate(str(root_dir / spelling))
         assert exc_info.value.code == "path_denied_sensitive"
-    else:
-        assert paths.gate(candidate) == candidate
+
+
+@pytest.mark.parametrize("outer_first", [True, False])
+def test_gate_sensitive_verdict_independent_of_root_order(tmp_path, outer_first):
+    outer = tmp_path / "outer"
+    inner = outer / ".git" / "inner"
+    inner.mkdir(parents=True)
+    target = inner / "notes.txt"
+    target.write_bytes(b"x")
+    roots = [str(outer), str(inner)]
+    env = {"DIVOID_MCP_FILE_ROOT": os.pathsep.join(roots if outer_first else roots[::-1])}
+    paths.init(env=env)
+    assert set(paths.roots()) == {str(outer.resolve()), str(inner.resolve())}
+
+    with pytest.raises(InvariantViolation) as exc_info:
+        paths.gate(str(target))
+
+    assert exc_info.value.code == "path_denied_sensitive"
+
+
+@pytest.mark.parametrize("outer_first", [True, False])
+def test_containing_roots_lists_every_containing_root(tmp_path, outer_first):
+    outer = tmp_path / "outer"
+    inner = outer / "inner"
+    other = tmp_path / "other"
+    for directory in (inner, other):
+        directory.mkdir(parents=True)
+    roots = [str(outer), str(inner), str(other)]
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": os.pathsep.join(roots if outer_first else roots[::-1])})
+
+    containing = paths.containing_roots(str(inner / "file.txt"))
+
+    assert set(containing) == {str(outer.resolve()), str(inner.resolve())}
 
 
 def test_gate_allows_ordinary_non_sensitive_case_variant_that_does_not_exist_on_disk(tmp_path):

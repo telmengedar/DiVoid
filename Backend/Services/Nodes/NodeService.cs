@@ -1,15 +1,12 @@
 using System.Linq.Expressions;
-using Npgsql;
 using Pooshit.Json;
-using Pooshit.Ocelot.Info;
 using Backend.Extensions;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.Query;
 using Backend.Services.Embeddings;
-using Backend.Services.Messages;
-using Backend.Services.NodeChanges;
 using Backend.Services.Organizations;
+using Backend.Services.Transactions;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Errors.Exceptions;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
@@ -25,13 +22,11 @@ using Pooshit.Ocelot.Tokens;
 namespace Backend.Services.Nodes;
 
 /// <inheritdoc />
-public class NodeService(IEntityManager database, IEmbeddingCapability embeddingCapability, IEmbeddingProducer embeddingProducer, NodeChangeFeed feed) : INodeService
+public class NodeService(IEntityManager database, IEmbeddingCapability embeddingCapability, UnitOfWorkRunner units) : INodeService
 {
     readonly IEntityManager database = database;
     readonly IEmbeddingCapability embeddingCapability = embeddingCapability;
-    readonly IEmbeddingProducer embeddingProducer = embeddingProducer;
-    readonly NodeChangeFeed feed = feed;
-    readonly NodeHookNotifier hookNotifier = new(database, new MessageService(database));
+    readonly UnitOfWorkRunner units = units;
 
     const int MaxQueries = 10;
 
@@ -124,16 +119,16 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     {
         if (node.OrganizationIdSpecified)
             throw new ArgumentException("OrganizationId is inherited on create; administrators may reassign it with PATCH.");
-        long nodeId = await Mutate(async (transaction, changes) => {
-            long? organizationId = await database.Load<User>(u => u.OrganizationId).Where(u => u.Id == callerId && u.Enabled).ExecuteScalarAsync<long?>(transaction);
-            await OrganizationService.ValidateReference(database, organizationId, transaction);
+        long nodeId = await units.RunAsync(async work => {
+            long? organizationId = await database.Load<User>(u => u.OrganizationId).Where(u => u.Id == callerId && u.Enabled).ExecuteScalarAsync<long?>(work.Transaction);
+            await OrganizationService.ValidateReference(database, organizationId, work.Transaction);
             long[] existingTargets = node.Links?.Distinct().ToArray() ?? [];
-            await LockNodes(transaction, existingTargets);
+            await LockNodes(work.Transaction, existingTargets);
             foreach (long target in existingTargets)
-                await RequireReadable(transaction, target, callerId, isAdmin);
+                await RequireReadable(work.Transaction, target, callerId, isAdmin);
             Dictionary<long, Node> targetsBefore = [];
-            foreach (long targetId in existingTargets) targetsBefore[targetId] = await Snapshot(transaction, targetId);
-            long typeId = await ResolveOrCreateTypeId(node.Type, transaction);
+            foreach (long targetId in existingTargets) targetsBefore[targetId] = await Snapshot(work.Transaction, targetId);
+            long typeId = await ResolveOrCreateTypeId(node.Type, work.Transaction);
 
             double insertX = node.X ?? 0.0;
             double insertY = node.Y ?? 0.0;
@@ -142,7 +137,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
                                   .Columns(n => n.TypeId, n => n.Name, n => n.Status, n => n.Severity, n => n.Refinement, n => n.RootNodeId, n => n.Substance, n => n.X, n => n.Y, n => n.OwnerId, n => n.OrganizationId, n => n.Access, n => n.SkipEmbedding, n => n.Created, n => n.LastUpdate)
                                   .Values(typeId, node.Name, node.Status, node.Severity, node.Refinement, node.RootNodeId, node.Substance, insertX, insertY, callerId, organizationId, node.Access ?? (NodeAccess.Read | NodeAccess.Write), node.SkipEmbedding ?? false, now, now)
                                   .ReturnID()
-                                  .ExecuteAsync(transaction);
+                                  .ExecuteAsync(work.Transaction);
 
             long[] links = node.Links?.Distinct().ToArray();
             if (links?.Length > 0)
@@ -152,21 +147,21 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
                     await database.Insert<NodeLink>()
                                   .Columns(l => l.SourceId, l => l.TargetId)
                                   .Values(nodeId, targetId)
-                                  .ExecuteAsync(transaction);
+                                  .ExecuteAsync(work.Transaction);
                 }
 
                 if (insertX == 0.0 && insertY == 0.0)
-                    await TryAnchorOrphanToPositioned(transaction, nodeId, links);
+                    await TryAnchorOrphanToPositioned(work.Transaction, nodeId, links);
             }
 
             if (embeddingCapability.IsEnabled && node.SkipEmbedding != true && !string.IsNullOrWhiteSpace(node.Name))
-                await EmbeddingWrite.Build(database, nodeId, node.Name, null, null, embeddingProducer).ExecuteAsync(transaction);
+                await EmbeddingWrite.Build(database, nodeId, node.Name, null, null, embeddingCapability.Producer).ExecuteAsync(work.Transaction);
 
-            await Notify(transaction, changes, null, await Snapshot(transaction, nodeId));
+            await work.RecordAsync(null, await Snapshot(work.Transaction, nodeId));
             foreach (long targetId in existingTargets)
-                await Notify(transaction, changes, targetsBefore[targetId], await Snapshot(transaction, targetId), "Link added");
+                await work.RecordAsync(targetsBefore[targetId], await Snapshot(work.Transaction, targetId), "Link added");
             return nodeId;
-        });
+        }, serializable: true);
         return await GetNodeById(nodeId, callerId, isAdmin: true);
     }
 
@@ -201,26 +196,26 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (gate != null)
             predicate &= gate;
 
-        await Mutate(async (transaction, changes) => {
-            await LockNodes(transaction, nodeId);
-            Node before = await Snapshot(transaction, nodeId);
+        await units.RunAsync(async work => {
+            await LockNodes(work.Transaction, nodeId);
+            Node before = await Snapshot(work.Transaction, nodeId);
             List<long> neighbors = [];
-            await foreach (NodeLink link in database.Load<NodeLink>().Where(l => l.SourceId == nodeId || l.TargetId == nodeId).ExecuteEntitiesAsync(transaction))
+            await foreach (NodeLink link in database.Load<NodeLink>().Where(l => l.SourceId == nodeId || l.TargetId == nodeId).ExecuteEntitiesAsync(work.Transaction))
                 neighbors.Add(link.SourceId == nodeId ? link.TargetId : link.SourceId);
             long[] neighborIds = neighbors.Distinct().ToArray();
-            await LockNodes(transaction, neighborIds);
+            await LockNodes(work.Transaction, neighborIds);
             if (await database.Delete<Node>()
                              .Where(predicate.Content)
-                             .ExecuteAsync(transaction) == 0)
+                             .ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<Node>(nodeId);
-            await database.Delete<NodeLink>().Where(l => l.SourceId == nodeId || l.TargetId == nodeId).ExecuteAsync(transaction);
-            await Notify(transaction, changes, before, null);
-            await database.Delete<NodeHook>().Where(h => h.NodeId == nodeId).ExecuteAsync(transaction);
+            await database.Delete<NodeLink>().Where(l => l.SourceId == nodeId || l.TargetId == nodeId).ExecuteAsync(work.Transaction);
+            await work.RecordAsync(before, null);
+            await database.Delete<NodeHook>().Where(h => h.NodeId == nodeId).ExecuteAsync(work.Transaction);
             foreach (long neighborId in neighborIds) {
-                Node neighbor = await Snapshot(transaction, neighborId);
-                await Notify(transaction, changes, neighbor, neighbor, "Link removed");
+                Node neighbor = await Snapshot(work.Transaction, neighborId);
+                await work.RecordAsync(neighbor, neighbor, "Link removed");
             }
-        });
+        }, serializable: true);
     }
 
     /// <inheritdoc />
@@ -254,25 +249,25 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (gate != null)
             sourcePredicate &= gate;
 
-        await Mutate(async (transaction, changes) => {
-            await LockNodes(transaction, sourceNodeId, targetNodeId);
-            Node sourceBefore = await Snapshot(transaction, sourceNodeId);
-            Node targetBefore = await Snapshot(transaction, targetNodeId);
-            if (await database.Load<Node>(DB.Count()).Where(sourcePredicate.Content).ExecuteScalarAsync<long>(transaction) == 0)
+        await units.RunAsync(async work => {
+            await LockNodes(work.Transaction, sourceNodeId, targetNodeId);
+            Node sourceBefore = await Snapshot(work.Transaction, sourceNodeId);
+            Node targetBefore = await Snapshot(work.Transaction, targetNodeId);
+            if (await database.Load<Node>(DB.Count()).Where(sourcePredicate.Content).ExecuteScalarAsync<long>(work.Transaction) == 0)
                 throw new NotFoundException<Node>(sourceNodeId);
 
-            await RequireReadable(transaction, targetNodeId, callerId, isAdmin);
-            if (await database.Load<NodeLink>(DB.Count()).Where(n => n.SourceId == sourceNodeId && n.TargetId == targetNodeId || n.SourceId == targetNodeId && n.TargetId == sourceNodeId).ExecuteScalarAsync<long>(transaction) > 0)
+            await RequireReadable(work.Transaction, targetNodeId, callerId, isAdmin);
+            if (await database.Load<NodeLink>(DB.Count()).Where(n => n.SourceId == sourceNodeId && n.TargetId == targetNodeId || n.SourceId == targetNodeId && n.TargetId == sourceNodeId).ExecuteScalarAsync<long>(work.Transaction) > 0)
                 return;
             await database.Insert<NodeLink>()
                           .Columns(n => n.SourceId, n => n.TargetId, n => n.LinkType, n => n.Context)
                           .Values(sourceNodeId, targetNodeId, linkType, context)
-                          .ExecuteAsync(transaction);
-            await TryAnchorOrphanToPositioned(transaction, sourceNodeId, [targetNodeId]);
-            await TryAnchorOrphanToPositioned(transaction, targetNodeId, [sourceNodeId]);
-            await Notify(transaction, changes, sourceBefore, await Snapshot(transaction, sourceNodeId), "Link added");
-            await Notify(transaction, changes, targetBefore, await Snapshot(transaction, targetNodeId), "Link added");
-        });
+                          .ExecuteAsync(work.Transaction);
+            await TryAnchorOrphanToPositioned(work.Transaction, sourceNodeId, [targetNodeId]);
+            await TryAnchorOrphanToPositioned(work.Transaction, targetNodeId, [sourceNodeId]);
+            await work.RecordAsync(sourceBefore, await Snapshot(work.Transaction, sourceNodeId), "Link added");
+            await work.RecordAsync(targetBefore, await Snapshot(work.Transaction, targetNodeId), "Link added");
+        }, serializable: true);
     }
 
     /// <summary>
@@ -847,8 +842,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         string[] queries = filter.GetEffectiveQueries();
         return queries.Length switch {
             0 => [],
-            1 => [embeddingProducer.Embed(queries[0], EmbeddingPurpose.Query)],
-            _ => await embeddingProducer.EmbedManyAsync(queries, EmbeddingPurpose.Query, ct)
+            1 => [embeddingCapability.Producer.Embed(queries[0], EmbeddingPurpose.Query)],
+            _ => await embeddingCapability.Producer.EmbedManyAsync(queries, EmbeddingPurpose.Query, ct)
         };
     }
 
@@ -1064,27 +1059,27 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         PatchOperation[] remainingPatches = typeOp == null ? patches : patches.Where(p => p != typeOp).ToArray();
 
         bool embeddingTouched = embeddingCapability.IsEnabled && (TouchesName(patches) || TouchesPath(patches, "/skipEmbedding"));
-        await Mutate(async (transaction, changes) => {
-            await LockNodes(transaction, nodeId);
-            Node before = await Snapshot(transaction, nodeId);
-            await OrganizationService.ValidatePatchReference(database, patches, "/organizationId", transaction);
+        await units.RunAsync(async work => {
+            await LockNodes(work.Transaction, nodeId);
+            Node before = await Snapshot(work.Transaction, nodeId);
+            await OrganizationService.ValidatePatchReference(database, patches, "/organizationId", work.Transaction);
 
             if (remainingPatches.Length > 0)
             {
                 if (await database.Update<Node>()
                                  .Patch(remainingPatches)
                                  .Where(predicate.Content)
-                                 .ExecuteAsync(transaction) == 0)
+                                 .ExecuteAsync(work.Transaction) == 0)
                     throw new NotFoundException<Node>(nodeId);
             }
 
             if (typeOp != null)
             {
-                long typeId = await ResolveOrCreateTypeId(typeOp.Value as string, transaction);
+                long typeId = await ResolveOrCreateTypeId(typeOp.Value as string, work.Transaction);
                 long affected = await database.Update<Node>()
                                               .Set(n => n.TypeId == typeId)
                                               .Where(predicate.Content)
-                                              .ExecuteAsync(transaction);
+                                              .ExecuteAsync(work.Transaction);
                 if (remainingPatches.Length == 0 && affected == 0)
                     throw new NotFoundException<Node>(nodeId);
             }
@@ -1093,15 +1088,15 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             long touchAffected = await database.Update<Node>()
                                                .Set(n => n.LastUpdate == patchedAt)
                                                .Where(predicate.Content)
-                                               .ExecuteAsync(transaction);
+                                               .ExecuteAsync(work.Transaction);
             if (touchAffected == 0)
                 throw new NotFoundException<Node>(nodeId);
 
             if (embeddingTouched)
-                await RegenerateEmbedding(transaction, nodeId, ct);
+                await RegenerateEmbedding(work.Transaction, nodeId, ct);
 
-            await Notify(transaction, changes, before, await Snapshot(transaction, nodeId));
-        }, ct);
+            await work.RecordAsync(before, await Snapshot(work.Transaction, nodeId));
+        }, serializable: true, ct);
         return await GetNodeById(nodeId, callerId, isAdmin: true);
     }
 
@@ -1114,7 +1109,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
         if (row.SkipEmbedding)
         {
-            await EmbeddingWrite.Build(database, nodeId, null, null, null, embeddingProducer).ExecuteAsync(transaction);
+            await EmbeddingWrite.Build(database, nodeId, null, null, null, embeddingCapability.Producer).ExecuteAsync(transaction);
             return;
         }
 
@@ -1128,7 +1123,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         }
 
         ct.ThrowIfCancellationRequested();
-        await EmbeddingWrite.Build(database, nodeId, row.Name, content, row.ContentType, embeddingProducer).ExecuteAsync(transaction);
+        await EmbeddingWrite.Build(database, nodeId, row.Name, content, row.ContentType, embeddingCapability.Producer).ExecuteAsync(transaction);
     }
 
     /// <inheritdoc />
@@ -1139,22 +1134,22 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (gate != null)
             sourcePredicate &= gate;
 
-        await Mutate(async (transaction, changes) => {
-            await LockNodes(transaction, sourceNodeId, targetNodeId);
-            if (await database.Load<Node>(DB.Count()).Where(sourcePredicate.Content).ExecuteScalarAsync<long>(transaction) == 0)
+        await units.RunAsync(async work => {
+            await LockNodes(work.Transaction, sourceNodeId, targetNodeId);
+            if (await database.Load<Node>(DB.Count()).Where(sourcePredicate.Content).ExecuteScalarAsync<long>(work.Transaction) == 0)
                 throw new NotFoundException<Node>(sourceNodeId);
 
-            await RequireReadable(transaction, targetNodeId, callerId, isAdmin);
+            await RequireReadable(work.Transaction, targetNodeId, callerId, isAdmin);
             long removed = await database.Delete<NodeLink>()
                           .Where(n => n.SourceId == sourceNodeId && n.TargetId == targetNodeId || n.SourceId == targetNodeId && n.TargetId == sourceNodeId)
-                          .ExecuteAsync(transaction);
+                          .ExecuteAsync(work.Transaction);
             if (removed > 0) {
-                Node source = await Snapshot(transaction, sourceNodeId);
-                Node target = await Snapshot(transaction, targetNodeId);
-                await Notify(transaction, changes, source, source, "Link removed");
-                await Notify(transaction, changes, target, target, "Link removed");
+                Node source = await Snapshot(work.Transaction, sourceNodeId);
+                Node target = await Snapshot(work.Transaction, targetNodeId);
+                await work.RecordAsync(source, source, "Link removed");
+                await work.RecordAsync(target, target, "Link removed");
             }
-        });
+        }, serializable: true);
     }
 
     /// <inheritdoc />
@@ -1167,33 +1162,33 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (gate != null)
             sourcePredicate &= gate;
 
-        return await Mutate(async (transaction, changes) => {
-            await LockNodes(transaction, sourceNodeId, targetNodeId);
-            if (await database.Load<Node>(DB.Count()).Where(sourcePredicate.Content).ExecuteScalarAsync<long>(transaction) == 0)
+        return await units.RunAsync(async work => {
+            await LockNodes(work.Transaction, sourceNodeId, targetNodeId);
+            if (await database.Load<Node>(DB.Count()).Where(sourcePredicate.Content).ExecuteScalarAsync<long>(work.Transaction) == 0)
                 throw new NotFoundException<Node>(sourceNodeId);
 
-            await RequireReadable(transaction, targetNodeId, callerId, isAdmin);
+            await RequireReadable(work.Transaction, targetNodeId, callerId, isAdmin);
             Expression<Func<NodeLink, bool>> edgePredicate =
                 l => l.SourceId == sourceNodeId && l.TargetId == targetNodeId || l.SourceId == targetNodeId && l.TargetId == sourceNodeId;
 
-            NodeLink before = await database.Load<NodeLink>().Where(edgePredicate).ExecuteEntityAsync(transaction);
+            NodeLink before = await database.Load<NodeLink>().Where(edgePredicate).ExecuteEntityAsync(work.Transaction);
             if (await database.Update<NodeLink>()
                              .Patch(patches)
                              .Where(edgePredicate)
-                             .ExecuteAsync(transaction) == 0)
+                             .ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<NodeLink>($"No link between '{sourceNodeId}' and '{targetNodeId}'");
 
             NodeLink after = await database.Load<NodeLink>(l => l.SourceId, l => l.TargetId, l => l.LinkType, l => l.Context)
                                  .Where(edgePredicate)
-                                 .ExecuteEntityAsync(transaction);
+                                 .ExecuteEntityAsync(work.Transaction);
             if (before.LinkType != after.LinkType || before.Context != after.Context) {
-                Node source = await Snapshot(transaction, sourceNodeId);
-                Node target = await Snapshot(transaction, targetNodeId);
-                await Notify(transaction, changes, source, source, "Link changed");
-                await Notify(transaction, changes, target, target, "Link changed");
+                Node source = await Snapshot(work.Transaction, sourceNodeId);
+                Node target = await Snapshot(work.Transaction, targetNodeId);
+                await work.RecordAsync(source, source, "Link changed");
+                await work.RecordAsync(target, target, "Link changed");
             }
             return after;
-        }, ct);
+        }, serializable: true, ct);
     }
 
     /// <inheritdoc />
@@ -1206,21 +1201,21 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (gate != null)
             predicate &= gate;
 
-        await Mutate(async (transaction, changes) => {
-            await LockNodes(transaction, nodeId);
-            Node before = await Snapshot(transaction, nodeId, includeContent: true);
+        await units.RunAsync(async work => {
+            await LockNodes(work.Transaction, nodeId);
+            Node before = await Snapshot(work.Transaction, nodeId, includeContent: true);
 
             DateTime uploadedAt = DateTime.UtcNow;
             if (await database.Update<Node>()
                               .Set(n => n.ContentType == contentType, n => n.Content == blob, n => n.Substance == (string) null, n => n.LastUpdate == uploadedAt)
                               .Where(predicate.Content)
-                              .ExecuteAsync(transaction) == 0)
+                              .ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<Node>(nodeId);
 
-            await RegenerateContentEmbedding(transaction, nodeId, blob, contentType, ct);
+            await RegenerateContentEmbedding(work.Transaction, nodeId, blob, contentType, ct);
 
-            await Notify(transaction, changes, before, await Snapshot(transaction, nodeId, includeContent: true));
-        }, ct);
+            await work.RecordAsync(before, await Snapshot(work.Transaction, nodeId, includeContent: true));
+        }, serializable: true, ct);
     }
 
     async Task RegenerateContentEmbedding(Transaction transaction, long nodeId, byte[] content, string contentType, CancellationToken ct)
@@ -1235,7 +1230,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (row.SkipEmbedding)
             return;
 
-        await EmbeddingWrite.Build(database, nodeId, row.Name, content, contentType, embeddingProducer).ExecuteAsync(transaction);
+        await EmbeddingWrite.Build(database, nodeId, row.Name, content, contentType, embeddingCapability.Producer).ExecuteAsync(transaction);
     }
 
     /// <inheritdoc />
@@ -1246,13 +1241,13 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (gate != null)
             predicate &= gate;
 
-        await Mutate(async (transaction, changes) => {
-            await LockNodes(transaction, nodeId);
-            Node before = await Snapshot(transaction, nodeId, includeContent: true);
+        await units.RunAsync(async work => {
+            await LockNodes(work.Transaction, nodeId);
+            Node before = await Snapshot(work.Transaction, nodeId, includeContent: true);
 
             Node node = await database.Load<Node>(n => n.ContentType, n => n.Content)
                                       .Where(predicate.Content)
-                                      .ExecuteEntityAsync(transaction);
+                                      .ExecuteEntityAsync(work.Transaction);
             if (node == null)
                 throw new NotFoundException<Node>(nodeId);
             if (node.Content == null)
@@ -1264,12 +1259,12 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             await database.Update<Node>()
                           .Set(n => n.Content == edited, n => n.Substance == (string) null, n => n.LastUpdate == editedAt)
                           .Where(n => n.Id == nodeId)
-                          .ExecuteAsync(transaction);
+                          .ExecuteAsync(work.Transaction);
 
-            await RegenerateContentEmbedding(transaction, nodeId, edited, node.ContentType, ct);
+            await RegenerateContentEmbedding(work.Transaction, nodeId, edited, node.ContentType, ct);
 
-            await Notify(transaction, changes, before, await Snapshot(transaction, nodeId, includeContent: true));
-        }, ct);
+            await work.RecordAsync(before, await Snapshot(work.Transaction, nodeId, includeContent: true));
+        }, serializable: true, ct);
         return await GetNodeById(nodeId, callerId, isAdmin: true);
     }
 
@@ -1341,57 +1336,6 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         return l => (l.SourceId.In(ids) || l.TargetId.In(ids)) && l.SourceId.In(readable) && l.TargetId.In(readable);
     }
 
-    Task Mutate(Func<Transaction, List<NodeChangeDelta>, Task> action, CancellationToken ct = default) =>
-        Mutate(async (transaction, changes) => {
-            await action(transaction, changes);
-            return true;
-        }, ct);
-
-    async Task<T> Mutate<T>(Func<Transaction, List<NodeChangeDelta>, Task<T>> action, CancellationToken ct = default) {
-        for (int attempt = 0; ; attempt++) {
-            ct.ThrowIfCancellationRequested();
-            bool commitConfirmed = false;
-            try {
-                Transaction transaction = MutationTransaction();
-                NpgsqlConnection connection = transaction.DbTransaction.Connection as NpgsqlConnection;
-                Exception failure = null;
-                try {
-                    List<NodeChangeDelta> changes = [];
-                    T result = await action(transaction, changes);
-                    await feed.CommitAsync(() => {
-                        transaction.Commit();
-                        commitConfirmed = true;
-                    }, changes, cancellationToken: ct);
-                    return result;
-                }
-                catch (Exception exception) {
-                    failure = exception;
-                    throw;
-                }
-                finally {
-                    await feed.DisposeTransactionAsync(transaction, connection, failure != null);
-                }
-            }
-            catch (Exception exception) when (attempt < 7 && !commitConfirmed && NodeChangeFeed.SerializationFailure(exception)) {
-                await Task.Delay(Random.Shared.Next(10, Math.Min(200, 20 << attempt)), ct);
-            }
-        }
-    }
-
-    Transaction MutationTransaction() {
-        Transaction transaction = database.Transaction();
-        try {
-            if (database.DBClient.DBInfo is PostgreInfo)
-                database.DBClient.NonQuery(transaction, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
-            return transaction;
-        }
-        catch {
-            transaction.Dispose();
-            throw;
-        }
-    }
-
-
     async Task LockNodes(Transaction transaction, params long[] ids) {
         foreach (long id in ids.Distinct().Order())
             await database.Update<Node>().Set(n => n.LastUpdate == n.LastUpdate)
@@ -1406,26 +1350,6 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             n => n.OwnerId, n => n.OrganizationId, n => n.Access, n => n.X, n => n.Y, n => n.ContentType);
         if (includeContent) operation.Fields(n => n.Content);
         return operation.Where(n => n.Id == id).ExecuteEntityAsync(transaction);
-    }
-
-
-    async Task Notify(Transaction transaction, List<NodeChangeDelta> deltas, Node before, Node after, string edgeChange = null) {
-        NodeHookEvents events = before == null || after == null ? NodeHookEvents.All :
-            NodeHookNotifier.Changes(before, after).Aggregate((NodeHookEvents)0, (mask, change) => mask | change.Kind);
-        if (edgeChange != null)
-            events |= NodeHookEvents.Links;
-        if (events != 0)
-            deltas.Add(new NodeChangeDelta(await FeedFact(transaction, before), await FeedFact(transaction, after), events));
-        if (before == null) return;
-        await hookNotifier.Notify(transaction, before, after, edgeChange);
-    }
-
-
-    async Task<NodeChangeFact> FeedFact(Transaction transaction, Node node) {
-        if (node == null)
-            return null;
-        string type = await database.Load<NodeType>(row => row.Type).Where(row => row.Id == node.TypeId).ExecuteScalarAsync<string>(transaction);
-        return new NodeChangeFact(node.Id, node.RootNodeId, type, node.OwnerId, node.Access, node.OrganizationId);
     }
 
 
@@ -1444,20 +1368,20 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         ValidateHook(hook, callerId, isAdmin);
         if (((int)hook.Events & ~(int)NodeHookEvents.All) != 0) throw new ArgumentException("events contains unknown flags");
         if (hook.Events == 0) hook.Events = NodeHookEvents.All;
-        await Mutate(async (transaction, changes) => {
-            await LockNodes(transaction, hook.NodeId);
-            Node node = await Snapshot(transaction, hook.NodeId);
+        await units.RunAsync(async work => {
+            await LockNodes(work.Transaction, hook.NodeId);
+            Node node = await Snapshot(work.Transaction, hook.NodeId);
             User recipient = await database.Load<User>(u => u.Id, u => u.Enabled, u => u.Permissions, u => u.OrganizationId)
-                                           .Where(u => u.Id == hook.UserId).ExecuteEntityAsync(transaction);
+                                           .Where(u => u.Id == hook.UserId).ExecuteEntityAsync(work.Transaction);
             if (!NodeAuthorization.CanRead(node, recipient)) throw new NotFoundException<Node>(hook.NodeId);
             if (await database.Load<NodeHook>(DB.Count()).Where(h => h.NodeId == hook.NodeId && h.UserId == hook.UserId && h.Tag == hook.Tag)
-                              .ExecuteScalarAsync<long>(transaction) == 0)
+                              .ExecuteScalarAsync<long>(work.Transaction) == 0)
                 await database.Insert<NodeHook>().Columns(h => h.NodeId, h => h.UserId, h => h.Tag, h => h.Events)
-                              .Values(hook.NodeId, hook.UserId, hook.Tag, hook.Events).ExecuteAsync(transaction);
+                              .Values(hook.NodeId, hook.UserId, hook.Tag, hook.Events).ExecuteAsync(work.Transaction);
             else
                 await database.Update<NodeHook>().Set(h => h.Events == hook.Events)
-                              .Where(h => h.NodeId == hook.NodeId && h.UserId == hook.UserId && h.Tag == hook.Tag).ExecuteAsync(transaction);
-        });
+                              .Where(h => h.NodeId == hook.NodeId && h.UserId == hook.UserId && h.Tag == hook.Tag).ExecuteAsync(work.Transaction);
+        }, serializable: true);
         return hook;
     }
 
@@ -1478,24 +1402,24 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     /// <inheritdoc />
     public async Task DeleteHook(NodeHook hook, long callerId, bool isAdmin) {
         ValidateHook(hook, callerId, isAdmin);
-        await Mutate(async (transaction, changes) => {
-            await LockNodes(transaction, hook.NodeId);
+        await units.RunAsync(async work => {
+            await LockNodes(work.Transaction, hook.NodeId);
             await database.Delete<NodeHook>().Where(h => h.NodeId == hook.NodeId && h.UserId == hook.UserId && h.Tag == hook.Tag)
-                          .ExecuteAsync(transaction);
-        });
+                          .ExecuteAsync(work.Transaction);
+        }, serializable: true);
     }
 
 
     /// <inheritdoc />
     public async Task PositionUnpositionedNode(long nodeId, double x, double y, CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
-        await Mutate(async (transaction, changes) => {
-            await LockNodes(transaction, nodeId);
-            Node before = await Snapshot(transaction, nodeId);
+        await units.RunAsync(async work => {
+            await LockNodes(work.Transaction, nodeId);
+            Node before = await Snapshot(work.Transaction, nodeId);
             if (before == null || before.X != 0 || before.Y != 0) return;
-            await database.Update<Node>().Set(n => n.X == x, n => n.Y == y).Where(n => n.Id == nodeId).ExecuteAsync(transaction);
-            await Notify(transaction, changes, before, await Snapshot(transaction, nodeId));
-        }, ct);
+            await database.Update<Node>().Set(n => n.X == x, n => n.Y == y).Where(n => n.Id == nodeId).ExecuteAsync(work.Transaction);
+            await work.RecordAsync(before, await Snapshot(work.Transaction, nodeId));
+        }, serializable: true, ct);
     }
 
 }

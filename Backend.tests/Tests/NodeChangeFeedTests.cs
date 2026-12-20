@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 using Backend.Services.Embeddings;
 using Backend.Services.Users;
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using Backend.Errors.Exceptions;
 using System.Net;
 using Pooshit.Http;
@@ -676,7 +677,7 @@ public class NodeChangeFeedTests {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
         NodeChangeFeed external = new();
-        NodeService externalWriter = new(fixture.Database, new EmbeddingCapability(false), EmbeddingProducers.Function, external);
+        NodeService externalWriter = new(fixture.Database, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.Database, external, []));
         long member = (await externalWriter.CreateNode(new NodeDetails { Name = "external", RootNodeId = fixture.RootId }, fixture.OwnerId)).Id;
         Assert.That(member, Is.GreaterThan(0));
         Assert.That(sub.Reader.TryRead(out _), Is.False);

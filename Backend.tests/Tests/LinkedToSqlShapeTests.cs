@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -84,7 +85,7 @@ public class LinkedToSqlShapeTests
             .Callback<string, object[]>((command, _) => captured ??= command)
             .ThrowsAsync(new SqlCapturedException());
         capturedSql = () => captured;
-        return new NodeService(new EntityManager(clientMock.Object), DisabledCapability, EmbeddingProducers.Function, new NodeChangeFeed());
+        return new NodeService(new EntityManager(clientMock.Object), DisabledCapability, new UnitOfWorkRunner(new EntityManager(clientMock.Object), new NodeChangeFeed(), []));
     }
 
     [Test, Parallelizable]
@@ -99,7 +100,7 @@ public class LinkedToSqlShapeTests
             .ThrowsAsync(new SqlCapturedException());
 
         IEntityManager em = new EntityManager(clientMock.Object);
-        NodeService service = new(em, DisabledCapability, EmbeddingProducers.Function, new NodeChangeFeed());
+        NodeService service = new(em, DisabledCapability, new UnitOfWorkRunner(em, new NodeChangeFeed(), []));
         NodeFilter filter = new() { LinkedTo = [1L, 2L, 3L, 4L, 5L], Count = 20 };
 
         Assert.ThrowsAsync<SqlCapturedException>(() => service.ListPaged(filter, callerId: 0, isAdmin: true));

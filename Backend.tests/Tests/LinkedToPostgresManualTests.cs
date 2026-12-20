@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using Microsoft.Extensions.Logging.Abstractions;
 using System;
 using System.Collections.Generic;
@@ -40,7 +41,7 @@ public class LinkedToPostgresManualTests
         await svc.StartAsync(CancellationToken.None);
     }
 
-    static NodeService MakeService(IEntityManager em) => new(em, DisabledCapability, EmbeddingProducers.Function, new NodeChangeFeed());
+    static NodeService MakeService(IEntityManager em) => new(em, DisabledCapability, new UnitOfWorkRunner(em, new NodeChangeFeed(), []));
 
     static async Task<NodeDetails> Create(NodeService svc, string name)
         => await svc.CreateNode(new NodeDetails { Type = "task", Name = name }, callerId: 0);

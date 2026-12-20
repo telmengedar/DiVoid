@@ -12,6 +12,7 @@ import pytest
 from divoid_mcp import paths
 from divoid_mcp.errors import InvariantViolation
 from divoid_mcp.tools._content import guard_exclusive, resolve_body
+from .namespace_spellings import _NAMESPACE_SPELLINGS
 
 
 @pytest.fixture(autouse=True)
@@ -197,3 +198,14 @@ def test_resolve_body_content_takes_priority_when_both_given() -> None:
     content_bytes, err = resolve_body("inline body", "/some/path/never/read", "test-label")
     assert err is None
     assert content_bytes == b"inline body"
+
+
+@pytest.mark.parametrize("candidate", _NAMESPACE_SPELLINGS)
+def test_resolve_body_refuses_namespace_prefix_in_any_separator_spelling(tmp_path: Any, candidate: str) -> None:
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": str(tmp_path)})
+
+    content_bytes, err = resolve_body(None, candidate, "test-label")
+
+    assert content_bytes is None
+    assert _error_code(err) == "path_outside_root"
+    assert "namespace prefix" in err["content"][0]["text"]

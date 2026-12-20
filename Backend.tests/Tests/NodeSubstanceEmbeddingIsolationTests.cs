@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using System;
 using System.IO;
 using System.Text;
@@ -21,15 +22,15 @@ namespace Backend.tests.Tests;
 public class NodeSubstanceEmbeddingIsolationTests
 {
     static readonly IEmbeddingCapability DisabledCapability = new EmbeddingCapability(false);
-    static readonly IEmbeddingCapability EnabledCapability = new EmbeddingCapability(true);
+    static readonly IEmbeddingCapability EnabledCapability = new EmbeddingCapability(true, EmbeddingProducers.Function);
 
     [Test, Parallelizable]
     [Description("S9 — invariant I3: with embeddings enabled a name PATCH enters the Postgres-only regeneration branch and throws on SQLite, while a substance PATCH does not enter it.")]
     public async Task Patch_ReplaceSubstance_LeavesEmbeddingUntouched()
     {
         using DatabaseFixture fixture = new();
-        NodeService seedSvc = new(fixture.EntityManager, DisabledCapability, EmbeddingProducers.Function, new NodeChangeFeed());
-        NodeService patchSvc = new(fixture.EntityManager, EnabledCapability, EmbeddingProducers.Function, new NodeChangeFeed());
+        NodeService seedSvc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService patchSvc = new(fixture.EntityManager, EnabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
 
         NodeDetails node = await seedSvc.CreateNode(
             new NodeDetails { Type = "documentation", Name = "S9_Subject", Substance = "S9|before" },
@@ -82,8 +83,8 @@ public class NodeSubstanceEmbeddingIsolationTests
     public async Task UploadContent_WhenEmbeddingRegenerationFails_LeavesSubstanceIntact()
     {
         using DatabaseFixture fixture = new();
-        NodeService seedSvc = new(fixture.EntityManager, DisabledCapability, EmbeddingProducers.Function, new NodeChangeFeed());
-        NodeService uploadSvc = new(fixture.EntityManager, EnabledCapability, EmbeddingProducers.Function, new NodeChangeFeed());
+        NodeService seedSvc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService uploadSvc = new(fixture.EntityManager, EnabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
 
         NodeDetails node = await seedSvc.CreateNode(
             new NodeDetails { Type = "documentation", Name = "C7_Subject" },

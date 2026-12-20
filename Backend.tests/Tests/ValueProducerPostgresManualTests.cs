@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using System.Text;
 using Backend.Models.Nodes;
 using Backend.Services.Embeddings;
@@ -20,7 +21,7 @@ public class ValueProducerPostgresManualTests {
 
     static async Task<NodeService> StartedService(PgvectorBareDatabase database) {
         await PgvectorBareDatabase.Start(database.AdminEntities);
-        return new NodeService(database.AdminEntities, new EmbeddingCapability(true), new HashedWordEmbeddingProducer(), new NodeChangeFeed());
+        return new NodeService(database.AdminEntities, new EmbeddingCapability(true, new HashedWordEmbeddingProducer()), new UnitOfWorkRunner(database.AdminEntities, new NodeChangeFeed(), []));
     }
 
 

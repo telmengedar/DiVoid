@@ -3,7 +3,6 @@ using Backend.Errors.Exceptions;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
 using Backend.Models.Users;
-using Backend.Services.Messages;
 using Microsoft.Teams.Apps;
 using Microsoft.Teams.Core;
 using Microsoft.Teams.Core.Http;
@@ -183,7 +182,7 @@ public sealed partial class TeamsMessageService {
         Available(target);
     }
 
-    Task ClaimSend(TeamsSend row, string hash) => MessageService.Transact(database,
+    Task ClaimSend(TeamsSend row, string hash) => units.RunAsync(
         transaction => ClaimSend(row, hash, transaction));
 
     async Task<bool> ClaimSend(TeamsSend row, string hash, Transaction transaction) {
@@ -219,7 +218,7 @@ public sealed partial class TeamsMessageService {
             .Where(saved => saved.Key == row.Key && saved.CallerId == row.CallerId && saved.State == TeamsReplyState.Sending && saved.AttemptStartedAt == row.AttemptStartedAt).ExecuteAsync();
     }
 
-    Task SavePersonalConversation(TeamsSend row, string conversationId) => MessageService.Transact(database, async transaction => {
+    Task SavePersonalConversation(TeamsSend row, string conversationId) => units.RunAsync(async transaction => {
         string key = Digest(row.BotAppId, row.TenantId, row.CallerId.ToString(System.Globalization.CultureInfo.InvariantCulture), conversationId);
         TeamsTarget target = await database.Load<TeamsTarget>().Where(target => target.Key == key).ExecuteEntityAsync(transaction);
         bool insert = target == null;

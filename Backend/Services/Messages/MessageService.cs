@@ -1,7 +1,6 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Npgsql;
 using Pooshit.Ocelot.Clients;
 using Backend.Extensions;
 using Backend.Errors.Exceptions;
@@ -159,26 +158,5 @@ public class MessageService : IMessageService {
         await foreach (Message message in database.Load<Message>(m => m.Id).Where(m => m.Id.In(ids)).ExecuteEntitiesAsync())
             existing.Add(message.Id);
         return existing.ToArray();
-    }
-
-    internal static async Task<T> Transact<T>(IEntityManager database, Func<Transaction, Task<T>> action) {
-        Transaction transaction = database.Transaction();
-        NpgsqlConnection connection = transaction.DbTransaction.Connection as NpgsqlConnection;
-        Exception failure = null;
-        try {
-            T result = await action(transaction);
-            transaction.Commit();
-            return result;
-        } catch (Exception exception) {
-            failure = exception;
-            throw;
-        } finally {
-            try {
-                transaction.Dispose();
-            } catch (InvalidOperationException) when (connection != null && failure != null) {
-                transaction.DbTransaction.Dispose();
-                connection.Dispose();
-            }
-        }
     }
 }

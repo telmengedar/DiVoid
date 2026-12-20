@@ -5,6 +5,7 @@ using Backend.Services.Nodes;
 using Backend.Services.Organizations;
 using Backend.Services.Users;
 using Backend.Services.Embeddings;
+using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Tokens;
@@ -27,8 +28,8 @@ public class OrganizationReferenceConcurrencyTests {
         NodeDetails node = await environment.Graph.Nodes.CreateNode(new NodeDetails { Name = "unassigned" }, user);
         IEntityManager heldDatabase = new EntityManager(OrganizationReferenceBarrier.Wrap(environment.Database.DBClient, out OrganizationReferenceBarrier barrier));
         OrganizationService heldOrganizations = new(heldDatabase);
-        UserService heldUsers = new(heldDatabase, environment.Graph.Feed);
-        NodeService heldNodes = new(heldDatabase, new EmbeddingCapability(false), EmbeddingProducers.Function, environment.Graph.Feed);
+        UserService heldUsers = new(heldDatabase, new UnitOfWorkRunner(heldDatabase, environment.Graph.Feed, []));
+        NodeService heldNodes = new(heldDatabase, new EmbeddingCapability(false), new UnitOfWorkRunner(heldDatabase, environment.Graph.Feed, []));
         Func<Task> heldAssign = nodeAssignment
             ? () => heldNodes.Patch(node.Id, [Patch("/organizationId", organization)], user, true, default)
             : () => heldUsers.UpdateUser(user, Patch("/organizationId", organization));

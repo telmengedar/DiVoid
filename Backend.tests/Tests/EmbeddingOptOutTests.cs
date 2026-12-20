@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Backend.Services.Transactions;
 using System.Data;
 using System.Data.Common;
 using System.Text;
@@ -90,7 +91,7 @@ public class EmbeddingOptOutTests
                      .ToArray();
     }
 
-    static NodeService CreateService(Mock<IDBClient> client, RecordingEmbeddingProducer producer) => new(new EntityManager(client.Object), new EmbeddingCapability(true), producer, new NodeChangeFeed());
+    static NodeService CreateService(Mock<IDBClient> client, RecordingEmbeddingProducer producer) => new(new EntityManager(client.Object), new EmbeddingCapability(true, producer), new UnitOfWorkRunner(new EntityManager(client.Object), new NodeChangeFeed(), []));
 
     static PatchOperation[] Replace(string path, object value) => [new PatchOperation { Op = "replace", Path = path, Value = value }];
 

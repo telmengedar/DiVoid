@@ -2,7 +2,6 @@ using Backend.Extensions;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
 using Backend.Models.Users;
-using Backend.Services.Messages;
 using Microsoft.Teams.Apps;
 using Microsoft.Teams.Apps.Schema;
 using Microsoft.Teams.Apps.Schema.Entities;
@@ -26,7 +25,7 @@ public sealed partial class TeamsMessageService {
         for (int attempt = 0; ; ++attempt) {
             cancellationToken.ThrowIfCancellationRequested();
             try {
-                T result = await MessageService.Transact(database, action);
+                T result = await units.RunAsync(action);
                 TeamsAttachmentCaptureWorker.Wake();
                 return result;
             } catch (Exception exception) when (attempt < 3 &&
