@@ -25,11 +25,10 @@ using Pooshit.Ocelot.Tokens;
 namespace Backend.Services.Nodes;
 
 /// <inheritdoc />
-public class NodeService(IEntityManager database, IEmbeddingCapability embeddingCapability, IEmbeddingProducer embeddingProducer, NodeChangeFeed feed) : INodeService
+public class NodeService(IEntityManager database, IEmbeddingCapability embeddingCapability, NodeChangeFeed feed) : INodeService
 {
     readonly IEntityManager database = database;
     readonly IEmbeddingCapability embeddingCapability = embeddingCapability;
-    readonly IEmbeddingProducer embeddingProducer = embeddingProducer;
     readonly NodeChangeFeed feed = feed;
     readonly NodeHookNotifier hookNotifier = new(database, new MessageService(database));
 
@@ -160,7 +159,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             }
 
             if (embeddingCapability.IsEnabled && node.SkipEmbedding != true && !string.IsNullOrWhiteSpace(node.Name))
-                await EmbeddingWrite.Build(database, nodeId, node.Name, null, null, embeddingProducer).ExecuteAsync(transaction);
+                await EmbeddingWrite.Build(database, nodeId, node.Name, null, null, embeddingCapability.Producer).ExecuteAsync(transaction);
 
             await Notify(transaction, changes, null, await Snapshot(transaction, nodeId));
             foreach (long targetId in existingTargets)
@@ -847,8 +846,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         string[] queries = filter.GetEffectiveQueries();
         return queries.Length switch {
             0 => [],
-            1 => [embeddingProducer.Embed(queries[0], EmbeddingPurpose.Query)],
-            _ => await embeddingProducer.EmbedManyAsync(queries, EmbeddingPurpose.Query, ct)
+            1 => [embeddingCapability.Producer.Embed(queries[0], EmbeddingPurpose.Query)],
+            _ => await embeddingCapability.Producer.EmbedManyAsync(queries, EmbeddingPurpose.Query, ct)
         };
     }
 
@@ -1114,7 +1113,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
         if (row.SkipEmbedding)
         {
-            await EmbeddingWrite.Build(database, nodeId, null, null, null, embeddingProducer).ExecuteAsync(transaction);
+            await EmbeddingWrite.Build(database, nodeId, null, null, null, embeddingCapability.Producer).ExecuteAsync(transaction);
             return;
         }
 
@@ -1128,7 +1127,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         }
 
         ct.ThrowIfCancellationRequested();
-        await EmbeddingWrite.Build(database, nodeId, row.Name, content, row.ContentType, embeddingProducer).ExecuteAsync(transaction);
+        await EmbeddingWrite.Build(database, nodeId, row.Name, content, row.ContentType, embeddingCapability.Producer).ExecuteAsync(transaction);
     }
 
     /// <inheritdoc />
@@ -1235,7 +1234,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (row.SkipEmbedding)
             return;
 
-        await EmbeddingWrite.Build(database, nodeId, row.Name, content, contentType, embeddingProducer).ExecuteAsync(transaction);
+        await EmbeddingWrite.Build(database, nodeId, row.Name, content, contentType, embeddingCapability.Producer).ExecuteAsync(transaction);
     }
 
     /// <inheritdoc />

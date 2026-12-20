@@ -19,7 +19,7 @@ public class EmbeddingModelGuardServiceTests {
         Mock<IEmbeddingProducer> producer = new();
         producer.SetupGet(p => p.Model).Returns("some-model");
         producer.Setup(p => p.PrepareAsync(It.IsAny<CancellationToken>())).Callback(() => order.Add("prepare")).Returns(Task.CompletedTask);
-        EmbeddingModelGuardService service = new(guard.Object, producer.Object, new EmbeddingCapability(enabled), NullLogger<EmbeddingModelGuardService>.Instance);
+        EmbeddingModelGuardService service = new(guard.Object, new EmbeddingCapability(enabled, producer.Object), NullLogger<EmbeddingModelGuardService>.Instance);
         return (service, guard, producer, order);
     }
 

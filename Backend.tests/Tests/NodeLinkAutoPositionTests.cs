@@ -36,7 +36,7 @@ public class NodeLinkAutoPositionTests
 {
     static readonly IEmbeddingCapability DisabledCapability = new EmbeddingCapability(false);
 
-    static NodeService MakeService(DatabaseFixture fixture) => new(fixture.EntityManager, DisabledCapability, EmbeddingProducers.Function, new NodeChangeFeed());
+    static NodeService MakeService(DatabaseFixture fixture) => new(fixture.EntityManager, DisabledCapability, new NodeChangeFeed());
 
     /// <summary>
     /// computes the expected auto-position — must stay in sync with NodeService.ComputeAutoPosition.

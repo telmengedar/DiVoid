@@ -19,27 +19,25 @@ public static class EmbeddingExtensions {
     /// <param name="services">service collection to add the embedding services to</param>
     /// <param name="configuration">app configuration</param>
     /// <returns>service collection for fluent chaining</returns>
-    /// <exception cref="InvalidOperationException"><c>Embedding:Producer</c> is neither <c>Local</c> nor <c>PostgresFunction</c></exception>
+    /// <exception cref="InvalidOperationException">a vector database is configured and <c>Embedding:Producer</c> names a producer nothing claims</exception>
     public static IServiceCollection AddEmbedding(this IServiceCollection services, IConfiguration configuration) {
         bool embeddingEnabled = configuration["Database:Type"] != "Sqlite";
-        services.AddSingleton<IEmbeddingCapability>(new EmbeddingCapability(embeddingEnabled));
+        if (embeddingEnabled)
+            AddProducer(services, configuration);
 
-        if (embeddingEnabled && UsesLocalProducer(configuration["Embedding:Producer"]))
-            AddLocalProducer(services, Path.GetFullPath(configuration["Embedding:ModelPath"] ?? DefaultModelPath));
-        else
-            services.AddSingleton<IEmbeddingProducer, PostgresFunctionEmbeddingProducer>();
-
+        services.AddSingleton<IEmbeddingCapability>(provider => new EmbeddingCapability(embeddingEnabled, provider.GetService<IEmbeddingProducer>()));
         services.AddTransient<IEmbeddingModelGuard, EmbeddingModelGuard>();
         return services;
     }
 
-    static bool UsesLocalProducer(string producer) {
+    static void AddProducer(IServiceCollection services, IConfiguration configuration) {
+        string producer = configuration["Embedding:Producer"];
         if (string.IsNullOrEmpty(producer) || producer.Equals(LocalProducer, StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (producer.Equals(PostgresFunctionProducer, StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        throw new InvalidOperationException($"unknown Embedding:Producer '{producer}', accepted values are {LocalProducer} and {PostgresFunctionProducer}");
+            AddLocalProducer(services, Path.GetFullPath(configuration["Embedding:ModelPath"] ?? DefaultModelPath));
+        else if (producer.Equals(PostgresFunctionProducer, StringComparison.OrdinalIgnoreCase))
+            services.AddSingleton<IEmbeddingProducer, PostgresFunctionEmbeddingProducer>();
+        else
+            throw new InvalidOperationException($"Embedding:Producer '{producer}' is not claimed by any embedding producer");
     }
 
     static void AddLocalProducer(IServiceCollection services, string modelDirectory) {
