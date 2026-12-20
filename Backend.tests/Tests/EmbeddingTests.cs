@@ -21,7 +21,7 @@ public class EmbeddingTests
     static readonly IEmbeddingCapability DisabledCapability = new EmbeddingCapability(false);
 
     static NodeService MakeService(DatabaseFixture fixture)
-        => new(fixture.EntityManager, DisabledCapability, EmbeddingProducers.Function, new NodeChangeFeed());
+        => new(fixture.EntityManager, DisabledCapability, new NodeChangeFeed());
 
     // -----------------------------------------------------------------------
     // 1. Capability flag — DI resolution in the SQLite test factory
@@ -184,15 +184,5 @@ public class EmbeddingTests
             Assert.That(raw.ContentType, Is.EqualTo("image/png"),
                 "content type must reflect the most recent upload");
         });
-    }
-
-    // -----------------------------------------------------------------------
-    // 5. EmbeddingModel constant — sanity check
-    // -----------------------------------------------------------------------
-
-    [Test]
-    public void EmbeddingModel_Constant_MatchesExpectedValue()
-    {
-        Assert.That(PostgresFunctionEmbeddingProducer.ModelId, Is.EqualTo("gemini-embedding-001"));
     }
 }

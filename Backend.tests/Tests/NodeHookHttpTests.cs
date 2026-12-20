@@ -41,7 +41,7 @@ public class NodeHookHttpTests {
     public async Task Setup() {
         fixture = new();
         db = fixture.EntityManager;
-        service = new(db, new EmbeddingCapability(false), EmbeddingProducers.Function, new NodeChangeFeed());
+        service = new(db, new EmbeddingCapability(false), new NodeChangeFeed());
         ownerId = await User("owner");
         readerId = await User("reader");
         adminId = await User("admin", "[\"admin\",\"write\",\"read\"]");

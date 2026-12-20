@@ -20,7 +20,7 @@ public class ValueProducerPostgresManualTests {
 
     static async Task<NodeService> StartedService(PgvectorBareDatabase database) {
         await PgvectorBareDatabase.Start(database.AdminEntities);
-        return new NodeService(database.AdminEntities, new EmbeddingCapability(true), new HashedWordEmbeddingProducer(), new NodeChangeFeed());
+        return new NodeService(database.AdminEntities, new EmbeddingCapability(true, new HashedWordEmbeddingProducer()), new NodeChangeFeed());
     }
 
 

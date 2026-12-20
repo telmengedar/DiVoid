@@ -10,9 +10,9 @@ namespace Backend.tests.Fixtures;
 public static class EmbeddingProducers
 {
     /// <summary>
-    /// the Postgres function producer, the one the GCP deployment runs with
+    /// a producer rendering the SQL of the <c>embedding()</c> function call
     /// </summary>
-    public static readonly IEmbeddingProducer Function = new PostgresFunctionEmbeddingProducer();
+    public static readonly IEmbeddingProducer Function = new StubFunctionEmbeddingProducer();
 
     /// <summary>
     /// builds the query vector expressions of a filter through the function producer, one per effective query

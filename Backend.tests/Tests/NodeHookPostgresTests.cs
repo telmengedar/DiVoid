@@ -32,7 +32,7 @@ public class NodeHookPostgresTests {
         database = new();
         await database.Start();
         db = database.Entities;
-        service = new(db, new EmbeddingCapability(false), EmbeddingProducers.Function, new NodeChangeFeed());
+        service = new(db, new EmbeddingCapability(false), new NodeChangeFeed());
         userId = await db.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.CreatedAt).Values("subscriber", true, DateTime.UtcNow).ReturnID().ExecuteAsync();
         nodeId = (await service.CreateNode(new NodeDetails { Name = "watched", Status = "open" }, userId)).Id;
     }
