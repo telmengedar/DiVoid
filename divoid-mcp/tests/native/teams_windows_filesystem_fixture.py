@@ -20,6 +20,7 @@ import sys
 import tempfile
 from types import ModuleType
 import unittest
+import unittest.mock
 import warnings
 
 _PACKAGE = Path(__file__).resolve().parents[2]
@@ -458,21 +459,115 @@ class DownloadCases(unittest.IsolatedAsyncioTestCase):
         self.no_temporary()
 
     async def test_windows_parent_reparse_refused(self):
-        inside = self.allowed / "inside"
-        inside.mkdir()
-        for index, target in enumerate((inside, self.outside)):
-            link = self.allowed / ("link" + str(index))
-            sentinel = target / "sentinel.bin"
-            sentinel.write_bytes(b"unchanged")
-            self.junction(link, target)
-            try:
-                before = self.requests
-                self.assertTrue((await self.download(link / "output.bin"))["isError"])
-                self.assertEqual(self.requests, before)
-                self.assertEqual(sentinel.read_bytes(), b"unchanged")
-                self.assertFalse((target / "output.bin").exists())
-            finally:
-                link.rmdir()
+        link = self.allowed / "link-outside"
+        sentinel = self.outside / "sentinel.bin"
+        sentinel.write_bytes(b"unchanged")
+        self.junction(link, self.outside)
+        try:
+            before = self.requests
+            self.assertTrue((await self.download(link / "output.bin"))["isError"])
+            self.assertEqual(self.requests, before)
+            self.assertEqual(sentinel.read_bytes(), b"unchanged")
+            self.assertFalse((self.outside / "output.bin").exists())
+        finally:
+            link.rmdir()
+
+    async def test_windows_dot_and_dotdot_components_accepted(self):
+        before = self.requests
+        spelling = str(self.allowed) + "\\.\\a\\..\\b.bin"
+        self.assertFalse((self.allowed / "a").exists())
+        result = await self.download(spelling)
+        self.assertTrue(result["success"])
+        self.assertEqual(self.requests, before + 1)
+        self.assertEqual((self.allowed / "b.bin").read_bytes(), b"\x00\xffretained binary")
+        self.assertFalse((self.allowed / "a").exists())
+        (self.allowed / "a").mkdir()
+        (self.allowed / "b.bin").unlink()
+        self.assertTrue((await self.download(spelling))["success"])
+        self.assertEqual((self.allowed / "b.bin").read_bytes(), b"\x00\xffretained binary")
+        self.no_temporary()
+
+    async def test_windows_in_root_junction_component_accepted_planted_after_gate_refused(self):
+        real = self.allowed / "real"
+        real.mkdir()
+        link = self.allowed / "link"
+        self.junction(link, real)
+        try:
+            before = self.requests
+            self.assertTrue((await self.download(link / "out.bin"))["success"])
+            self.assertEqual(self.requests, before + 1)
+            self.assertEqual((real / "out.bin").read_bytes(), b"\x00\xffretained binary")
+        finally:
+            link.rmdir()
+        swapped = self.allowed / "swapped"
+        swapped.mkdir()
+        sentinel = self.outside / "sentinel.bin"
+        sentinel.write_bytes(b"outside unchanged")
+        original_gate = paths.gate
+        planted = []
+        owner = self
+
+        def gate_then_plant(path):
+            gated = original_gate(path)
+            if not planted:
+                swapped.rmdir()
+                owner.junction(swapped, owner.outside)
+                planted.append(True)
+            return gated
+
+        before = self.requests
+        try:
+            with unittest.mock.patch.object(paths, "gate", gate_then_plant):
+                refused = await self.download(swapped / "out.bin")
+            self.assertEqual(planted, [True])
+            self.assertTrue(swapped.is_junction())
+            self.assertTrue(refused["isError"])
+            self.assertEqual(self.requests, before)
+            self.assertFalse((self.outside / "out.bin").exists())
+            self.assertEqual(sentinel.read_bytes(), b"outside unchanged")
+        finally:
+            if swapped.is_junction():
+                swapped.rmdir()
+        self.no_temporary()
+
+    async def test_windows_unicode_casefold_sensitive_names_refused(self):
+        sensitive = self.allowed / "settings.json"
+        sensitive.write_bytes(b"private sentinel")
+        print(json.dumps({"ntfs_folds_long_s_onto_settings_json":
+                          (self.allowed / "\u017fettings.json").exists()}), flush=True)
+        for name in ("\u017fettings.json", "Settings.JSON", "x.\u212aey", "ID_RSA"):
+            before = self.requests
+            self.assertTrue((await self.download(self.allowed / name))["isError"])
+            self.assertEqual(self.requests, before)
+        self.assertEqual(sensitive.read_bytes(), b"private sentinel")
+        self.assertEqual(sorted(entry.name for entry in self.allowed.iterdir()), ["settings.json"])
+
+    async def test_windows_case_sensitive_directory_keeps_sensitive_and_junction_refusals(self):
+        directory = self.allowed / "cs"
+        directory.mkdir()
+        enabled = subprocess.run(["fsutil.exe", "file", "setCaseSensitiveInfo", str(directory),
+                                  "enable"], capture_output=True, timeout=15)
+        if enabled.returncode != 0:
+            self.skipTest("case_sensitive_directory_unavailable")
+        (directory / "settings.json").write_bytes(b"private sentinel")
+        for name in ("Settings.JSON", "settings.JSON", "ID_RSA", ".ENV"):
+            before = self.requests
+            self.assertTrue((await self.download(directory / name))["isError"])
+            self.assertEqual(self.requests, before)
+        self.assertEqual(sorted(entry.name for entry in directory.iterdir()), ["settings.json"])
+        self.assertEqual((directory / "settings.json").read_bytes(), b"private sentinel")
+        link = directory / "Link"
+        sentinel = self.outside / "sentinel.bin"
+        sentinel.write_bytes(b"outside unchanged")
+        self.junction(link, self.outside)
+        try:
+            before = self.requests
+            self.assertTrue((await self.download(link / "x.bin"))["isError"])
+            self.assertEqual(self.requests, before)
+        finally:
+            link.rmdir()
+        self.assertFalse((self.outside / "x.bin").exists())
+        self.assertEqual(sentinel.read_bytes(), b"outside unchanged")
 
     async def test_windows_file_symlink_refused_when_privilege_available(self):
         sentinel = self.outside / "sentinel.bin"
@@ -498,7 +593,7 @@ class DownloadCases(unittest.IsolatedAsyncioTestCase):
         denied = [self.allowed / ".env", sensitive / "guard.bin",
                   str(self.allowed / "file.bin") + ":stream", str(self.allowed / "CON"),
                   str(self.allowed / "trailing."), str(self.allowed / "trailing "),
-                  str(self.allowed / "sub/../file.bin"), "\\\\?\\" + str(self.allowed / "file.bin")]
+                  "\\\\?\\" + str(self.allowed / "file.bin")]
         for path in denied:
             self.assertTrue((await self.download(path))["isError"])
         api = filesystem._WindowsApi()

@@ -5,6 +5,8 @@ from __future__ import annotations
 import fnmatch
 import logging
 import os
+import re
+import unicodedata
 from typing import Final
 
 from .errors import InvariantViolation
@@ -13,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 ENV_VAR: Final[str] = "DIVOID_MCP_FILE_ROOT"
 
-_REJECTED_PREFIXES: Final[tuple[str, ...]] = ("\\\\?\\", "\\\\.\\", "//?/", "//./")
+_NAMESPACE_PREFIX: Final[re.Pattern[str]] = re.compile(r"[\\/]{2,}[?.][\\/]")
 
 _SENSITIVE_NAME_PATTERNS: Final[tuple[str, ...]] = (
     ".git",
@@ -106,6 +108,21 @@ def roots() -> tuple[str, ...]:
     return _roots
 
 
+def containing_roots(real: str, flavor=os.path) -> tuple[str, ...]:
+    """Return every configured root that contains the resolved path, in configured order."""
+    real_folded = flavor.normcase(real)
+    contained = []
+    for root in _roots:
+        root_folded = flavor.normcase(root)
+        try:
+            common = flavor.commonpath([real_folded, root_folded])
+        except ValueError:
+            continue
+        if common == root_folded:
+            contained.append(root)
+    return tuple(contained)
+
+
 def gate(path: str) -> str:
     """Validates a caller-supplied path against the frozen roots and returns the resolved path.
 
@@ -120,16 +137,16 @@ def gate(path: str) -> str:
             f"must set {ENV_VAR} to a valid directory (see divoid-mcp/README.md).",
         )
 
-    for prefix in _REJECTED_PREFIXES:
-        if path.startswith(prefix):
-            raise InvariantViolation(
-                "path_outside_root",
-                f"Path {path!r} uses the extended-length/device namespace prefix "
-                f"{prefix!r}, which is rejected before resolution because it resolves "
-                "unpredictably. This is an intentional containment boundary, not a "
-                "tool defect -- do not retry, re-encode the path, or fall back to raw "
-                f"REST. Active root(s): {', '.join(_roots)}.",
-            )
+    namespace = _NAMESPACE_PREFIX.match(path)
+    if namespace:
+        raise InvariantViolation(
+            "path_outside_root",
+            f"Path {path!r} uses the extended-length/device namespace prefix "
+            f"{namespace.group()!r}, which is rejected before resolution because it resolves "
+            "unpredictably. This is an intentional containment boundary, not a "
+            "tool defect -- do not retry, re-encode the path, or fall back to raw "
+            f"REST. Active root(s): {', '.join(_roots)}.",
+        )
 
     if "\x00" in path:
         raise InvariantViolation(
@@ -150,16 +167,11 @@ def gate(path: str) -> str:
             f"path, or fall back to raw REST. Active root(s): {', '.join(_roots)}.",
         ) from exc
 
-    real_folded = os.path.normcase(real)
-    for root in _roots:
-        root_folded = os.path.normcase(root)
-        try:
-            common = os.path.commonpath([real_folded, root_folded])
-        except ValueError:
-            continue
-        if common == root_folded:
+    containing = containing_roots(real)
+    if containing:
+        for root in containing:
             _reject_if_sensitive(real, root)
-            return real
+        return real
 
     raise InvariantViolation(
         "path_outside_root",
@@ -170,13 +182,17 @@ def gate(path: str) -> str:
     )
 
 
+def _fold(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def _reject_if_sensitive(real: str, root: str) -> None:
     """Raises path_denied_sensitive if a component of `real`, relative to `root`, names a listed file."""
     relative = os.path.relpath(real, root)
     for component in relative.split(os.sep):
-        candidate = os.path.normcase(component.rstrip(". "))
+        candidate = _fold(component.rstrip(". "))
         for pattern in _SENSITIVE_NAME_PATTERNS:
-            if fnmatch.fnmatchcase(candidate, os.path.normcase(pattern)):
+            if fnmatch.fnmatchcase(candidate, _fold(pattern)):
                 raise InvariantViolation(
                     "path_denied_sensitive",
                     f"Path {real!r} contains the component {component!r}, which matches "
