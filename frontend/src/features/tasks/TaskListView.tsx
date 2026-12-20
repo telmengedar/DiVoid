@@ -1,6 +1,6 @@
 /**
  * TaskListView — lists/boards tasks reachable via path query:
- *   [id:<projectId>]/[name:Tasks]/[type:task]
+ *   [id:<projectId>]/[name:<TASKS_GROUP_NAME>]/[type:task]
  *
  * Sub-changes (DiVoid task #384):
  *  1. List/Board toggle above the toolbar. Selected view persisted to
@@ -10,11 +10,11 @@
  *     both views receive the same URL query (invariant pinned by test 9).
  *
  * Earlier sub-changes (DiVoid task #369):
- *  1. Status filter pill row above the table: an "All" pill, the base statuses and
- *     every status seen in fetched tasks. Default: new, open, in-progress.
+ *  1. Status filter pill row above the table: an "All" pill, the declared statuses and
+ *     every status seen in fetched tasks. Default: every non-terminal status.
  *     Persisted to sessionStorage; "All" omits the ?status= param.
  *  2. "+ New task" button opens CreateTaskDialog pre-populated with
- *     type=task, status=new, linked to the project's Tasks group.
+ *     type=task, the first declared status, linked to the project's Tasks group.
  *     If no Tasks group exists, the dialog shows a blocking message.
  *
  * When the path returns zero results, renders a topology-specific message
@@ -29,7 +29,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useNodePath } from '@/features/nodes/useNodePath';
 import { NodeResultTable } from '@/components/common/NodeResultTable';
-import { ROUTES } from '@/lib/constants';
+import { useStatusVocabulary } from '@/features/vocabulary/useStatusVocabulary';
+import { ROUTES, TASKS_GROUP_NAME } from '@/lib/constants';
+import type { StatusVocabulary } from '@/features/vocabulary/statusVocabulary';
 import { useTaskStatusFilter } from './useTaskStatusFilter';
 import { useProjectTasksGroup } from './useProjectTasksGroup';
 import { CreateTaskDialog } from './CreateTaskDialog';
@@ -95,20 +97,31 @@ function StatusPillRow({ statuses, selected, allSelected, onToggle, onSelectAll 
 // ─── TaskListView ─────────────────────────────────────────────────────────────
 
 export function TaskListView({ projectId }: TaskListViewProps) {
+  const { vocabulary, isLoading: vocabularyLoading } = useStatusVocabulary();
+  if (vocabularyLoading) return <NodeResultTable nodes={[]} loading />;
+  return <LoadedTaskListView projectId={projectId} vocabulary={vocabulary} />;
+}
+
+interface LoadedTaskListViewProps extends TaskListViewProps {
+  vocabulary: StatusVocabulary;
+}
+
+function LoadedTaskListView({ projectId, vocabulary }: LoadedTaskListViewProps) {
   const {
     selectedStatuses,
     statusOptions,
+    declaredStatuses,
     allSelected,
     toggleStatus,
     selectAll,
     recordSeenStatuses,
     statusParam,
-  } = useTaskStatusFilter();
+  } = useTaskStatusFilter(vocabulary);
   const tasksGroup = useProjectTasksGroup(projectId);
   const [createOpen, setCreateOpen] = useState(false);
   const [view, setView] = useState<TasksView>(() => loadTasksView(projectId));
 
-  const path = `[id:${projectId}]/[name:Tasks]/[type:task]`;
+  const path = `[id:${projectId}]/[name:${TASKS_GROUP_NAME}]/[type:task]`;
 
   // Pass the status filter to the path query. undefined statusParam = omit the
   // parameter entirely (show all statuses when user deselects everything).
@@ -187,6 +200,7 @@ export function TaskListView({ projectId }: TaskListViewProps) {
           <TaskKanbanBoard
             tasks={data?.result ?? []}
             selectedStatuses={selectedStatuses}
+            declaredStatuses={declaredStatuses}
           />
         ) : (
           /* List view (table) — shown while loading (skeleton) and once data arrives */

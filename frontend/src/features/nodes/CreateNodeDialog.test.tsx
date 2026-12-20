@@ -24,6 +24,7 @@ import { CreateNodeDialog } from './CreateNodeDialog';
 let lastPostBody: unknown = undefined;
 
 const server = setupServer(
+  http.get(`${BASE_URL}/nodes`, () => HttpResponse.json({ result: [], total: 0 })),
   http.post(`${BASE_URL}/nodes`, async ({ request }) => {
     lastPostBody = await request.json();
     return HttpResponse.json(sampleNode, { status: 201 });
@@ -94,7 +95,7 @@ describe('CreateNodeDialog', () => {
     expect(screen.queryByLabelText(/status/i)).not.toBeInTheDocument();
   });
 
-  it('shows status dropdown when type is "task"', async () => {
+  it('shows the status field when type is "task"', async () => {
     const user = userEvent.setup();
     render(
       <Wrapper>
@@ -106,7 +107,7 @@ describe('CreateNodeDialog', () => {
     expect(screen.getByLabelText(/status/i)).toBeInTheDocument();
   });
 
-  it('shows status dropdown when type is "bug"', async () => {
+  it('shows the status field when type is "bug"', async () => {
     const user = userEvent.setup();
     render(
       <Wrapper>
@@ -118,7 +119,7 @@ describe('CreateNodeDialog', () => {
     expect(screen.getByLabelText(/status/i)).toBeInTheDocument();
   });
 
-  it('does not show status dropdown for other types', async () => {
+  it('does not show the status field for other types', async () => {
     const user = userEvent.setup();
     render(
       <Wrapper>
@@ -238,5 +239,123 @@ describe('CreateNodeDialog — access flags', () => {
     await user.click(screen.getByRole('button', { name: /create/i }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(42));
     expect(lastPostBody).toEqual({ name: 'Organization node', access: mask });
+  });
+});
+
+describe('CreateNodeDialog — status field', () => {
+  it('CreateNodeDialog lets a user type a task status when the vocabulary is empty', async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    render(
+      <Wrapper>
+        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={onCreated} />
+      </Wrapper>,
+    );
+
+    await user.type(screen.getByLabelText(/type/i), 'task');
+    await user.type(screen.getByLabelText(/name/i), 'Wait for review');
+    await user.type(screen.getByLabelText('Status'), 'blocked');
+    expect(document.querySelectorAll('#create-status-options option')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: /create/i }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(lastPostBody).toEqual({ type: 'task', name: 'Wait for review', status: 'blocked' });
+  });
+
+  it('CreateNodeDialog suggests the canonical statuses for a bug and accepts any text', async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    render(
+      <Wrapper>
+        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={onCreated} />
+      </Wrapper>,
+    );
+
+    await user.type(screen.getByLabelText(/type/i), 'bug');
+    await user.type(screen.getByLabelText(/name/i), 'Crash');
+    await user.type(screen.getByLabelText('Status'), 'triaged');
+    const suggestions = [...document.querySelectorAll('#create-status-options option')].map((o) =>
+      o.getAttribute('value'),
+    );
+    expect(suggestions).toContain('fixed');
+    await user.click(screen.getByRole('button', { name: /create/i }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(lastPostBody).toEqual({ type: 'bug', name: 'Crash', status: 'triaged' });
+  });
+
+  it('CreateNodeDialog leaves the status unset when the field stays empty', async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    render(
+      <Wrapper>
+        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={onCreated} />
+      </Wrapper>,
+    );
+
+    await user.type(screen.getByLabelText(/type/i), 'task');
+    await user.type(screen.getByLabelText(/name/i), 'Plain');
+    expect(screen.getByLabelText('Status')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: /create/i }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(lastPostBody).toEqual({ type: 'task', name: 'Plain' });
+  });
+
+  it('CreateNodeDialog sends no status once the type is changed to one without a status', async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    render(
+      <Wrapper>
+        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={onCreated} />
+      </Wrapper>,
+    );
+
+    await user.type(screen.getByLabelText(/type/i), 'task');
+    await user.type(screen.getByLabelText(/name/i), 'Switched');
+    await user.type(screen.getByLabelText('Status'), 'blocked');
+    await user.clear(screen.getByLabelText(/type/i));
+    await user.type(screen.getByLabelText(/type/i), 'documentation');
+    expect(screen.queryByLabelText('Status')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /create/i }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(lastPostBody).toEqual({ type: 'documentation', name: 'Switched' });
+  });
+
+  it('CreateNodeDialog trims the status it sends', async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    render(
+      <Wrapper>
+        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={onCreated} />
+      </Wrapper>,
+    );
+
+    await user.type(screen.getByLabelText(/type/i), 'task');
+    await user.type(screen.getByLabelText(/name/i), 'Padded');
+    await user.type(screen.getByLabelText('Status'), '  blocked  ');
+    await user.click(screen.getByRole('button', { name: /create/i }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(lastPostBody).toEqual({ type: 'task', name: 'Padded', status: 'blocked' });
+  });
+
+  it('CreateNodeDialog sends no status for a status of only spaces', async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    render(
+      <Wrapper>
+        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={onCreated} />
+      </Wrapper>,
+    );
+
+    await user.type(screen.getByLabelText(/type/i), 'task');
+    await user.type(screen.getByLabelText(/name/i), 'Blank');
+    await user.type(screen.getByLabelText('Status'), '   ');
+    await user.click(screen.getByRole('button', { name: /create/i }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(lastPostBody).toEqual({ type: 'task', name: 'Blank' });
   });
 });

@@ -54,7 +54,16 @@ const nonOwnerNonAdminUser = {
   permissions: ['read', 'write'],
 };
 
+let vocabularyNodes: { status: unknown[]; docs: unknown[] } = { status: [], docs: [] };
+
 const server = setupServer(
+  http.get(`${BASE_URL}/nodes`, ({ request }) => {
+    const type = new URL(request.url).searchParams.get('type');
+    return HttpResponse.json({
+      result: type === 'status' ? vocabularyNodes.status : vocabularyNodes.docs,
+      total: 0,
+    });
+  }),
   http.get(`${BASE_URL}/users/me`, () => HttpResponse.json(ownerUser)),
   http.patch(`${BASE_URL}/nodes/:id`, () => new HttpResponse(null, { status: 204 })),
   http.get(`${BASE_URL}/nodes/:id`, () => HttpResponse.json(ownerNode)),
@@ -63,6 +72,7 @@ const server = setupServer(
 beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }));
 afterEach(() => {
   server.resetHandlers();
+  vocabularyNodes = { status: [], docs: [] };
   vi.clearAllMocks();
 });
 afterAll(() => server.close());
@@ -378,5 +388,81 @@ describe('EditNodeDialog — organization flags', () => {
     await user.type(screen.getByLabelText('Refinement'), 'reviewed');
     await user.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(capturedBody).toEqual([{ op: 'replace', path: '/refinement', value: 'reviewed' }]));
+  });
+});
+
+describe('EditNodeDialog — status field', () => {
+  const taskNode: NodeDetails = { ...ownerNode, type: 'task', name: 'A task', status: 'open' };
+
+  function servePatchCapture(onBody: (body: PatchOperation[]) => void) {
+    server.use(
+      http.get(`${BASE_URL}/users/me`, () => HttpResponse.json(ownerUser)),
+      http.patch(`${BASE_URL}/nodes/42`, async ({ request }) => {
+        onBody((await request.json()) as PatchOperation[]);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+  }
+
+  it("EditNodeDialog shows a task's current status and saves a changed one when the vocabulary is empty", async () => {
+    const user = userEvent.setup();
+    let capturedBody: PatchOperation[] | null = null;
+    servePatchCapture((body) => {
+      capturedBody = body;
+    });
+
+    renderDialog(taskNode);
+
+    const status = await screen.findByLabelText('Status');
+    expect(status).toHaveValue('open');
+    expect(document.querySelectorAll('#edit-status-options option')).toHaveLength(0);
+    await user.clear(status);
+    await user.type(status, 'blocked');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(capturedBody).not.toBeNull());
+    expect(capturedBody).toEqual([{ op: 'replace', path: '/status', value: 'blocked' }]);
+  });
+
+  it('EditNodeDialog keeps an undeclared current status in the status field', async () => {
+    vocabularyNodes = {
+      status: [
+        { id: 1, name: 'new', linkDetails: [{ sourceId: 1, targetId: 9, linkType: 'None', context: null }] },
+      ],
+      docs: [{ id: 9, name: 'type: task' }],
+    };
+    renderDialog({ ...taskNode, status: 'blocked' });
+
+    const status = await screen.findByLabelText('Status');
+    await waitFor(() => {
+      expect(document.querySelectorAll('#edit-status-options option')).toHaveLength(1);
+    });
+    expect(status).toHaveValue('blocked');
+  });
+
+  it('EditNodeDialog removes the status when the field is cleared', async () => {
+    const user = userEvent.setup();
+    let capturedBody: PatchOperation[] | null = null;
+    servePatchCapture((body) => {
+      capturedBody = body;
+    });
+
+    renderDialog(taskNode);
+
+    await user.clear(await screen.findByLabelText('Status'));
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(capturedBody).not.toBeNull());
+    expect(capturedBody).toEqual([{ op: 'replace', path: '/status', value: null }]);
+  });
+
+  it('EditNodeDialog shows a bug status and suggests the canonical bug statuses', async () => {
+    renderDialog({ ...taskNode, type: 'bug', status: 'triaged' });
+
+    expect(await screen.findByLabelText('Status')).toHaveValue('triaged');
+    const suggestions = [...document.querySelectorAll('#edit-status-options option')].map((o) =>
+      o.getAttribute('value'),
+    );
+    expect(suggestions).toContain('fixed');
   });
 });

@@ -16,12 +16,9 @@
 
 import { z } from 'zod';
 import type { LinkType } from '@/types/divoid';
+import type { StatusVocabulary } from '@/features/vocabulary/statusVocabulary';
 
 // ─── Status vocabulary ────────────────────────────────────────────────────────
-
-/** Canonical status values for `task` nodes (DiVoid node #9). */
-export const TASK_STATUSES = ['new', 'open', 'in-progress', 'closed'] as const;
-export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 /** Canonical status values for `bug` nodes (DiVoid node #9). */
 export const BUG_STATUSES = ['new', 'open', 'in-progress', 'fixed'] as const;
@@ -31,13 +28,14 @@ export type BugStatus = (typeof BUG_STATUSES)[number];
 export const STATUS_BEARING_TYPES = ['task', 'bug'] as const;
 
 /**
- * Returns the canonical status options for a given node type.
- * Returns null for types that do not carry a status.
+ * Returns the status options for a given node type: the declared task statuses for `task`,
+ * the canonical list for `bug`, and null for types that do not carry a status.
  */
 export function statusOptionsForType(
   type: string,
-): typeof TASK_STATUSES | typeof BUG_STATUSES | null {
-  if (type === 'task') return TASK_STATUSES;
+  vocabulary: StatusVocabulary,
+): readonly string[] | null {
+  if (type === 'task') return vocabulary.forType('task').ordered;
   if (type === 'bug') return BUG_STATUSES;
   return null;
 }

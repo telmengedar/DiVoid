@@ -2,7 +2,7 @@
  * EditNodeDialog — "Edit" dialog on the node detail page.
  *
  * Patches name, status, and refinement via PATCH /api/nodes/{id}.
- * Status dropdown is only shown when the node type carries a status
+ * Status field is only shown when the node type carries a status
  * (task or bug). Refinement is a free-text input shown for every node type —
  * unlike status it is not type-gated (DiVoid #14810 §"Casing and vocabulary":
  * no enum, no allow-list and no per-type value table for this field). Admin-only
@@ -23,6 +23,8 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { usePatchNode } from './mutations';
 import { editNodeSchema, statusOptionsForType, type EditNodeFormValues } from './schemas';
+import { useStatusVocabulary } from '@/features/vocabulary/useStatusVocabulary';
+import { StatusField } from '@/components/common/StatusField';
 import { NodeAccessFields } from './NodeAccessFields';
 import { nodeAccessMask } from './nodeAccess';
 import type { NodeDetails } from '@/types/divoid';
@@ -38,7 +40,8 @@ export function EditNodeDialog({ open, onOpenChange, node }: EditNodeDialogProps
   const mutation = usePatchNode(node.id);
   const { data: whoami } = useWhoami();
 
-  const statusOptions = statusOptionsForType(node.type);
+  const { vocabulary } = useStatusVocabulary();
+  const statusOptions = statusOptionsForType(node.type, vocabulary);
 
   /**
    * Gate: mirrors NodeAuthorization.BuildOwnerPredicate — only the node's owner
@@ -175,24 +178,8 @@ export function EditNodeDialog({ open, onOpenChange, node }: EditNodeDialogProps
             </div>
 
             {/* Status — only for task/bug */}
-            {statusOptions && (
-              <div className="flex flex-col gap-1">
-                <label htmlFor="edit-status" className="text-sm font-medium">
-                  Status
-                </label>
-                <select
-                  id="edit-status"
-                  className="h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
-                  {...register('status')}
-                >
-                  <option value="">— none —</option>
-                  {statusOptions.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {statusOptions !== null && (
+              <StatusField id="edit-status" registration={register('status')} suggestions={statusOptions} />
             )}
 
             <div className="flex flex-col gap-1">

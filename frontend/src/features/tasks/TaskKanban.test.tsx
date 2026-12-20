@@ -3,7 +3,7 @@
  *
  * Tests, each with positive + negative proof (DiVoid #275, PR #53/#55 lessons).
  *
- * 1. Board renders one column per visible status (TASK_STATUSES order, not toggle order).
+ * 1. Board renders one column per visible status (declared lifecycle order, not toggle order).
  * 2. Toggling a status pill adds/removes its column.
  * 3. Drag end fires PATCH with the target column status.
  * 4. Drop on same column is a no-op (mutation not fired).
@@ -32,6 +32,7 @@ import { setupServer } from 'msw/node';
 import { BASE_URL } from '@/test/msw/handlers';
 import type { Page, NodeDetails } from '@/types/divoid';
 import React from 'react';
+import { lifecycleVocabulary } from '@/features/vocabulary/lifecycleFixtures';
 
 const taskFixtures: Page<NodeDetails> = {
   result: [
@@ -95,8 +96,14 @@ vi.mock('@/features/auth/AppSession', () => ({
   })),
 }));
 
+vi.mock('@/features/vocabulary/useStatusVocabulary', async () => {
+  const { lifecycleVocabulary } = await import('@/features/vocabulary/lifecycleFixtures');
+  return { useStatusVocabulary: () => ({ vocabulary: lifecycleVocabulary, isLoading: false }) };
+});
+
 vi.mock('@/lib/constants', () => ({
   API_BASE_URL: BASE_URL,
+  TASKS_GROUP_NAME: 'Tasks',
   API: {
     USERS: { ME: '/users/me' },
     NODES: {
@@ -201,7 +208,7 @@ beforeAll(async () => {
   useKanbanColumns = hookMod.useKanbanColumns;
 });
 
-describe('Test 1 — Board renders one column per visible status in TASK_STATUSES order', () => {
+describe('Test 1 — Board renders one column per visible status in declared lifecycle order', () => {
   it('positive: default filter (new, open, in-progress) → exactly 3 columns in array order', async () => {
     const user = userEvent.setup();
 
@@ -220,7 +227,7 @@ describe('Test 1 — Board renders one column per visible status in TASK_STATUSE
     const columns = container.querySelectorAll('[data-kanban-column="true"]');
     expect(columns).toHaveLength(3);
 
-    // Verify order follows TASK_STATUSES: new, open, in-progress (closed excluded by default).
+    // Verify order follows the declared lifecycle: new, open, in-progress (closed excluded by default).
     expect(columns[0]).toHaveAttribute('data-testid', 'kanban-column-new');
     expect(columns[1]).toHaveAttribute('data-testid', 'kanban-column-open');
     expect(columns[2]).toHaveAttribute('data-testid', 'kanban-column-in-progress');
@@ -228,10 +235,10 @@ describe('Test 1 — Board renders one column per visible status in TASK_STATUSE
 
   /**
    * Negative proof: useKanbanColumns with selectedStatuses in REVERSED order still
-   * produces columns in TASK_STATUSES order. If it iterated selectedStatuses directly,
+   * produces columns in declared lifecycle order. If it iterated selectedStatuses directly,
    * the order would be reversed.
    */
-  it('negative: useKanbanColumns iterates TASK_STATUSES order regardless of selectedStatuses order', () => {
+  it('negative: useKanbanColumns follows the declared lifecycle regardless of selectedStatuses order', () => {
     const { result } = renderHook(() =>
       useKanbanColumns({
         tasks: [
@@ -240,12 +247,13 @@ describe('Test 1 — Board renders one column per visible status in TASK_STATUSE
         ],
         // Reversed order — in-progress before new.
         selectedStatuses: ['in-progress', 'new'],
+        declaredStatuses: lifecycleVocabulary.forType('task').ordered,
         optimisticOverrides: new Map(),
       }),
     );
 
     const columns = result.current;
-    // TASK_STATUSES order: new → open → in-progress → closed.
+    // Declared lifecycle order: new → open → in-progress → closed.
     // Only new and in-progress are selected, so: [new, in-progress].
     expect(columns[0].status).toBe('new');
     expect(columns[1].status).toBe('in-progress');
@@ -281,7 +289,7 @@ describe('Test 2 — Toggling a status pill adds/removes its column', () => {
     });
 
     const columns = container.querySelectorAll('[data-kanban-column="true"]');
-    // closed is last in TASK_STATUSES.
+    // closed is the last selected status in the declared lifecycle order.
     expect(columns[3]).toHaveAttribute('data-testid', 'kanban-column-closed');
   });
 
@@ -560,6 +568,7 @@ describe('Test 6 — Optimistic state clears on PATCH success', () => {
         tasks: [{ id: 30, type: 'task', name: 'Fix login', status: 'open' }],
         selectedStatuses: ['new', 'open', 'in-progress'],
         // Override is NOT cleared — simulates the bug.
+        declaredStatuses: lifecycleVocabulary.forType('task').ordered,
         optimisticOverrides: new Map([[30, 'in-progress']]),
       }),
     );
@@ -981,6 +990,7 @@ describe('Test 14 — PATCH success invalidates path-query cache: card stays in 
         selectedStatuses: ['new', 'open', 'in-progress'],
         // Simulate: override cleared (PATCH success), but cache NOT invalidated
         // → tasks prop still shows old status = 'open'.
+        declaredStatuses: lifecycleVocabulary.forType('task').ordered,
         optimisticOverrides: new Map(),
       }),
     );

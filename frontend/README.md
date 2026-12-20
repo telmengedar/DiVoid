@@ -48,6 +48,7 @@ See `.env.example` for the full list of `VITE_*` variables and their description
 | `VITE_API_BASE_URL` | yes | DiVoid backend API base URL |
 | `VITE_OIDC_REDIRECT_URI` | yes | OIDC callback URI after login |
 | `VITE_OIDC_POST_LOGOUT_REDIRECT_URI` | yes | OIDC redirect URI after logout |
+| `VITE_TASKS_GROUP_NAME` | no | Name of a project's tasks group node (default `Tasks`) |
 
 ## Scripts
 

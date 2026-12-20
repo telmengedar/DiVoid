@@ -88,19 +88,25 @@ export function TaskKanbanColumn({ status, tasks }: TaskKanbanColumnProps) {
   );
 }
 
+/** Droppable id of the no-status column; empty, so it cannot equal a real status. */
+export const NO_STATUS_DROP_ID = '';
+
 interface NoStatusKanbanColumnProps {
   /** Tasks without a status, already sorted. */
   tasks: NodeDetails[];
 }
 
-/** Board column for tasks without a status; it is not a drop target, so no drop can clear a status. */
+/** Board column for tasks without a status; it takes drops only to reject them, so none can clear a status. */
 export function NoStatusKanbanColumn({ tasks }: NoStatusKanbanColumnProps) {
+  const { setNodeRef } = useDroppable({ id: NO_STATUS_DROP_ID });
+
   return (
     <ColumnFrame
       testId="kanban-no-status-column"
       label="no status"
       labelClassName={`italic ${NEUTRAL_COLOR}`}
       tasks={tasks}
+      dropRef={setNodeRef}
       isOver={false}
       dropZoneTestId="kanban-no-status-column-cards"
     />

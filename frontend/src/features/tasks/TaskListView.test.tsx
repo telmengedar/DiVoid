@@ -7,6 +7,11 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { BASE_URL } from '@/test/msw/handlers';
 import type { Page, NodeDetails } from '@/types/divoid';
+import {
+  LIFECYCLE_STATUS_NODES,
+  LIFECYCLE_TYPE_DOCS,
+} from '@/features/vocabulary/lifecycleFixtures';
+import { toast } from 'sonner';
 import { TaskListView } from './TaskListView';
 
 const taskFixtures: Page<NodeDetails> = {
@@ -19,16 +24,30 @@ const taskFixtures: Page<NodeDetails> = {
 };
 
 const tasksGroupFixture: Page<NodeDetails> = {
-  result: [{ id: 99, type: 'documentation', name: 'Tasks', status: null }],
+  result: [{ id: 99, type: 'documentation', name: 'Backlog', status: null }],
   total: 1,
 };
 
 let pathRequests: URL[] = [];
+let vocabularyMode: 'lifecycle' | 'empty' | 'failing' = 'lifecycle';
 
 const server = setupServer(
   http.get(`${BASE_URL}/nodes`, ({ request }) => {
     const url = new URL(request.url);
-    if (url.searchParams.get('linkedto') && url.searchParams.get('name') === 'Tasks') {
+    if (url.searchParams.get('type') === 'status') {
+      if (vocabularyMode === 'failing') return HttpResponse.json({ code: 'x', text: 'x' }, { status: 403 });
+      return HttpResponse.json({
+        result: vocabularyMode === 'empty' ? [] : LIFECYCLE_STATUS_NODES,
+        total: 0,
+      });
+    }
+    if (url.searchParams.get('type') === 'documentation') {
+      return HttpResponse.json({
+        result: vocabularyMode === 'lifecycle' ? LIFECYCLE_TYPE_DOCS : [],
+        total: 0,
+      });
+    }
+    if (url.searchParams.get('linkedto') && url.searchParams.get('name') === 'Backlog') {
       return HttpResponse.json(tasksGroupFixture);
     }
     if (url.searchParams.get('path')) {
@@ -43,6 +62,7 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }));
 afterEach(() => {
   server.resetHandlers();
   pathRequests = [];
+  vocabularyMode = 'lifecycle';
   sessionStorage.clear();
   vi.clearAllMocks();
 });
@@ -60,6 +80,7 @@ vi.mock('@/features/auth/AppSession', () => ({
 vi.mock('@/lib/constants', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/constants')>()),
   API_BASE_URL: BASE_URL,
+  TASKS_GROUP_NAME: 'Backlog',
 }));
 
 vi.mock('sonner', () => ({
@@ -109,7 +130,7 @@ describe('TaskListView status filter', () => {
       within(screen.getByTestId('status-filter-pills'))
         .getAllByRole('button')
         .map((b) => b.textContent),
-    ).toEqual(['All', 'new', 'open', 'in-progress', 'closed', 'fixed', 'blocked']);
+    ).toEqual(['All', 'new', 'open', 'in-progress', 'cancelled', 'closed', 'blocked']);
     expect(JSON.parse(sessionStorage.getItem('divoid.tasks.statusFilter.known') ?? '[]')).toEqual([
       'open',
       'blocked',
@@ -130,6 +151,7 @@ describe('TaskListView status filter', () => {
       'kanban-column-new',
       'kanban-column-open',
       'kanban-column-in-progress',
+      'kanban-column-cancelled',
       'kanban-column-closed',
       'kanban-column-blocked',
       'kanban-no-status-column',
@@ -140,5 +162,67 @@ describe('TaskListView status filter', () => {
     expect(screen.getByTestId('kanban-no-status-column')).toContainElement(
       screen.getByTestId('kanban-card-34'),
     );
+  });
+
+  it('TaskListView queries the configured tasks group name in the path', async () => {
+    renderView();
+
+    await waitFor(() => {
+      expect(pathRequests.length).toBeGreaterThan(0);
+    });
+    expect(pathRequests[0].searchParams.get('path')).toBe('[id:20]/[name:Backlog]/[type:task]');
+  });
+
+  it('TaskListView finds the tasks group by its configured name so the create dialog offers the form', async () => {
+    const user = userEvent.setup();
+    renderView();
+
+    await user.click(await screen.findByTestId('new-task-button'));
+
+    expect(await screen.findByLabelText('Status')).toBeInTheDocument();
+    expect(screen.queryByTestId('no-tasks-group-message')).not.toBeInTheDocument();
+  });
+
+  it('TaskListView reads the vocabulary before it asks for tasks', async () => {
+    renderView();
+
+    await waitFor(() => {
+      expect(pathRequests.length).toBeGreaterThan(0);
+    });
+    expect(pathRequests.every((u) => u.searchParams.get('status') === 'new,open,in-progress')).toBe(
+      true,
+    );
+  });
+
+  it('task views work with an empty vocabulary: All default, columns and pills from the data', async () => {
+    vocabularyMode = 'empty';
+    sessionStorage.setItem('divoid.tasks.view.20', 'board');
+    renderView();
+
+    await screen.findByTestId('kanban-card-34');
+    expect(pathRequests.length).toBeGreaterThan(0);
+    expect(pathRequests.every((u) => !u.searchParams.has('status'))).toBe(true);
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      screen
+        .getAllByTestId(/^kanban-(column|no-status-column)/)
+        .filter((el) => el.getAttribute('data-kanban-column') === 'true')
+        .map((el) => el.getAttribute('data-testid')),
+    ).toEqual(['kanban-column-blocked', 'kanban-column-open', 'kanban-no-status-column']);
+    expect(
+      within(screen.getByTestId('status-filter-pills'))
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['All', 'blocked', 'open']);
+  });
+
+  it('task views fall back to the data when the vocabulary read fails, without a toast', async () => {
+    vocabularyMode = 'failing';
+    renderView();
+
+    await screen.findByRole('button', { name: 'blocked' });
+    expect(pathRequests.every((u) => !u.searchParams.has('status'))).toBe(true);
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

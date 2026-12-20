@@ -3,7 +3,8 @@
  *
  * Pre-populates:
  *  - type = "task"
- *  - status = "new" (human quick-capture status per DiVoid node #9)
+ *  - status = the first declared task status in lifecycle order; left empty (and unset on the
+ *    node) when the graph declares none. The field takes any text.
  *  - On success: links the new node to tasksGroupId via POST /nodes/{id}/links
  *
  * If the project has no Tasks group (tasksGroupId is undefined), the dialog
@@ -17,6 +18,7 @@
  * Task: DiVoid node #369
  */
 
+import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -24,13 +26,15 @@ import { X } from 'lucide-react';
 import { z } from 'zod';
 import { useCreateNode } from '@/features/nodes/mutations';
 import { useLinkNodes } from '@/features/nodes/mutations';
-import { TASK_STATUSES } from '@/features/nodes/schemas';
+import { StatusField } from '@/components/common/StatusField';
+import { useStatusVocabulary } from '@/features/vocabulary/useStatusVocabulary';
+import { TASKS_GROUP_NAME } from '@/lib/constants';
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
 
 const createTaskSchema = z.object({
   name: z.string().min(1, 'Name is required').max(255, 'Name must be 255 characters or fewer'),
-  status: z.enum(TASK_STATUSES),
+  status: z.string(),
 });
 
 type CreateTaskFormValues = z.infer<typeof createTaskSchema>;
@@ -59,11 +63,23 @@ export function CreateTaskDialog({
     register,
     handleSubmit,
     reset,
+    getValues,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<CreateTaskFormValues>({
     resolver: zodResolver(createTaskSchema),
-    defaultValues: { name: '', status: 'new' },
+    defaultValues: { name: '', status: '' },
   });
+
+  const { vocabulary } = useStatusVocabulary();
+  const declaredStatuses = vocabulary.forType('task').ordered;
+  const defaultStatus = declaredStatuses[0];
+
+  useEffect(() => {
+    if (open && defaultStatus !== undefined && getValues('status') === '') {
+      setValue('status', defaultStatus);
+    }
+  }, [open, defaultStatus, getValues, setValue]);
 
   const handleOpenChange = (isOpen: boolean) => {
     if (!isOpen) {
@@ -79,7 +95,7 @@ export function CreateTaskDialog({
       const node = await createMutation.mutateAsync({
         type: 'task',
         name: values.name.trim(),
-        status: values.status,
+        status: values.status.trim() || undefined,
       });
 
       if (tasksGroupId !== undefined) {
@@ -128,7 +144,7 @@ export function CreateTaskDialog({
               className="rounded-md border border-amber-300/60 bg-amber-50/80 dark:bg-amber-900/20 dark:border-amber-700/40 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
               data-testid="no-tasks-group-message"
             >
-              This project has no <code className="font-mono">Tasks</code> group node. Create one in
+              This project has no <code className="font-mono">{TASKS_GROUP_NAME}</code> group node. Create one in
               the workspace first.
             </div>
           ) : (
@@ -155,23 +171,11 @@ export function CreateTaskDialog({
                 )}
               </div>
 
-              {/* Status */}
-              <div className="flex flex-col gap-1">
-                <label htmlFor="create-task-status" className="text-sm font-medium">
-                  Status
-                </label>
-                <select
-                  id="create-task-status"
-                  className="h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
-                  {...register('status')}
-                >
-                  {TASK_STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <StatusField
+                id="create-task-status"
+                registration={register('status')}
+                suggestions={declaredStatuses}
+              />
 
               {/* Type is pre-fixed to "task" — shown as read-only info */}
               <p className="text-xs text-muted-foreground">

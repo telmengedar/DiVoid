@@ -38,15 +38,17 @@ import type { NodeDetails } from '@/types/divoid';
 import { useApiClient } from '@/lib/useApiClient';
 import { API } from '@/lib/constants';
 import { useKanbanColumns } from './useKanbanColumns';
-import { TaskKanbanColumn, NoStatusKanbanColumn } from './TaskKanbanColumn';
+import { TaskKanbanColumn, NoStatusKanbanColumn, NO_STATUS_DROP_ID } from './TaskKanbanColumn';
 import { TaskKanbanCard } from './TaskKanbanCard';
 
 interface TaskKanbanBoardProps {
   tasks: NodeDetails[];
   selectedStatuses: string[];
+  /** Declared task statuses in lifecycle order; empty when the graph declares none. */
+  declaredStatuses: readonly string[];
 }
 
-export function TaskKanbanBoard({ tasks, selectedStatuses }: TaskKanbanBoardProps) {
+export function TaskKanbanBoard({ tasks, selectedStatuses, declaredStatuses }: TaskKanbanBoardProps) {
   const [optimisticOverrides, setOptimisticOverrides] = useState<Map<number, string>>(
     new Map(),
   );
@@ -70,7 +72,12 @@ export function TaskKanbanBoard({ tasks, selectedStatuses }: TaskKanbanBoardProp
     }),
   );
 
-  const columns = useKanbanColumns({ tasks, selectedStatuses, optimisticOverrides });
+  const columns = useKanbanColumns({
+    tasks,
+    selectedStatuses,
+    declaredStatuses,
+    optimisticOverrides,
+  });
 
   const handleDragStart = useCallback(
     (event: { active: { id: string | number } }) => {
@@ -104,6 +111,11 @@ export function TaskKanbanBoard({ tasks, selectedStatuses }: TaskKanbanBoardProp
       const currentStatus =
         optimisticOverrides.get(nodeId) ??
         tasks.find((t) => t.id === nodeId)?.status;
+
+      if (targetStatus === NO_STATUS_DROP_ID) {
+        if (currentStatus) toast.info('A task cannot be moved to "no status".');
+        return;
+      }
 
       // No-op: dropped on the same column.
       if (currentStatus === targetStatus) return;

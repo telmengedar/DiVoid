@@ -91,8 +91,14 @@ vi.mock('@/features/auth/AppSession', () => ({
   })),
 }));
 
+vi.mock('@/features/vocabulary/useStatusVocabulary', async () => {
+  const { lifecycleVocabulary } = await import('@/features/vocabulary/lifecycleFixtures');
+  return { useStatusVocabulary: () => ({ vocabulary: lifecycleVocabulary, isLoading: false }) };
+});
+
 vi.mock('@/lib/constants', () => ({
   API_BASE_URL: BASE_URL,
+  TASKS_GROUP_NAME: 'Tasks',
   API: {
     USERS: { ME: '/users/me' },
     NODES: {
@@ -121,12 +127,13 @@ vi.mock('@/lib/constants', () => ({
 
 const toastWarningMock = vi.fn();
 const toastErrorMock = vi.fn();
+const toastInfoMock = vi.fn();
 vi.mock('sonner', () => ({
   toast: {
     error: (...args: unknown[]) => toastErrorMock(...args),
     success: vi.fn(),
     warning: (...args: unknown[]) => toastWarningMock(...args),
-    info: vi.fn(),
+    info: (...args: unknown[]) => toastInfoMock(...args),
   },
 }));
 
@@ -716,14 +723,52 @@ describe('Off-list statuses on the board', () => {
       await simulatePointerDrag(sourceCard, { x: 50, y: 70 }, { x: 450, y: 100 });
 
       await waitFor(() => {
-        expect(toastWarningMock).toHaveBeenCalledWith(
-          expect.stringContaining('Drop missed a column'),
-        );
+        expect(toastInfoMock).toHaveBeenCalledWith(expect.stringContaining('no status'));
       }, { timeout: 2000 });
+      expect(toastWarningMock).not.toHaveBeenCalled();
       expect(capturedPatchCalls).toHaveLength(0);
     } finally {
       restoreTarget();
       restoreCard();
+    }
+  });
+
+  it('TaskKanbanBoard drops a status-less card on the no-status column silently', async () => {
+    serveOffListTasks();
+    sessionStorage.setItem('divoid.tasks.view.20', 'board');
+
+    const { container } = renderWithProviders(<TaskListView projectId={20} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="kanban-card-34"]')).toBeInTheDocument();
+    });
+
+    const noStatusColumn = container.querySelector('[data-testid="kanban-no-status-column"]') as HTMLElement;
+    const restoreTarget = mockElementRect(noStatusColumn, {
+      left: 320, right: 620, top: 0, bottom: 200, width: 300, height: 200, x: 320, y: 0,
+    });
+    const noStatusCard = container.querySelector('[data-testid="kanban-card-34"]') as HTMLElement;
+    const restoreNoStatusCard = mockElementRect(noStatusCard, {
+      left: 10, right: 200, top: 50, bottom: 90, width: 190, height: 40, x: 10, y: 50,
+    });
+    const statusCard = container.querySelector('[data-testid="kanban-card-30"]') as HTMLElement;
+    const restoreStatusCard = mockElementRect(statusCard, {
+      left: 10, right: 200, top: 100, bottom: 140, width: 190, height: 40, x: 10, y: 100,
+    });
+
+    try {
+      await simulatePointerDrag(noStatusCard, { x: 50, y: 70 }, { x: 450, y: 100 });
+      await simulatePointerDrag(statusCard, { x: 50, y: 120 }, { x: 450, y: 100 });
+
+      await waitFor(() => {
+        expect(toastInfoMock).toHaveBeenCalledWith(expect.stringContaining('no status'));
+      }, { timeout: 2000 });
+      expect(toastInfoMock).toHaveBeenCalledTimes(1);
+      expect(capturedPatchCalls).toHaveLength(0);
+    } finally {
+      restoreTarget();
+      restoreNoStatusCard();
+      restoreStatusCard();
     }
   });
 });
