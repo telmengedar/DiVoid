@@ -266,7 +266,7 @@ public sealed class TeamsFileSendTests {
     [TestCase(false), TestCase(true)]
     public async Task ConsentContextProofIsOmittedFromSafeObservations(bool legacy) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsLogCapture logs = new();
+        using LogCapture logs = new();
         using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
             services => services.AddLogging(builder => builder.AddProvider(logs)));
         Guid id = Guid.NewGuid();
@@ -294,7 +294,7 @@ public sealed class TeamsFileSendTests {
         TestCase("short"), TestCase("long"), TestCase("array"), TestCase("absent"), TestCase("context-null"), TestCase("scalar-short"), TestCase("duplicate"), TestCase("escaped-duplicate"), TestCase("duplicate-context"), TestCase("altered")]
     public async Task MalformedObjectConsentContextDoesNotDecideOrWrite(string defect) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsLogCapture logs = new();
+        using LogCapture logs = new();
         using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
             services => services.AddLogging(builder => builder.AddProvider(logs)));
         Guid id = Guid.NewGuid();
@@ -713,7 +713,7 @@ public sealed class TeamsFileSendTests {
     [Test]
     public async Task OrdinaryFileHttpFailurePreservesExceptionAndMessage() {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsLogCapture capture = new();
+        using LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
             services => services.AddLogging(builder => builder.AddProvider(capture)));
         Guid id = Guid.NewGuid(); await Start(fixture, id);
@@ -732,7 +732,7 @@ public sealed class TeamsFileSendTests {
     [TestCase("consent-sending"), TestCase("personal-sending"), TestCase("final-sending")]
     public async Task KnownQuotingFileSdkFailureRetainsSafeFramesWithoutCapability(string stage) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsLogCapture capture = new();
+        using LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
             services => services.AddLogging(builder => builder.AddProvider(capture)));
         Guid id = Guid.NewGuid();
@@ -773,7 +773,7 @@ public sealed class TeamsFileSendTests {
     [Test]
     public async Task FileCredentialFailureDoesNotClaimConnectorResponse() {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsLogCapture capture = new();
+        using LogCapture capture = new();
         HttpRequestException expected = new("synthetic safe credential failure", null, HttpStatusCode.Unauthorized);
         Mock<IAuthorizationHeaderProvider> provider = new(MockBehavior.Strict);
         provider.Setup(auth => auth.CreateAuthorizationHeaderForAppAsync(It.IsAny<string>(),
@@ -801,8 +801,8 @@ public sealed class TeamsFileSendTests {
     public async Task ConcurrentFileStagesDoNotShareResponseObservation() {
         using TeamsRoutingDatabase firstDb = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingDatabase secondDb = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsLogCapture firstLog = new();
-        using TeamsLogCapture secondLog = new();
+        using LogCapture firstLog = new();
+        using LogCapture secondLog = new();
         using TeamsRoutingFixture first = new(firstDb, new() { ["Teams:AllowedSenderIds:0"] = firstDb.RecipientId.ToString() },
             services => services.AddLogging(builder => builder.AddProvider(firstLog)));
         using TeamsRoutingFixture second = new(secondDb, new() { ["Teams:AllowedSenderIds:0"] = secondDb.RecipientId.ToString() },
@@ -840,7 +840,7 @@ public sealed class TeamsFileSendTests {
     [Test]
     public async Task KnownQuotingFileInnerCauseDoesNotLeakThroughOuterException() {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsLogCapture capture = new();
+        using LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
             services => services.AddLogging(builder => builder.AddProvider(capture)));
         Guid id = Guid.NewGuid(); await Start(fixture, id);

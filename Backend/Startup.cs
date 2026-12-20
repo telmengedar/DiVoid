@@ -1,11 +1,13 @@
 using Backend.Services.NodeChanges;
 using System.Linq;
+using System.Security.Claims;
 using Backend.Auth;
 using Backend.Errors;
 using Backend.Errors.Exceptions;
 using Backend.Extensions.Startup;
 using Backend.Formatters;
 using Backend.Init;
+using Backend.Modules;
 using Backend.Services.Auth;
 using Backend.Services.Embeddings;
 using Backend.Services.Messages;
@@ -13,7 +15,6 @@ using Backend.Services.MessageChanges;
 using Backend.Services.Nodes;
 using Backend.Services.Users;
 using Backend.Services.Organizations;
-using Backend.Services.Teams;
 using Backend.Services.Transactions;
 using Backend.Binder;
 using Microsoft.AspNetCore.Authentication;
@@ -34,14 +35,17 @@ namespace Backend;
 /// </summary>
 public class Startup
 {
+    readonly IServerModule[] modules;
 
     /// <summary>
     /// creates a new <see cref="Startup"/>
     /// </summary>
     /// <param name="configuration">access to configuration</param>
-    public Startup(IConfiguration configuration)
+    /// <param name="modules">modules composed into the service</param>
+    public Startup(IConfiguration configuration, IServerModule[] modules)
     {
         Configuration = configuration;
+        this.modules = modules;
     }
 
     /// <summary>
@@ -83,7 +87,6 @@ public class Startup
         // AuthenticationFailedExceptionHandler and AuthorizationFailedExceptionHandler map
         // auth pipeline exceptions to the canonical { code, text } shape at 401/403.
         services.AddTransient<IErrorHandler, AuthenticationFailedExceptionHandler>();
-        services.AddTransient<IErrorHandler, MessageReplyExceptionHandler>();
         services.AddTransient<IErrorHandler, NodeChangeExceptionHandler>();
         services.AddTransient<IErrorHandler, AuthorizationFailedExceptionHandler>();
         services.AddLogging(options =>
@@ -140,7 +143,7 @@ public class Startup
             // forbidden" log noise that the previous multi-scheme-per-policy arrangement caused
             // (the framework called ForbidAsync on every scheme listed in a policy, not just the
             // one that authenticated the request).
-            const string CombinedScheme = "DiVoidBearer";
+            const string CombinedScheme = DiVoidBearer.SchemeName;
 
             AuthenticationBuilder authentication = services.AddAuthentication(CombinedScheme)
             .AddPolicyScheme(CombinedScheme, "JWT or ApiKey bearer", o => {
@@ -174,6 +177,10 @@ public class Startup
                         RequireExpirationTime = true
                     };
                     options.Events = new JwtBearerEvents {
+                        OnTokenValidated = ctx => {
+                            ctx.Principal.AddIdentity(new ClaimsIdentity(DiVoidBearer.ValidatedJwtIdentityType));
+                            return Task.CompletedTask;
+                        },
                         OnChallenge = ctx => {
                             ctx.HandleResponse();
                             string authHdr = ctx.Request.Headers["Authorization"].ToString();
@@ -223,16 +230,11 @@ public class Startup
             });
         }
 
-        services.AddSingleton(new TeamsRoutingOptions(Configuration));
-        services.AddSingleton<TeamsApprovalOptions>();
-        services.AddSingleton(TimeProvider.System);
-        services.AddTransient<ITeamsGraphBindingService, TeamsGraphBindingService>();
-        services.AddTransient<TeamsMessageService>();
-        services.AddTeamsWebhook(Configuration);
-
         services.AddHostedService<DatabaseModelService>();
-        if (Configuration.GetValue<bool>("Teams:Enabled"))
-            services.AddHostedService<TeamsAttachmentCaptureWorker>();
+        foreach (IServerModule module in modules) {
+            services.AddSingleton<IServerModule>(module);
+            module.ConfigureServices(services, Configuration);
+        }
         services.AddHostedService<EmbeddingModelGuardService>();
         services.AddHostedService<StartupWarningService>();
     }
@@ -271,15 +273,15 @@ public class Startup
         app.UseDivoidCors();
 
         if (AuthEnabled)
-            app.UseWhen(context => context.GetEndpoint()?.Metadata.GetOrderedMetadata<IAuthorizeData>()
-                .Any(data => data.Policy is "TeamsBot" or "TeamsMessages") != true, branch => branch.UseAuthentication());
+            app.UseWhen(context => context.GetEndpoint()?.Metadata.GetMetadata<SelfAuthenticatingAttribute>() == null,
+                branch => branch.UseAuthentication());
         app.UseAuthorization();
 
         app.UseEndpoints(endpoints =>
         {
             endpoints.MapControllers();
-            endpoints.MapTeamsWebhook(Configuration);
-            endpoints.MapTeamsApprovals();
+            foreach (IServerModule module in modules)
+                module.MapEndpoints(endpoints, Configuration);
         });
     }
 }

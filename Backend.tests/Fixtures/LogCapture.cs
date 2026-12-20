@@ -3,8 +3,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Backend.tests.Fixtures;
 
-/// <summary>Captures formatted SDK host log messages for privacy assertions.</summary>
-public sealed class TeamsLogCapture : ILoggerProvider, ILogger {
+/// <summary>Captures the formatted log messages of every logger the host creates.</summary>
+public sealed class LogCapture : ILoggerProvider, ILogger {
     readonly ConcurrentQueue<string> messages = new();
 
     readonly ConcurrentQueue<(LogLevel Level, Exception? Exception, IReadOnlyDictionary<string, object?> Fields)> entries = new();

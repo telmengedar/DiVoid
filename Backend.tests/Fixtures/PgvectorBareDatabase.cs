@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Backend.Init;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -88,7 +89,7 @@ public sealed class PgvectorBareDatabase : IDisposable {
     /// <summary>
     /// runs the database model service against the given entity manager
     /// </summary>
-    public static Task Start(IEntityManager entities) => new DatabaseModelService(entities, NullLogger<DatabaseModelService>.Instance).StartAsync(CancellationToken.None);
+    public static Task Start(IEntityManager entities) => new DatabaseModelService(entities, NullLogger<DatabaseModelService>.Instance, [], new ConfigurationBuilder().Build()).StartAsync(CancellationToken.None);
 
 
     /// <inheritdoc />

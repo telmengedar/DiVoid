@@ -32,15 +32,12 @@ public static class TeamsExtensions {
     const int MaximumBodyBytes = 256 * 1024;
     static readonly object endorsement = new();
 
-    /// <summary>Registers optional Teams authentication and SDK clients.</summary>
+    /// <summary>Registers Teams authentication and SDK clients.</summary>
     /// <param name="services">The application service registrations.</param>
     /// <param name="configuration">The integration configuration.</param>
     /// <returns>The application service registrations.</returns>
     public static IServiceCollection AddTeamsWebhook(this IServiceCollection services, IConfiguration configuration) {
         services.AddAuthorization(options => options.AddPolicy("TeamsMessages", policy => policy.RequireAssertion(_ => true)));
-        if (!configuration.GetValue<bool>("Teams:Enabled"))
-            return services;
-
         services.AddTransient<TeamsAttachmentCaptureService>();
         services.AddHttpClient("TeamsFileTokens").RemoveAllLoggers();
         services.AddSingleton<TeamsFileTokenHttpClientFactory>();
@@ -187,23 +184,22 @@ public static class TeamsExtensions {
         return tenants;
     }
 
-    /// <summary>Maps the optional Teams activity endpoint.</summary>
+    /// <summary>Maps the Teams activity endpoint.</summary>
     /// <param name="endpoints">The application endpoint registrations.</param>
     /// <param name="configuration">The integration configuration.</param>
     public static void MapTeamsWebhook(this IEndpointRouteBuilder endpoints, IConfiguration configuration) {
-        bool enabled = configuration.GetValue<bool>("Teams:Enabled");
-        HashSet<Guid> tenants = enabled ? AllowedTenants(configuration) : new();
+        HashSet<Guid> tenants = AllowedTenants(configuration);
         endpoints.MapPost("/api/teams/messages", (Func<HttpContext, Task<IResult>>)(context =>
-            DispatchAsync(context, tenants, enabled))).RequireAuthorization("TeamsMessages")
+            DispatchAsync(context, tenants))).RequireAuthorization("TeamsMessages").WithMetadata(new SelfAuthenticatingAttribute())
             .Produces<TeamsSendReceipt>(200).Produces(400).Produces(401).Produces(403).Produces(404)
             .Produces(409).Produces(413).Produces(501).Produces(502).Produces(503);
     }
 
-    static async Task<IResult> DispatchAsync(HttpContext context, HashSet<Guid> tenants, bool enabled) {
-        AuthenticateResult bot = enabled ? await context.AuthenticateAsync(Scheme) : AuthenticateResult.NoResult();
+    static async Task<IResult> DispatchAsync(HttpContext context, HashSet<Guid> tenants) {
+        AuthenticateResult bot = await context.AuthenticateAsync(Scheme);
         IAuthenticationSchemeProvider schemes = context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>();
-        AuthenticateResult caller = await schemes.GetSchemeAsync("DiVoidBearer") == null
-            ? AuthenticateResult.NoResult() : await context.AuthenticateAsync("DiVoidBearer");
+        AuthenticateResult caller = await schemes.GetSchemeAsync(DiVoidBearer.SchemeName) == null
+            ? AuthenticateResult.NoResult() : await context.AuthenticateAsync(DiVoidBearer.SchemeName);
         if (bot.Succeeded && caller.Succeeded)
             return Results.StatusCode(403);
         if (bot.Succeeded) {
@@ -211,8 +207,6 @@ public static class TeamsExtensions {
             return await ProcessAsync(context, tenants);
         }
         if (!caller.Succeeded) {
-            if (!enabled)
-                return Results.NotFound();
             await context.ChallengeAsync(Scheme);
             return Results.Empty;
         }
@@ -220,7 +214,7 @@ public static class TeamsExtensions {
         AuthorizationResult write = await context.RequestServices.GetRequiredService<IAuthorizationService>()
             .AuthorizeAsync(caller.Principal, "write");
         if (!write.Succeeded) {
-            await context.ForbidAsync("DiVoidBearer");
+            await context.ForbidAsync(DiVoidBearer.SchemeName);
             return Results.Empty;
         }
         TeamsMessageService service = context.RequestServices.GetRequiredService<TeamsMessageService>();

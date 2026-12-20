@@ -347,6 +347,7 @@ public class TeamsInboundMetadataTests {
         foreach (string resource in new[] { "targets", "people" }) {
             using HttpResponseMessage response = await Get(request, Rest.Path("api/teams", resource));
             if (scenario == "disabled") Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            else if (scenario == "integration-off") Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             else {
                 TeamsRegistryPage<Dictionary<string, object>> page = await Read<TeamsRegistryPage<Dictionary<string, object>>>(response);
                 Assert.That(page.Total, Is.Zero);

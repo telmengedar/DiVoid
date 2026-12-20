@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Backend.Init;
 using Backend.Models.Nodes;
 using Backend.Models.Organizations;
@@ -39,7 +40,7 @@ public class OrganizationMigrationTests {
         }
         if (populated)
             await database.DBClient.NonQueryAsync("UPDATE node SET content=@1, contenttype='text/plain' WHERE id=71", new object[] { "historical-content"u8.ToArray() });
-        DatabaseModelService schema = new(database, NullLogger<DatabaseModelService>.Instance);
+        DatabaseModelService schema = new(database, NullLogger<DatabaseModelService>.Instance, [], new ConfigurationBuilder().Build());
         await schema.StartAsync(default);
         Assert.That(await database.Load<Organization>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
         Assert.That(await database.Load<User>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(populated ? 1 : 0));

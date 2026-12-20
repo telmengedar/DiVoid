@@ -20,7 +20,7 @@ public class TeamsQuotedMessageTests {
     [TestCase(false), TestCase(true), Parallelizable]
     public async Task TeamsIngress_NativeQuotePreview_ReachesRecipient(bool postgres) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(postgres);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(database, configureServices: services => services.AddSingleton<ILoggerProvider>(capture));
         Dictionary<string, object?> activity = Activity();
         activity["entities"] = new[] { Quote("question-id", "Paul", "Original question about SpreadBudget.") };

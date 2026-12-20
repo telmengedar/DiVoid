@@ -19,6 +19,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
+using Pooshit.Http;
+using Pooshit.Http.Paths;
 using Pooshit.Json;
 using Pooshit.Ocelot.Entities;
 
@@ -104,6 +106,25 @@ public class JwtAuthTests
 
         Assert.That((int)response.StatusCode, Is.EqualTo(200),
             "valid JWT with enabled user + read permission must return 200 on GET /api/nodes");
+    }
+
+    [Test, Parallelizable]
+    public async Task ValidJwt_IssuerFromDiscoveryDiffersFromAuthority_Returns200()
+    {
+        string discoveryIssuer = JwtAuthFixture.TestAuthority + "/";
+        using JwtAuthFixture discovery = new(discoveryIssuer: discoveryIssuer);
+        long userId = await discovery.EntityManager.Insert<User>()
+                                     .Columns(u => u.Name, u => u.Email, u => u.Enabled, u => u.Permissions, u => u.CreatedAt)
+                                     .Values("jwt-discovery-user", "discovery@example.com", true, Json.WriteString(new[] { "read" }), DateTime.UtcNow)
+                                     .ReturnID()
+                                     .ExecuteAsync();
+        HttpOptions options = new() { TokenProvider = new NodeChangeTokenProvider(discovery.MintToken(userId: userId, issuer: discoveryIssuer)) };
+
+        using HttpResponseMessage response = await discovery.HttpService().Get<HttpResponseMessage>(Rest.Path(TestSetup.BaseUrl, "api", "nodes"), options);
+
+        Assert.That(discovery.DiscoveryRequests, Is.Not.Empty, "the metadata must have been fetched, otherwise the discovery issuer was never in play");
+        Assert.That((int)response.StatusCode, Is.EqualTo(200),
+            "a token whose issuer comes from the discovery document is accepted by the scheme and must be augmented with its permissions");
     }
 
     // -----------------------------------------------------------------------

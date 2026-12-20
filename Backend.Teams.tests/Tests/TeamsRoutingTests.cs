@@ -135,7 +135,7 @@ public class TeamsRoutingTests {
     [TestCase("private-code-canary", "unrecognized provider wording", "unlisted_code", "connector_rejected"), Parallelizable]
     public async Task DiagnoseAsync_NativeRejection_ClassifiesWithoutLeaking(string code, string message, string expectedCode, string reason) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(database, configureServices: services => services.AddLogging(logging => logging.AddProvider(capture)));
         long id = await Receive(fixture);
         TeamsMessageOrigin before = await database.Entities.Load<TeamsMessageOrigin>().Where(origin => origin.MessageId == id).ExecuteEntityAsync();
@@ -170,7 +170,7 @@ public class TeamsRoutingTests {
     [TestCase("plain"), TestCase("malformed"), TestCase("top-level"), TestCase("non-string"), TestCase("timeout"), TestCase("ordinary"), TestCase("ordinary-http"), TestCase("redirect"), Parallelizable]
     public async Task DiagnoseAsync_OtherFailure_IsBoundedAndPreservesState(string scenario) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(database, configureServices: services => services.AddLogging(logging => logging.AddProvider(capture)));
         long id = await Receive(fixture);
         TeamsMessageOrigin before = await database.Entities.Load<TeamsMessageOrigin>().Where(origin => origin.MessageId == id).ExecuteEntityAsync();
@@ -582,7 +582,7 @@ public class TeamsRoutingTests {
     [Test, Parallelizable]
     public async Task ReplyAsync_TraceLogging_DoesNotExposeBodyCredentialsOrPrivateReference() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(database, configureServices: services => {
             services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(capture));
             services.PostConfigure<LoggerFilterOptions>(options => {
@@ -621,7 +621,7 @@ public class TeamsRoutingTests {
     [TestCase("format-aggregate", 403, "unknown", true), TestCase("aggregate-safe", 403, "unknown", false), Parallelizable]
     public async Task ReplyAsync_FailureDiagnostics_PreservesCauseAndPrivacy(string scenario, int? status, string expectedState, bool sanitized) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(database, configureServices: services => services.AddLogging(logging => logging.AddProvider(capture)));
         long id = await Receive(fixture);
         const string Canary = "private-secret-response-canary";
@@ -674,7 +674,7 @@ public class TeamsRoutingTests {
     [Test, Parallelizable]
     public async Task ReplyAsync_NativeSdkFailure_LogsCauseWithoutResponseBody() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(database, configureServices: services => services.AddLogging(logging => logging.AddProvider(capture)));
         long id = await Receive(fixture);
         const string Canary = "private-provider-response-canary";
@@ -703,7 +703,7 @@ public class TeamsRoutingTests {
     [Test, Parallelizable]
     public async Task ReplyAsync_ReceiptPersistenceFailure_LogsOriginalCauseBeforeDiscard() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(database, configureServices: services => services.AddLogging(logging => logging.AddProvider(capture)));
         long id = await Receive(fixture);
         await database.Entities.DBClient.NonQueryAsync("CREATE TRIGGER fail_reply_receipt BEFORE UPDATE ON teamsmessageorigin WHEN NEW.outboundactivityid IS NOT NULL BEGIN SELECT RAISE(ABORT, 'synthetic receipt persistence failure'); END");

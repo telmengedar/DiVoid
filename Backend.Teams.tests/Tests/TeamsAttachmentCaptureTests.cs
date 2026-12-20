@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using Backend.Models.Messages;
+using Backend.Services.Messages;
 using Backend.Services.Teams;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,11 +55,12 @@ public sealed class TeamsAttachmentCaptureTests {
     static Task<HttpResponseMessage> Content(TeamsRoutingFixture fixture, long id, long? caller = null, int index = 0) => fixture.Host.Send(HttpMethod.Get,
         $"api/messages/{id}/teams/attachments/{index}/content", fixture.UserToken(caller ?? fixture.Database.RecipientId));
 
-    /// <summary>Disabled Teams leaves the ordinary native application host constructible without file-provider services.</summary>
+    /// <summary>Disabled Teams leaves the ordinary native application host constructible without any Teams service.</summary>
     [Test, Parallelizable]
     public void Startup_TeamsDisabled_OrdinaryApplicationServicesResolve() {
         using TeamsWebhookFixture host = new(overrides: new Dictionary<string, string?> { ["Teams:Enabled"] = "false" });
-        Assert.That(host.Services.GetRequiredService<TeamsMessageService>(), Is.Not.Null);
+        Assert.That(host.Services.GetRequiredService<IMessageService>(), Is.Not.Null);
+        Assert.That(host.Services.GetService<TeamsMessageService>(), Is.Null);
     }
 
     /// <summary>Committed observation acknowledges without starting network IO and remains due in a fresh service instance.</summary>
@@ -892,7 +894,7 @@ public sealed class TeamsAttachmentCaptureTests {
             using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
             using TeamsAttachmentSourceHandler oauth = new();
             using TeamsAttachmentSourceHandler file = new();
-            using TeamsLogCapture logs = new();
+            using LogCapture logs = new();
             string token = Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"alg\":\"RS256\",\"private\":\"private-header-marker\"}")).TrimEnd('=').Replace('+', '-').Replace('/', '_') + "." + Convert.ToBase64String(Encoding.UTF8.GetBytes(Json.WriteString(new Dictionary<string, object> { ["aud"] = "00000003-0000-0ff1-ce00-000000000000", ["tid"] = TeamsWebhookFixture.TenantId, ["appid"] = TeamsWebhookFixture.ClientId, ["roles"] = new[] { marker }, ["private"] = marker }))).TrimEnd('=').Replace('+', '-').Replace('/', '_') + "." + Convert.ToBase64String(Encoding.UTF8.GetBytes("private-signature-marker")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             if (tokenKind != "readable") token = tokenKind == "opaque" ? "private-opaque-marker" : new string('x', 65537);
             string? malformed = tokenKind switch {
@@ -984,7 +986,7 @@ public sealed class TeamsAttachmentCaptureTests {
     public async Task NonpersonalCaptureHasNoPersonalFailureEvent(bool inline) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsAttachmentSourceHandler source = new();
-        using TeamsLogCapture logs = new();
+        using LogCapture logs = new();
         source.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StreamContent(new TeamsUnreadableBodyStream()) });
         using TeamsRoutingFixture fixture = Fixture(database, source, configure: services => services.AddLogging(builder => builder.AddProvider(logs)));
         await Post(fixture, inline ? new Dictionary<string, object> { ["contentType"] = "image/png", ["contentUrl"] = TeamsWebhookFixture.ServiceUrl + "v3/attachments/image1/views/original" } : Embedded([1, 2, 3]));

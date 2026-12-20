@@ -203,7 +203,7 @@ public class AuthHandlerTests
         services.AddSingleton(configuration);
 
         // Delegate all wiring to the real production code path.
-        new Startup(configuration).ConfigureServices(services);
+        new Startup(configuration, []).ConfigureServices(services);
 
         using ServiceProvider provider = services.BuildServiceProvider();
         IOptions<AuthorizationOptions> authOptions = provider.GetRequiredService<IOptions<AuthorizationOptions>>();
@@ -244,7 +244,7 @@ public class AuthHandlerTests
 
         IServiceCollection services = new ServiceCollection();
         services.AddSingleton(configuration);
-        new Startup(configuration).ConfigureServices(services);
+        new Startup(configuration, []).ConfigureServices(services);
 
         using ServiceProvider provider = services.BuildServiceProvider();
         IOptions<AuthorizationOptions> authOptions = provider.GetRequiredService<IOptions<AuthorizationOptions>>();

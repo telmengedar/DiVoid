@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using Backend.Hosting;
+using Backend.Modules;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,11 +27,26 @@ public static class TestSetup
     /// <param name="databasePath">optional database file, overriding the path derived from <paramref name="dbSuffix"/></param>
     /// <param name="configureServices">optional replacement of registrations after the application registered its own</param>
     /// <param name="configuration">optional settings applied after the defaults, overriding them</param>
-    /// <returns>configured factory ready for <see cref="HttpServiceFor"/></returns>
+    /// <returns>configured factory ready for <see cref="HttpServiceFor{TProgram}"/></returns>
     public static WebApplicationFactory<Program> CreateTestFactory(string? dbSuffix = null, string? databasePath = null, Action<IServiceCollection>? configureServices = null, IReadOnlyDictionary<string, string?>? configuration = null)
+        => CreateTestFactory<Program>(dbSuffix, databasePath, configureServices, configuration);
+
+    /// <summary>
+    /// creates a <see cref="WebApplicationFactory{TEntryPoint}"/> of the given entry point configured for integration testing:
+    /// auth disabled, in-memory SQLite database, no external dependencies
+    /// </summary>
+    /// <typeparam name="TProgram">entry point of the distribution under test</typeparam>
+    /// <param name="dbSuffix">optional suffix to distinguish database instances across fixtures</param>
+    /// <param name="databasePath">optional database file, overriding the path derived from <paramref name="dbSuffix"/></param>
+    /// <param name="configureServices">optional replacement of registrations after the application registered its own</param>
+    /// <param name="configuration">optional settings applied after the defaults, overriding them</param>
+    /// <param name="modules">optional modules composed into the application in place of those of the entry point</param>
+    /// <returns>configured factory ready for <see cref="HttpServiceFor{TProgram}"/></returns>
+    public static WebApplicationFactory<TProgram> CreateTestFactory<TProgram>(string? dbSuffix = null, string? databasePath = null, Action<IServiceCollection>? configureServices = null, IReadOnlyDictionary<string, string?>? configuration = null, IServerModule[]? modules = null)
+        where TProgram : class
     {
         string dbName = databasePath ?? $"/tmp/divoid_http_test_{dbSuffix ?? Guid.NewGuid().ToString("N")}.db3";
-        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
+        return new WebApplicationFactory<TProgram>().WithWebHostBuilder(builder => {
             builder.ConfigureAppConfiguration((_, config) => {
                 config.AddInMemoryCollection(new Dictionary<string, string?> {
                     ["Auth:Enabled"] = "false",
@@ -39,6 +56,8 @@ public static class TestSetup
                 if (configuration != null)
                     config.AddInMemoryCollection(configuration);
             });
+            if (modules != null)
+                builder.UseDiVoid(modules);
             if (configureServices != null)
                 builder.ConfigureTestServices(configureServices);
         });
@@ -51,6 +70,6 @@ public static class TestSetup
     /// </summary>
     /// <param name="factory">the configured test factory</param>
     /// <returns><see cref="IHttpService"/> bound to the loopback test server</returns>
-    public static IHttpService HttpServiceFor(WebApplicationFactory<Program> factory)
+    public static IHttpService HttpServiceFor<TProgram>(WebApplicationFactory<TProgram> factory) where TProgram : class
         => new HttpService(factory.Server.CreateHandler());
 }

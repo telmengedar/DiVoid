@@ -17,7 +17,7 @@ public class MessageListFieldTests {
     static readonly string[] CoreFields = ["id", "authorid", "recipientid", "subject", "body", "createdat"];
     static readonly string[] RetiredFields = ["replytransport", "externalauthordisplayname", "teams"];
 
-    static async Task<(JwtAuthFixture Fixture, long UserId, long MessageId, HttpOptions Options)> Seed(TeamsLogCapture capture) {
+    static async Task<(JwtAuthFixture Fixture, long UserId, long MessageId, HttpOptions Options)> Seed(LogCapture capture) {
         JwtAuthFixture fixture = new(configureServices: services => services.AddSingleton<ILoggerProvider>(capture));
         long userId = await fixture.EntityManager.Insert<User>()
             .Columns(user => user.Name, user => user.Email, user => user.Enabled, user => user.Permissions, user => user.CreatedAt)
@@ -40,13 +40,13 @@ public class MessageListFieldTests {
         return Json.Read<Page<Dictionary<string, object>>>(body).Result.Single();
     }
 
-    static string[] Warnings(TeamsLogCapture capture) => capture.Messages.Where(message => message.Contains("message.list.retiredfields")).ToArray();
+    static string[] Warnings(LogCapture capture) => capture.Messages.Where(message => message.Contains("message.list.retiredfields")).ToArray();
 
     /// <summary>Checks the exact request of an old client is served with every core field valued and logs the caller once.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task List_RetiredFieldRequested_ServesRemainingFieldsAndLogsCaller() {
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         (JwtAuthFixture fixture, long userId, long messageId, HttpOptions options) = await Seed(capture);
         using (fixture) {
             using HttpResponseMessage old = await List(fixture, options, [.. CoreFields, .. RetiredFields]);
@@ -73,7 +73,7 @@ public class MessageListFieldTests {
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task List_RetiredFieldInMixedCase_ServesRemainingFields() {
-        (JwtAuthFixture fixture, _, long messageId, HttpOptions options) = await Seed(new TeamsLogCapture());
+        (JwtAuthFixture fixture, _, long messageId, HttpOptions options) = await Seed(new LogCapture());
         using (fixture) {
             using HttpResponseMessage response = await List(fixture, options, "Id", "Subject", "replyTransport", "TEAMS", "externalAuthorDisplayName");
 
@@ -87,7 +87,7 @@ public class MessageListFieldTests {
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task List_UnknownFieldBesideRetiredField_Returns400NamingUnknown() {
-        (JwtAuthFixture fixture, _, _, HttpOptions options) = await Seed(new TeamsLogCapture());
+        (JwtAuthFixture fixture, _, _, HttpOptions options) = await Seed(new LogCapture());
         using (fixture) {
             using HttpResponseMessage control = await List(fixture, options, "id", "teams");
             using HttpResponseMessage response = await List(fixture, options, "id", "teams", "bogusfield");
@@ -104,7 +104,7 @@ public class MessageListFieldTests {
     /// <returns>The asynchronous check.</returns>
     [TestCase("teams"), TestCase("replytransport"), TestCase("externalauthordisplayname"), Parallelizable]
     public async Task List_OnlyRetiredFieldsRequested_ServesDefaultFields(string field) {
-        (JwtAuthFixture fixture, long userId, long messageId, HttpOptions options) = await Seed(new TeamsLogCapture());
+        (JwtAuthFixture fixture, long userId, long messageId, HttpOptions options) = await Seed(new LogCapture());
         using (fixture) {
             using HttpResponseMessage standard = await List(fixture, options);
             using HttpResponseMessage response = await List(fixture, options, field);

@@ -139,7 +139,7 @@ public class NodeChangeFeedTests {
     [TestCase(false), TestCase(true), Parallelizable]
     public async Task Dispose_ForeignSqlitePool_StaysPopulated(bool sharedCache) {
         List<SqliteConnection> opened = new();
-        using TeamsRoutingDatabase foreign = await TeamsRoutingDatabase.CreateAsync(false, opened.Add);
+        using ForeignSqliteDatabase foreign = await ForeignSqliteDatabase.CreateAsync(opened.Add);
         Assert.That(opened, Is.Not.Empty);
         string connectionString = opened[0].ConnectionString;
         foreach (SqliteConnection connection in opened)
@@ -157,7 +157,7 @@ public class NodeChangeFeedTests {
                 SqliteConnection reader = new(connectionString);
                 readers.Add(reader);
                 reader.Open();
-                if (SQLitePCL.raw.sqlite3_prepare_v2(reader.Handle, "SELECT key FROM teamssend", out SQLitePCL.sqlite3_stmt statement) == SQLitePCL.raw.SQLITE_OK)
+                if (SQLitePCL.raw.sqlite3_prepare_v2(reader.Handle, "SELECT subject FROM message", out SQLitePCL.sqlite3_stmt statement) == SQLitePCL.raw.SQLITE_OK)
                     ++prepared;
                 statement?.Dispose();
             }

@@ -1,9 +1,9 @@
 using Backend.Models;
+using Backend.Modules;
 using Backend.Models.Organizations;
 using Backend.Services.MessageChanges;
 using Backend.Models.Auth;
 using Backend.Models.Messages;
-using Backend.Models.Teams;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Microsoft.Extensions.Logging;
@@ -19,15 +19,21 @@ namespace Backend.Init;
 public class DatabaseModelService : IHostedService {
     readonly IEntityManager database;
     readonly ILogger<DatabaseModelService> logger;
+    readonly IEnumerable<IServerModule> modules;
+    readonly IConfiguration configuration;
 
     /// <summary>
     /// creates a new <see cref="DatabaseModelService"/>
     /// </summary>
     /// <param name="database">access to database</param>
     /// <param name="logger">access to logging</param>
-    public DatabaseModelService(IEntityManager database, ILogger<DatabaseModelService> logger) {
+    /// <param name="modules">modules which contribute tables after the core tables</param>
+    /// <param name="configuration">application configuration handed to the modules</param>
+    public DatabaseModelService(IEntityManager database, ILogger<DatabaseModelService> logger, IEnumerable<IServerModule> modules, IConfiguration configuration) {
         this.database = database;
         this.logger = logger;
+        this.modules = modules;
+        this.configuration = configuration;
     }
 
     /// <inheritdoc />
@@ -49,19 +55,9 @@ public class DatabaseModelService : IHostedService {
         await schemaService.CreateOrUpdateSchema<NodeLink>(transaction);
         await schemaService.CreateOrUpdateSchema<NodeType>(transaction);
         await schemaService.CreateOrUpdateSchema<Message>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsMessageOrigin>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsActivityObservation>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsInboxMessage>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsAttachmentCapture>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsAttachmentChunk>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsMessageReply>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsTarget>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsPerson>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsSend>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsFileTransfer>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsFileChunk>(transaction);
-        await schemaService.CreateOrUpdateSchema<TeamsApprovalRequest>(transaction);
         await schemaService.CreateOrUpdateSchema<Metadata>(transaction);
+        foreach (IServerModule module in modules)
+            await module.CreateSchemaAsync(schemaService, transaction, configuration);
 
         await MessageChangeSchema.InstallAsync(database, transaction);
 

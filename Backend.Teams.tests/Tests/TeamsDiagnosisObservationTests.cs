@@ -29,7 +29,7 @@ public class TeamsDiagnosisObservationTests {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         string token = Token("matching");
         Mock<IAuthorizationHeaderProvider> provider = Provider("Bearer " + token);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = Fixture(database, provider, capture);
         string caller = apiKey ? (await fixture.Host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters {
             UserId = database.RecipientId, Permissions = ["read", "write"]
@@ -84,7 +84,7 @@ public class TeamsDiagnosisObservationTests {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         string token = scenario == "empty" ? "" : Token(scenario);
         Mock<IAuthorizationHeaderProvider> provider = Provider((scenario == "double-bearer" ? "Bearer Bearer " : "Bearer ") + token);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = Fixture(database, provider, capture);
         long id = await Receive(fixture);
         fixture.Host.Connector.ResponseBody = "[]";
@@ -132,7 +132,7 @@ public class TeamsDiagnosisObservationTests {
         };
         string token = Token(scenario, issuer);
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         Mock<IAuthorizationHeaderProvider> provider = Provider("Bearer " + token);
         using TeamsRoutingFixture fixture = Fixture(database, provider, capture, new() { ["AzureAd:TenantId"] = HostingTenant });
         long id = await Receive(fixture);
@@ -177,7 +177,7 @@ public class TeamsDiagnosisObservationTests {
     [TestCase("raw-invalid", "unrecognized", "absent", "absent", null), Parallelizable]
     public async Task Diagnose_ResponseChallenge_ClassifiesWithoutPrivateValues(string scenario, string challenge, string error, string authority, bool? resource) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = Fixture(database, Provider("Bearer " + Token("matching")), capture);
         long id = await Receive(fixture);
         TeamsMessageOrigin before = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
@@ -217,7 +217,7 @@ public class TeamsDiagnosisObservationTests {
             value.Contains("private-authority.invalid") || value.Contains("private-resource.invalid")), Is.False);
     }
 
-    static TeamsRoutingFixture Fixture(TeamsRoutingDatabase database, Mock<IAuthorizationHeaderProvider> provider, TeamsLogCapture capture,
+    static TeamsRoutingFixture Fixture(TeamsRoutingDatabase database, Mock<IAuthorizationHeaderProvider> provider, LogCapture capture,
         Dictionary<string, string?>? overrides = null) =>
         new(database, overrides: overrides, preserveOutboundAuthentication: true, configureServices: services => {
             services.RemoveAll<IAuthorizationHeaderProvider>();

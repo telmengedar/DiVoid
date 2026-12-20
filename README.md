@@ -33,6 +33,7 @@ A failing test or an empty unit selection fails the build. Run the same selectio
 
 ```sh
 dotnet test Backend.tests/Backend.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
+dotnet test Backend.Teams.tests/Backend.Teams.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 ```
 
 Run affected integration tests manually before review, including HTTP/Startup and SQLite coverage;
@@ -101,13 +102,15 @@ To switch a database to another producer:
    DELETE FROM metadata WHERE name = 'embedding.model';
    ```
 3. Start DiVoid with the new `Embedding__Producer`.
-4. Run `dotnet Backend.dll backfill-embeddings` to embed every node again. Until it is done, search only finds nodes which were embedded already.
+4. Run `dotnet Backend.Host.dll backfill-embeddings` to embed every node again. Until it is done, search only finds nodes which were embedded already.
 
 #### Similarity scores
 
 Similarity scores depend on the model. The score bands described in the `divoid_search` tool of `divoid-mcp` were calibrated against `gemini-embedding-001` and do not describe the scores of the built-in model.
 
 ### Optional Teams bot webhook
+
+Teams is an optional module (`Backend.Teams`) which the `Backend.Host` distribution, and therefore the Docker image, composes with the core. The module is active only when `Teams__Enabled=true`. A disabled instance registers no Teams service, route or table, and the core project `Backend` runs without the module.
 
 The incoming activity endpoint is `POST /api/teams/messages`. It is disabled by default and supports a Teams-managed bot using its existing Bot ID and client secret through the shared Bot Framework credential authority. Configure the bot's Microsoft Teams channel and public HTTPS messaging endpoint ending in `/api/teams/messages`. No owner directory tenant GUID or Azure-owned app registration is required for this credential profile.
 
