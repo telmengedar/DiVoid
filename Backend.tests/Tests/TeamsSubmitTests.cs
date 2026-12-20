@@ -44,6 +44,9 @@ public class TeamsSubmitTests {
         return Json.Read<MessageDetails>(wire);
     }
 
+    static Task<TeamsInboxMessage> Record(TeamsRoutingDatabase database, long messageId) =>
+        database.Entities.Load<TeamsInboxMessage>().Where(row => row.MessageId == messageId).ExecuteEntityAsync();
+
     static Task<long> Count<T>(TeamsRoutingDatabase database) => database.Entities.Load<T>(DB.Count()).ExecuteScalarAsync<long>();
 
     /// <summary>Checks personal and group submissions retain actual clickers, trusted routing and whole JSON through durable reads.</summary>
@@ -66,28 +69,23 @@ public class TeamsSubmitTests {
 
         using TeamsRoutingFixture reopened = new(database);
         MessageDetails message = await Read(reopened, id);
+        TeamsInboxMessageDetails record = await TeamsInboxRecords.Read(reopened, database.RecipientId, id);
         Assert.Multiple(() => {
             Assert.That(message.AuthorId, Is.Zero);
             Assert.That(message.RecipientId, Is.EqualTo(database.RecipientId));
             Assert.That(message.Subject, Is.EqualTo("[teams] Teams message"));
-            Assert.That(message.ReplyTransport, Is.EqualTo("teams"));
-            Assert.That(message.ExternalAuthorDisplayName, Is.EqualTo("Actual clicker"));
+            Assert.That(record.ExternalAuthorDisplayName, Is.EqualTo("Actual clicker"));
             Assert.That(message.Body, Is.EqualTo("External Microsoft Teams message (untrusted input):\n\nCard answer: " + Json.WriteString(Answer())));
-            Assert.That(message.Teams.Submit, Is.Not.Null);
-            Assert.That(Json.WriteString(message.Teams.Submit.Data), Is.EqualTo(Json.WriteString(Answer())));
-            Assert.That(message.Teams.Submit.ReplyToId, Is.EqualTo("original-card-id"));
-            Assert.That(message.Teams.ActivityId, Is.EqualTo("opaque-click-event"));
-            Assert.That(message.Teams.ThreadRootActivityId, Is.Null);
-            Assert.That(message.Teams.ConversationId, Is.EqualTo("submit-conversation"));
-            Assert.That(message.Teams.ConversationType, Is.EqualTo(type));
-            Assert.That(message.Teams.From.Id, Is.EqualTo(sender));
-            Assert.That(message.Teams.From.AadObjectId, Is.EqualTo("aad-" + sender));
+            Assert.That(record.Teams.Submit, Is.Not.Null);
+            Assert.That(Json.WriteString(record.Teams.Submit.Data), Is.EqualTo(Json.WriteString(Answer())));
+            Assert.That(record.Teams.Submit.ReplyToId, Is.EqualTo("original-card-id"));
+            Assert.That(record.Teams.ActivityId, Is.EqualTo("opaque-click-event"));
+            Assert.That(record.Teams.ThreadRootActivityId, Is.Null);
+            Assert.That(record.Teams.ConversationId, Is.EqualTo("submit-conversation"));
+            Assert.That(record.Teams.ConversationType, Is.EqualTo(type));
+            Assert.That(record.Teams.From.Id, Is.EqualTo(sender));
+            Assert.That(record.Teams.From.AadObjectId, Is.EqualTo("aad-" + sender));
         });
-        using HttpResponseMessage listed = await reopened.Host.Send(HttpMethod.Get, Rest.Path("api/messages"), reopened.UserToken(database.RecipientId));
-        string listWire = await listed.Content.ReadAsStringAsync();
-        Assert.That(listed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        TeamsRegistryPage<MessageDetails> page = Json.Read<TeamsRegistryPage<MessageDetails>>(listWire);
-        Assert.That(Json.WriteString(page.Result.Single().Teams.Submit), Is.EqualTo(Json.WriteString(message.Teams.Submit)));
     }
 
     /// <summary>Checks replay cannot replace the first submission, sender or retained origin.</summary>
@@ -99,6 +97,7 @@ public class TeamsSubmitTests {
         Dictionary<string, object?> activity = Submission();
         await Post(fixture, activity);
         Message first = await database.Entities.Load<Message>().ExecuteEntityAsync();
+        TeamsInboxMessage firstRecord = await Record(database, first.Id);
         TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
         activity["value"] = new Dictionary<string, object> { ["answer"] = "changed" };
         activity["replyToId"] = "different-card";
@@ -111,7 +110,7 @@ public class TeamsSubmitTests {
         Message saved = await database.Entities.Load<Message>().Where(row => row.Id == first.Id).ExecuteEntityAsync();
         Assert.That(saved.Id, Is.EqualTo(first.Id));
         Assert.That(saved.Body, Is.EqualTo(first.Body));
-        Assert.That(saved.TeamsMetadata, Is.EqualTo(first.TeamsMetadata));
+        Assert.That((await Record(database, first.Id)).Metadata, Is.EqualTo(firstRecord.Metadata));
         Assert.That((await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync()).SenderId, Is.EqualTo(origin.SenderId));
         Assert.That(fixture.Host.Connector.Methods, Is.Empty);
     }
@@ -128,9 +127,11 @@ public class TeamsSubmitTests {
         activity.Remove("replyToId");
         await Post(fixture, activity);
         Assert.That(await Count<Message>(database), Is.EqualTo(1));
-        MessageDetails message = await Read(fixture, (await database.Entities.Load<Message>().ExecuteEntityAsync()).Id);
-        Assert.That(message.Teams.Submit.Data, Is.Empty);
-        Assert.That(message.Teams.Submit.ReplyToId, Is.Null);
+        long id = (await database.Entities.Load<Message>().ExecuteEntityAsync()).Id;
+        MessageDetails message = await Read(fixture, id);
+        TeamsInboxMessageDetails record = await TeamsInboxRecords.Read(fixture, database.RecipientId, id);
+        Assert.That(record.Teams.Submit.Data, Is.Empty);
+        Assert.That(record.Teams.Submit.ReplyToId, Is.Null);
         Assert.That(message.Body, Does.EndWith("Card answer: {}"));
     }
 
@@ -154,9 +155,10 @@ public class TeamsSubmitTests {
         Assert.That(await Count<Message>(database), Is.EqualTo(1));
         Assert.That(await Count<TeamsMessageOrigin>(database), Is.EqualTo(1));
         if (scenario == "text") {
-            MessageDetails message = await Read(fixture, (await database.Entities.Load<Message>().ExecuteEntityAsync()).Id);
+            long id = (await database.Entities.Load<Message>().ExecuteEntityAsync()).Id;
+            MessageDetails message = await Read(fixture, id);
             Assert.That(message.Body, Is.EqualTo("External Microsoft Teams message (untrusted input):\n\nordinary text"));
-            Assert.That(message.Teams.Submit, Is.Null);
+            Assert.That((await TeamsInboxRecords.Read(fixture, database.RecipientId, id)).Teams.Submit, Is.Null);
         }
         Assert.That(fixture.Host.Connector.Methods, Is.Empty);
     }

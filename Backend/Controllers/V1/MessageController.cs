@@ -17,6 +17,8 @@ public class MessageController(ILogger<MessageController> logger, IMessageServic
     readonly ILogger<MessageController> logger = logger;
     readonly IMessageService messageService = messageService;
 
+    static readonly string[] RetiredFields = ["replytransport", "externalauthordisplayname", "teams"];
+
 
     /// <summary>
     /// sends a message to another user.
@@ -56,6 +58,11 @@ public class MessageController(ILogger<MessageController> logger, IMessageServic
     public Task<AsyncPageResponseWriter<MessageDetails>> List([FromQuery] MessageFilter filter, CancellationToken ct) {
         long callerId = User.GetDivoidUserId();
         bool isAdmin = User.HasClaim("permission", "admin");
+        string[] retired = filter.Fields?.Where(field => RetiredFields.Contains(field, StringComparer.OrdinalIgnoreCase)).ToArray() ?? [];
+        if (retired.Length > 0) {
+            logger.LogWarning("event=message.list.retiredfields caller={CallerId} fields={Fields}", callerId, string.Join(",", retired));
+            filter.Fields = filter.Fields.Except(retired, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
         return messageService.ListPaged(callerId, isAdmin, filter, ct);
     }
 

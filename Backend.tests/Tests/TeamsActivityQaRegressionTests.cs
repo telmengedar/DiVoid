@@ -47,8 +47,8 @@ public class TeamsActivityQaRegressionTests {
         Assert.That(Encoding.UTF8.GetString(raw.RawActivity), Does.Contain("qa-metadata-capability"));
         TeamsActivityDetails view = await Read(fixture, inbox.Id);
         Assert.That(view.Omissions, Is.Not.Empty);
-        foreach (string route in new[] { Rest.Path("api/messages", inbox.Id), "api/messages?fields=id,body,teams,externalAuthorDisplayName" }) {
-            using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Get, Rest.Path(route), fixture.UserToken(database.RecipientId));
+        foreach (string route in new[] { Rest.Path("api/messages", inbox.Id), Rest.PathQuery(new QueryParameters("messageId", inbox.Id), "api/teams/inbox-messages") }) {
+            using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Get, route, fixture.UserToken(database.RecipientId));
             string body = await response.Content.ReadAsStringAsync();
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
             Assert.That(body, Does.Not.Contain("qa-metadata-capability"));

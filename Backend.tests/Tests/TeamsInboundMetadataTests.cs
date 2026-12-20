@@ -47,9 +47,12 @@ public class TeamsInboundMetadataTests {
         }
     }
 
+    static Task<TeamsInboxMessage> Record(TeamsRoutingDatabase database, long messageId) =>
+        database.Entities.Load<TeamsInboxMessage>().Where(row => row.MessageId == messageId).ExecuteEntityAsync();
+
     static Task<long> Count<T>(TeamsRoutingDatabase database) => database.Entities.Load<T>(DB.Count()).ExecuteScalarAsync<long>();
 
-    /// <summary>Checks exact signed payload metadata reaches single, default list and explicit field projections.</summary>
+    /// <summary>Checks exact signed payload metadata reaches the inbox record route.</summary>
     /// <param name="postgres">The test scenario.</param>
     /// <returns>The asynchronous check.</returns>
     [TestCase(false), TestCase(true)]
@@ -67,28 +70,26 @@ public class TeamsInboundMetadataTests {
         activity["attachments"] = new[] { new Dictionary<string, object> { ["contentType"] = "image/png", ["name"] = "image", ["contentUrl"] = "https://private.invalid/content", ["content"] = new Dictionary<string, object> { ["secret"] = "private-content" } } };
         await Post(fixture, activity);
         Message stored = await database.Entities.Load<Message>().ExecuteEntityAsync();
-        MessageDetails message = await Read<MessageDetails>(await Get(fixture, Rest.Path("api/messages", stored.Id)));
-        Assert.That(message.Teams, Is.Not.Null);
+        TeamsInboxMessageDetails record = await TeamsInboxRecords.Read(fixture, database.RecipientId, stored.Id);
+        Assert.That(record.Teams, Is.Not.Null);
         Assert.Multiple(() => {
-            Assert.That(message.Teams.ConversationType, Is.EqualTo("channel"));
-            Assert.That(message.Teams.ConversationId, Is.EqualTo("conversation-1"));
-            Assert.That(message.Teams.ActivityId, Is.EqualTo("activity-1"));
-            Assert.That(message.Teams.ThreadRootActivityId, Is.EqualTo("opaque/root:1"));
-            Assert.That(message.Teams.TeamId, Is.EqualTo("team-1"));
-            Assert.That(message.Teams.TeamName, Is.EqualTo("Team label"));
-            Assert.That(message.Teams.ChannelId, Is.EqualTo("conversation-1-channel"));
-            Assert.That(message.Teams.ChannelName, Is.EqualTo("Channel label"));
-            Assert.That(message.Teams.From.Id, Is.EqualTo("sender-1"));
-            Assert.That(message.Teams.From.AadObjectId, Is.EqualTo("aad-1"));
-            Assert.That(message.Teams.From.Name, Is.EqualTo(" <Toni> "));
-            Assert.That(message.Teams.Mentions.Select(row => row.Text), Is.EqualTo(new[] { "<at>literal</at>", "second" }));
-            Assert.That(message.Teams.Mentions[0].AadObjectId, Is.EqualTo("aad-m"));
-            Assert.That(message.Teams.Attachments.Single().Name, Is.EqualTo("image"));
-            Assert.That(message.Teams.Attachments.Single().ContentType, Is.EqualTo("image/png"));
+            Assert.That(record.Teams.ConversationType, Is.EqualTo("channel"));
+            Assert.That(record.Teams.ConversationId, Is.EqualTo("conversation-1"));
+            Assert.That(record.Teams.ActivityId, Is.EqualTo("activity-1"));
+            Assert.That(record.Teams.ThreadRootActivityId, Is.EqualTo("opaque/root:1"));
+            Assert.That(record.Teams.TeamId, Is.EqualTo("team-1"));
+            Assert.That(record.Teams.TeamName, Is.EqualTo("Team label"));
+            Assert.That(record.Teams.ChannelId, Is.EqualTo("conversation-1-channel"));
+            Assert.That(record.Teams.ChannelName, Is.EqualTo("Channel label"));
+            Assert.That(record.Teams.From.Id, Is.EqualTo("sender-1"));
+            Assert.That(record.Teams.From.AadObjectId, Is.EqualTo("aad-1"));
+            Assert.That(record.Teams.From.Name, Is.EqualTo(" <Toni> "));
+            Assert.That(record.Teams.Mentions.Select(row => row.Text), Is.EqualTo(new[] { "<at>literal</at>", "second" }));
+            Assert.That(record.Teams.Mentions[0].AadObjectId, Is.EqualTo("aad-m"));
+            Assert.That(record.Teams.Attachments.Single().Name, Is.EqualTo("image"));
+            Assert.That(record.Teams.Attachments.Single().ContentType, Is.EqualTo("image/png"));
         });
-        TeamsRegistryPage<MessageDetails> list = await Read<TeamsRegistryPage<MessageDetails>>(await Get(fixture, "api/messages"));
-        Assert.That(Json.WriteString(list.Result.Single().Teams), Is.EqualTo(Json.WriteString(message.Teams)));
-        using HttpResponseMessage fields = await Get(fixture, Rest.PathQuery(new QueryParameters("fields", "teams"), "api/messages"));
+        using HttpResponseMessage fields = await Get(fixture, Rest.PathQuery(new QueryParameters("messageId", stored.Id), "api/teams/inbox-messages"));
         string wire = await fields.Content.ReadAsStringAsync();
         Assert.That(fields.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(wire, Does.Contain("opaque/root:1"));
@@ -115,7 +116,7 @@ public class TeamsInboundMetadataTests {
             Data(activity)["replyChain"] = new Dictionary<string, object> { ["id"] = "explicit-root" };
         await Post(fixture, activity);
         Message stored = await database.Entities.Load<Message>().ExecuteEntityAsync();
-        TeamsMessageMetadata snapshot = Json.Read<TeamsMessageMetadata>(stored.TeamsMetadata);
+        TeamsMessageMetadata snapshot = Json.Read<TeamsMessageMetadata>((await Record(database, stored.Id)).Metadata);
         Assert.That(snapshot.ThreadRootActivityId, Is.EqualTo(type == "channel" && replyChain ? "explicit-root" : null));
         Assert.That(snapshot.From.Name, Is.Null);
         Assert.That(snapshot.TeamName, Is.EqualTo("Team label"));
@@ -130,12 +131,15 @@ public class TeamsInboundMetadataTests {
     public async Task TeamsMetadata_IsServerOwned_AndOrdinaryMessagesRemainNull() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
-        MessageDetails spoofed = new() { RecipientId = database.OtherId, Subject = "ordinary", Body = "body", Teams = new() { ConversationId = "spoof" } };
+        Dictionary<string, object> spoofed = new() {
+            ["recipientId"] = database.OtherId, ["subject"] = "ordinary", ["body"] = "body",
+            ["teams"] = new Dictionary<string, object> { ["conversationId"] = "spoof" }
+        };
         using StringContent body = new(Json.WriteString(spoofed), System.Text.Encoding.UTF8, "application/json");
         MessageDetails sent = await Read<MessageDetails>(await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages"),
             fixture.UserToken(database.RecipientId), body));
         Assert.That(sent.Id, Is.GreaterThan(0));
-        Assert.That(sent.Teams, Is.Null);
+        Assert.That(await Count<TeamsInboxMessage>(database), Is.Zero);
         Assert.That(await Count<TeamsTarget>(database), Is.Zero);
         Assert.That(await Count<TeamsPerson>(database), Is.Zero);
     }
@@ -150,6 +154,7 @@ public class TeamsInboundMetadataTests {
         Dictionary<string, object?> original = Channel();
         await Post(fixture, original);
         Message first = await database.Entities.Load<Message>().ExecuteEntityAsync();
+        TeamsInboxMessage firstRecord = await Record(database, first.Id);
         Dictionary<string, object?> removal = Channel(activityId: "removed");
         removal["type"] = "conversationUpdate";
         removal["membersRemoved"] = new[] { new Dictionary<string, object> { ["id"] = "28:" + TeamsWebhookFixture.ClientId } };
@@ -160,7 +165,7 @@ public class TeamsInboundMetadataTests {
         await Post(fixture, original);
         Assert.That(await Count<Message>(database), Is.EqualTo(3));
         Assert.That(await Count<TeamsMessageOrigin>(database), Is.EqualTo(1));
-        Assert.That((await database.Entities.Load<Message>().Where(row => row.Id == first.Id).ExecuteEntityAsync()).TeamsMetadata, Is.EqualTo(first.TeamsMetadata));
+        Assert.That((await Record(database, first.Id)).Metadata, Is.EqualTo(firstRecord.Metadata));
         Assert.That((await database.Entities.Load<TeamsTarget>().ExecuteEntityAsync()).Installed, Is.False);
         Assert.That(await Count<TeamsPerson>(database), Is.EqualTo(1));
     }
@@ -369,7 +374,7 @@ public class TeamsInboundMetadataTests {
     /// <returns>The asynchronous check.</returns>
     [Test]
     [Parallelizable]
-    public async Task TeamsSchema_UpgradeAndRepeatPreserveExistingMessagesAndReceipts() {
+    public async Task CreateOrUpdateSchema_RepeatedStartup_PreservesExistingMessagesAndReceipts() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         await Post(fixture, Channel());
@@ -377,8 +382,6 @@ public class TeamsInboundMetadataTests {
         TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
         await database.Entities.Update<TeamsMessageOrigin>().Set(row => row.ReplyState == TeamsReplyState.Unknown).ExecuteAsync();
         origin.ReplyState = TeamsReplyState.Unknown;
-        await database.Entities.DBClient.NonQueryAsync("ALTER TABLE message DROP COLUMN teamsmetadata");
-        message.TeamsMetadata = null;
         SchemaService schema = new(database.Entities.DBClient);
         for (int i = 0; i < 2; ++i) {
             using Transaction transaction = database.Entities.Transaction();

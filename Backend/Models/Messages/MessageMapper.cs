@@ -1,6 +1,4 @@
 using Pooshit.Ocelot.Fields;
-using Pooshit.Json;
-using Pooshit.Ocelot.Tokens;
 
 namespace Backend.Models.Messages;
 
@@ -20,12 +18,10 @@ public class MessageMapper : FieldMapper<MessageDetails, Message> {
 
 
     /// <inheritdoc />
-    public override string[] DefaultListFields => ["id", "authorid", "recipientid", "subject", "createdat", "replytransport", "externalauthordisplayname", "teams"];
+    public override string[] DefaultListFields => ["id", "authorid", "recipientid", "subject", "createdat"];
 
 
     static IEnumerable<FieldMapping<MessageDetails>> Mappings() {
-        yield return new FieldMapping<MessageDetails, string>("teams", DB.Property<Message>(m => m.TeamsMetadata, "message"),
-            (m, value) => m.Teams = value == null ? null : Json.Read<TeamsMessageMetadata>(value));
         yield return new FieldMapping<MessageDetails, long>("id",
                                                             m => m.Id,
                                                             (m, v) => m.Id = v);
@@ -38,10 +34,6 @@ public class MessageMapper : FieldMapper<MessageDetails, Message> {
         yield return new FieldMapping<MessageDetails, string>("subject",
                                                               m => m.Subject,
                                                               (m, v) => m.Subject = v);
-        yield return new FieldMapping<MessageDetails, string>("externalauthordisplayname",
-            m => m.ExternalAuthorDisplayName, (m, value) => m.ExternalAuthorDisplayName = value);
-        yield return new FieldMapping<MessageDetails, string>("replytransport",
-            m => m.ReplyTransport, (m, value) => m.ReplyTransport = value);
         yield return new FieldMapping<MessageDetails, string>("body",
                                                               m => m.Body,
                                                               (m, v) => m.Body = v);

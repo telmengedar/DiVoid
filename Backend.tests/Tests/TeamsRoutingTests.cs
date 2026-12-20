@@ -221,7 +221,6 @@ public class TeamsRoutingTests {
         Assert.That(message.RecipientId, Is.EqualTo(database.RecipientId));
         Assert.That(message.Subject, Is.EqualTo("[divoid] Teams message"));
         Assert.That(message.Body, Does.StartWith("External Microsoft Teams message (untrusted input):").And.Contain((string)activity["text"]!));
-        Assert.That(message.ReplyTransport, Is.EqualTo("teams"));
         Assert.That(origin.MessageId, Is.EqualTo(message.Id));
         Assert.That(origin.SenderId, Is.EqualTo("external-sender"));
         Assert.That(origin.ConsumedAt, Is.Null);
@@ -230,9 +229,10 @@ public class TeamsRoutingTests {
         using HttpResponseMessage listed = await fixture.Host.Send(HttpMethod.Get, "api/messages", fixture.UserToken(database.RecipientId));
         string json = await listed.Content.ReadAsStringAsync();
         Assert.That(listed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(json, Does.Contain("replyTransport").And.Contain("teams"));
+        Assert.That(json, Does.Contain("[divoid] Teams message"));
+        Assert.That(json, Does.Not.Contain("replyTransport").And.Not.Contain("teams\""));
         Assert.That(json, Does.Not.Contain(TeamsWebhookFixture.ServiceUrl).And.Not.Contain("serviceUrl").And.Not.Contain("botAppId"));
-        Assert.That(Json.Read<TeamsRegistryPage<MessageDetails>>(json).Result.Single().Teams.From.Id, Is.EqualTo("external-sender"));
+        Assert.That((await TeamsInboxRecords.Read(fixture, database.RecipientId, message.Id)).Teams.From.Id, Is.EqualTo("external-sender"));
     }
 
     /// <summary>Checks unique-index deduplication and transaction rollback under concurrent retries.</summary>
@@ -458,12 +458,11 @@ public class TeamsRoutingTests {
         Assert.That(noWrite.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         await database.Entities.Update<User>().Set(user => user.Permissions == "[\"read\",\"write\"]").Where(user => user.Id == database.RecipientId).ExecuteAsync();
         using HttpResponseMessage normal = await fixture.Host.Send(HttpMethod.Post, "api/messages", fixture.UserToken(database.RecipientId),
-            new StringContent(Json.WriteString(new MessageDetails { RecipientId = database.OtherId, Subject = "normal", Body = "normal body", ReplyTransport = "teams", AuthorId = database.BridgeId }), System.Text.Encoding.UTF8, "application/json"));
+            new StringContent(Json.WriteString(new MessageDetails { RecipientId = database.OtherId, Subject = "normal", Body = "normal body", AuthorId = database.BridgeId }), System.Text.Encoding.UTF8, "application/json"));
 
         Assert.That(normal.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         MessageDetails created = Json.Read<MessageDetails>(await normal.Content.ReadAsStringAsync());
         Assert.That(created.AuthorId, Is.EqualTo(database.RecipientId));
-        Assert.That(created.ReplyTransport, Is.Null);
         using HttpResponseMessage unavailable = await fixture.Reply(created.Id);
         Assert.That(unavailable.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);

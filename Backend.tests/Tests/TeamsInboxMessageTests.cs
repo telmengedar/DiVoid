@@ -69,10 +69,10 @@ public class TeamsInboxMessageTests {
     static Task<TeamsActivityObservation> Observation(TeamsRoutingDatabase database, long messageId) =>
         database.Entities.Load<TeamsActivityObservation>().Where(row => row.MessageId == messageId).ExecuteEntityAsync();
 
-    /// <summary>Checks a Teams message and a Teams event each get an inbox record equal to the still-written message columns.</summary>
+    /// <summary>Checks a Teams message and a Teams event each get an inbox record carrying the Teams metadata.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task ReceiveAsync_MessageAndEvent_WritesInboxRecordBesideMessageColumns() {
+    public async Task ReceiveAsync_MessageAndEvent_WritesInboxRecord() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         await Receive(fixture, "activity-1");
@@ -91,11 +91,8 @@ public class TeamsInboxMessageTests {
         foreach (Message message in messages) {
             TeamsInboxMessage record = await Record(database, message.Id);
             Assert.Multiple(() => {
-                Assert.That(message.ReplyTransport, Is.EqualTo("teams"));
-                Assert.That(message.TeamsMetadata, Is.Not.Null);
                 Assert.That(record.RecipientId, Is.EqualTo(message.RecipientId));
-                Assert.That(record.ExternalAuthorDisplayName, Is.EqualTo(message.ExternalAuthorDisplayName));
-                Assert.That(record.Metadata, Is.EqualTo(message.TeamsMetadata));
+                Assert.That(Json.Read<TeamsMessageMetadata>(record.Metadata).ConversationId, Is.EqualTo("conversation-1"));
             });
         }
     }
