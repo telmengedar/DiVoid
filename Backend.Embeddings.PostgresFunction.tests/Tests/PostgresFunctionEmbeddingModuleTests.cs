@@ -76,10 +76,10 @@ public class PostgresFunctionEmbeddingModuleTests {
     [Test, Parallelizable]
     [Description("The host lists the module, so PostgresFunction yields the function producer in the host's own container.")]
     public void Host_ProducerPostgresFunction_RegistersFunctionProducer() {
-        using WebApplicationFactory<Backend.Host.Program> control = TestSetup.CreateTestFactory<Backend.Host.Program>();
+        using WebApplicationFactory<Backend.Host.Program> control = TestSetup.CreateTestFactory<Backend.Host.Program>(configuration: new Dictionary<string, string?> { ["Embedding:Producer"] = "Local" });
         using WebApplicationFactory<Backend.Host.Program> factory = TestSetup.CreateTestFactory<Backend.Host.Program>(configuration: new Dictionary<string, string?> { ["Embedding:Producer"] = "PostgresFunction" });
 
-        Assert.That(control.Services.GetServices<IEmbeddingProducer>(), Is.Empty, "the unset value must register no function producer, otherwise the host registers it for everyone");
+        Assert.That(control.Services.GetServices<IEmbeddingProducer>(), Is.Not.Empty.And.None.TypeOf<PostgresFunctionEmbeddingProducer>(), "the Local value must register the Local producer and no function producer, otherwise the host registers the function producer for everyone");
         Assert.That(factory.Services.GetServices<IEmbeddingProducer>().Select(p => p.GetType()), Is.EqualTo(new[] { typeof(PostgresFunctionEmbeddingProducer) }));
     }
 }

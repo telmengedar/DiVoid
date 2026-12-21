@@ -9,8 +9,8 @@ namespace Backend.Host;
 public class Program {
 
     /// <summary>
-    /// runs the CLI when the first argument is a verb, otherwise hosts the web service with the PostgresFunction embedding module and the Teams module
+    /// runs the CLI when the first argument is a verb, otherwise hosts the web service with the Local and PostgresFunction embedding modules and the Teams module
     /// </summary>
     /// <param name="args">command line arguments</param>
-    public static Task Main(string[] args) => ServiceHost.RunAsync(args, new PostgresFunctionEmbeddingModule(), new TeamsModule());
+    public static Task Main(string[] args) => ServiceHost.RunAsync(args, new LocalEmbeddingModule(), new PostgresFunctionEmbeddingModule(), new TeamsModule());
 }

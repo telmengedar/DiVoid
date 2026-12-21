@@ -42,7 +42,21 @@ public sealed class LocalEmbeddingModel : ILocalEmbeddingModel, IDisposable {
 
         using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results = session.Value.Run(inputs, [OutputName]);
         Tensor<float> output = results[0].AsTensor<float>();
-        return EmbeddingVector.FromModelOutput(output.Dimensions.ToArray(), output.ToArray());
+        return FromModelOutput(output.Dimensions.ToArray(), output.ToArray());
+    }
+
+    /// <summary>
+    /// checks the shape of the embedding the model returned for one prompt and scales it to length one
+    /// </summary>
+    /// <param name="shape">dimensions of the model output</param>
+    /// <param name="components">values of the model output</param>
+    /// <returns>vector of length one with <see cref="EmbeddingExpression.Dimensions"/> components</returns>
+    /// <exception cref="InvalidOperationException">the shape is not one row of <see cref="EmbeddingExpression.Dimensions"/> components, or the vector can not be scaled</exception>
+    public static float[] FromModelOutput(int[] shape, float[] components) {
+        if (shape is not [1, EmbeddingExpression.Dimensions])
+            throw new InvalidOperationException($"embedding model returned shape [{string.Join(", ", shape)}] instead of [1, {EmbeddingExpression.Dimensions}]");
+
+        return EmbeddingVector.Normalize(components);
     }
 
     /// <inheritdoc />

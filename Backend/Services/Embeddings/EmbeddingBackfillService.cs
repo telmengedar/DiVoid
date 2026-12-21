@@ -15,7 +15,7 @@ namespace Backend.Services.Embeddings;
 /// <summary>
 /// walks nodes with an embeddable surface (non-empty name OR text content) and (re)generates their embedding using the current composition policy.
 /// Postgres-only: if <see cref="IEmbeddingCapability.IsEnabled"/> is false the method
-/// exits immediately with a log message and no database writes.
+/// exits immediately with a log message and no database writes, and without an active producer it throws before reading any node.
 /// </summary>
 public class EmbeddingBackfillService(IEntityManager database, IEmbeddingCapability embeddingCapability, IEmbeddingModelGuard modelGuard, ILogger<EmbeddingBackfillService> logger) {
 
@@ -60,6 +60,9 @@ public class EmbeddingBackfillService(IEntityManager database, IEmbeddingCapabil
             logger.LogInformation("event=backfill.skip reason=capability_disabled message=\"embedding capability is disabled; backfill is a no-op\"");
             return;
         }
+
+        if (embeddingCapability.Producer == null)
+            throw new InvalidOperationException("no embedding producer is active: run backfill-embeddings through an entry which includes a producer module, such as the image's entry");
 
         await modelGuard.EnsureAsync(embeddingCapability.Producer.Model);
         await embeddingCapability.Producer.PrepareAsync(ct);

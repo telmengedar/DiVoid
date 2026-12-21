@@ -1,4 +1,5 @@
 using Backend.Extensions.Startup;
+using Backend.Modules;
 using Backend.Services.Embeddings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,7 +17,7 @@ public static class LocalModelEnvironment {
                                            ?? throw new InvalidOperationException("DIVOID_EMBEDDING_MODEL_DIR is not set");
 
     /// <summary>
-    /// registers the embedding services for a Postgres database with the default producer, the way the host does
+    /// registers the embedding services for a Postgres database with the Local module, the way the host does
     /// </summary>
     /// <returns>provider owning the unprepared producer</returns>
     public static ServiceProvider Provider() {
@@ -24,7 +25,10 @@ public static class LocalModelEnvironment {
             ["Database:Type"] = "PostgreSQL",
             ["Embedding:ModelPath"] = ModelDirectory
         }).Build();
-        return new ServiceCollection().AddLogging().AddEmbedding(configuration).BuildServiceProvider();
+        ServiceCollection services = new();
+        services.AddLogging().AddEmbedding(configuration);
+        new LocalEmbeddingModule().ConfigureServices(services, configuration);
+        return services.BuildServiceProvider();
     }
 
     /// <summary>

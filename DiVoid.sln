@@ -17,6 +17,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Backend.Embeddings.Postgres
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Backend.Embeddings.PostgresFunction.tests", "Backend.Embeddings.PostgresFunction.tests\Backend.Embeddings.PostgresFunction.tests.csproj", "{718AB13C-85DE-495D-9A73-16324A4CCF41}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Backend.Embeddings.Local", "Backend.Embeddings.Local\Backend.Embeddings.Local.csproj", "{E223421D-FFC7-4568-B948-D402C9D0805C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Backend.Embeddings.Local.tests", "Backend.Embeddings.Local.tests\Backend.Embeddings.Local.tests.csproj", "{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -111,6 +115,30 @@ Global
 		{718AB13C-85DE-495D-9A73-16324A4CCF41}.Release|x64.Build.0 = Release|Any CPU
 		{718AB13C-85DE-495D-9A73-16324A4CCF41}.Release|x86.ActiveCfg = Release|Any CPU
 		{718AB13C-85DE-495D-9A73-16324A4CCF41}.Release|x86.Build.0 = Release|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Debug|x64.Build.0 = Debug|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Debug|x86.Build.0 = Debug|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Release|x64.ActiveCfg = Release|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Release|x64.Build.0 = Release|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Release|x86.ActiveCfg = Release|Any CPU
+		{E223421D-FFC7-4568-B948-D402C9D0805C}.Release|x86.Build.0 = Release|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Debug|x64.Build.0 = Debug|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Debug|x86.Build.0 = Debug|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Release|x64.ActiveCfg = Release|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Release|x64.Build.0 = Release|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Release|x86.ActiveCfg = Release|Any CPU
+		{DDBFD773-9DAD-4459-B34B-ECB3BDE550F7}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
