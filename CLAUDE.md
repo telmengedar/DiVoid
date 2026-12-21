@@ -8,13 +8,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - `Backend/` — ASP.NET Core Web API (.NET 9). The REST API and persistence layer.
 - `Backend.Teams/` — the Microsoft Teams channel adapter as an optional in-process module (references `Backend`, never the reverse); `Backend.Teams.tests/` — its NUnit tests.
-- `Backend.Host/` — the deployable (Docker image entry point): composes `Backend` with the Teams module. `Backend` alone also runs.
+- `Backend.Embeddings.PostgresFunction/` — the PostgresFunction embedding producer (Google's `embedding()` SQL function) as an optional in-process module (references `Backend`, never the reverse); `Backend.Embeddings.PostgresFunction.tests/` — its NUnit tests.
+- `Backend.Host/` — the deployable (Docker image entry point): composes `Backend` with the PostgresFunction embedding module and the Teams module. `Backend` alone also runs.
 - `Backend.tests/` — NUnit tests for the core backend.
 - `divoid-mcp/` — Python MCP server that wraps the DiVoid REST API (the `mcp__divoid__*` tools). Has its own `CLAUDE.md` (`divoid-mcp/CLAUDE.md`) — read it before touching MCP code.
 - `frontend/` — the web frontend.
 - `docs/` — holds a residue of six architecture documents pending reconciliation with their DiVoid mirrors (ruling 2026-09-23, DiVoid task **#14833**); new design documents are DiVoid nodes, not files committed here.
 
-`DiVoid.sln` is only the .NET half (Backend, Backend.Teams, Backend.Host and their test projects); the MCP and frontend are separate toolchains (Python / Node) rooted in their own subdirectories. When a report says "the MCP does X" or "the frontend does Y", the code is in `divoid-mcp/` or `frontend/` respectively — start there, don't assume it lives elsewhere.
+`DiVoid.sln` is only the .NET half (Backend, Backend.Teams, Backend.Embeddings.PostgresFunction, Backend.Host and their test projects); the MCP and frontend are separate toolchains (Python / Node) rooted in their own subdirectories. When a report says "the MCP does X" or "the frontend does Y", the code is in `divoid-mcp/` or `frontend/` respectively — start there, don't assume it lives elsewhere.
 
 ## Code contracts (READ BEFORE IMPLEMENTING)
 
@@ -35,14 +36,15 @@ These are living documents — when a new incident teaches a lesson, the contrac
 
 ## Build & run
 
-This is a .NET 9 solution (`DiVoid.sln`): `Backend` (ASP.NET Core Web API core), `Backend.Teams` (optional Teams module), `Backend.Host` (deployable composition) and the NUnit projects `Backend.tests` and `Backend.Teams.tests`.
+This is a .NET 9 solution (`DiVoid.sln`): `Backend` (ASP.NET Core Web API core), `Backend.Teams` (optional Teams module), `Backend.Embeddings.PostgresFunction` (optional embedding producer module), `Backend.Host` (deployable composition) and the NUnit projects `Backend.tests`, `Backend.Teams.tests` and `Backend.Embeddings.PostgresFunction.tests`.
 
 ```bash
 dotnet build DiVoid.sln
-dotnet run --project Backend.Host                         # core plus Teams module, via launchSettings.json: http://localhost:5007
+dotnet run --project Backend.Host                         # core plus modules, via launchSettings.json: http://localhost:5007
 dotnet run --project Backend                              # core alone
 dotnet test Backend.tests/Backend.tests.csproj            # run all core tests
 dotnet test Backend.Teams.tests/Backend.Teams.tests.csproj  # run all Teams module tests
+dotnet test Backend.Embeddings.PostgresFunction.tests/Backend.Embeddings.PostgresFunction.tests.csproj  # run all PostgresFunction module tests
 dotnet test Backend.tests/Backend.tests.csproj --filter "FullyQualifiedName~Tests.Test1"   # run a single test
 ```
 

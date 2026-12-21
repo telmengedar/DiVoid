@@ -3,15 +3,12 @@ using Backend.Services.Transactions;
 using System.Data;
 using System.Data.Common;
 using System.Text;
-using Backend.Extensions.Startup;
 using Backend.Models.Nodes;
 using Backend.Query;
 using Pooshit.Ocelot.Errors;
 using Backend.Services.Embeddings;
 using Backend.Services.Nodes;
 using Backend.tests.Fixtures;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Moq.Protected;
@@ -297,21 +294,6 @@ public class EmbeddingProducerSeamTests
         Assert.Multiple(() => {
             Assert.That(rejected, Is.InstanceOf<PathQueryParseException>().Or.InstanceOf<UnknownFieldException>());
             Assert.That(producer.Events, Is.Empty);
-        });
-    }
-
-    [Test, Parallelizable]
-    [Description("DiVoid #17524 unit 1: the shared registration helper derives the capability from the database type and exposes the function producer through it only on a vector database")]
-    [TestCase("Postgres", true)]
-    [TestCase("Sqlite", false)]
-    public void AddEmbedding_FunctionProducerConfigured_ExposesProducerOnlyOnVectorDatabase(string databaseType, bool enabled)
-    {
-        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Database:Type"] = databaseType, ["Embedding:Producer"] = "PostgresFunction" }).Build();
-        using ServiceProvider provider = new ServiceCollection().AddEmbedding(configuration).BuildServiceProvider();
-
-        Assert.Multiple(() => {
-            Assert.That(provider.GetRequiredService<IEmbeddingCapability>().Producer is PostgresFunctionEmbeddingProducer, Is.EqualTo(enabled));
-            Assert.That(provider.GetRequiredService<IEmbeddingCapability>().IsEnabled, Is.EqualTo(enabled));
         });
     }
 }

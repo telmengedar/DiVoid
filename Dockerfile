@@ -34,20 +34,24 @@ WORKDIR /src
 # independently of source changes.
 COPY DiVoid.sln ./
 COPY Backend/Backend.csproj Backend/
+COPY Backend.Embeddings.PostgresFunction/Backend.Embeddings.PostgresFunction.csproj Backend.Embeddings.PostgresFunction/
 COPY Backend.Teams/Backend.Teams.csproj Backend.Teams/
 COPY Backend.Host/Backend.Host.csproj Backend.Host/
 COPY Backend.tests/Backend.tests.csproj Backend.tests/
 COPY Backend.Teams.tests/Backend.Teams.tests.csproj Backend.Teams.tests/
+COPY Backend.Embeddings.PostgresFunction.tests/Backend.Embeddings.PostgresFunction.tests.csproj Backend.Embeddings.PostgresFunction.tests/
 
 # Restore all dependencies from nuget.org (default SDK config)
 RUN dotnet restore DiVoid.sln
 
 # Copy full source after restore to maximise layer cache hits
 COPY Backend/ Backend/
+COPY Backend.Embeddings.PostgresFunction/ Backend.Embeddings.PostgresFunction/
 COPY Backend.Teams/ Backend.Teams/
 COPY Backend.Host/ Backend.Host/
 COPY Backend.tests/ Backend.tests/
 COPY Backend.Teams.tests/ Backend.Teams.tests/
+COPY Backend.Embeddings.PostgresFunction.tests/ Backend.Embeddings.PostgresFunction.tests/
 
 # Compile Release
 RUN dotnet build DiVoid.sln -c Release --no-restore
@@ -69,6 +73,15 @@ RUN dotnet test Backend.tests/Backend.tests.csproj \
         -- RunConfiguration.TreatNoTestsAsError=true
 
 RUN dotnet test Backend.Teams.tests/Backend.Teams.tests.csproj \
+        -c Release \
+        --no-build \
+        --filter TestCategory=Unit \
+        --logger "console;verbosity=normal" \
+        --blame-hang \
+        --blame-hang-timeout 2min \
+        -- RunConfiguration.TreatNoTestsAsError=true
+
+RUN dotnet test Backend.Embeddings.PostgresFunction.tests/Backend.Embeddings.PostgresFunction.tests.csproj \
         -c Release \
         --no-build \
         --filter TestCategory=Unit \

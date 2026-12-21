@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Backend.Extensions.Startup;
 using Backend.Models.Auth;
+using Backend.Modules;
 using Backend.Services.Auth;
 using Backend.Services.Embeddings;
 using Backend.Services.Layout;
@@ -29,14 +30,15 @@ public static class CliDispatcher {
     /// runs the CLI verb indicated by <paramref name="args"/>
     /// </summary>
     /// <param name="args">command-line arguments; first element is the verb</param>
+    /// <param name="modules">modules the distribution ships with; only backfill-embeddings registers their services</param>
     /// <returns>process exit code of the verb</returns>
-    public static Task<int> RunAsync(string[] args) {
+    public static Task<int> RunAsync(string[] args, params IServerModule[] modules) {
         string verb = args[0];
         switch (verb) {
             case "create-admin":
                 return CreateAdminAsync(args[1..]);
             case "backfill-embeddings":
-                return BackfillEmbeddingsAsync(args[1..]);
+                return BackfillEmbeddingsAsync(args[1..], modules);
             case "layout-nodes":
                 return LayoutNodesAsync();
             case "ensure-key":
@@ -47,7 +49,7 @@ public static class CliDispatcher {
         }
     }
 
-    static Task<int> BackfillEmbeddingsAsync(string[] args) {
+    static Task<int> BackfillEmbeddingsAsync(string[] args, IServerModule[] modules) {
         long[] ids = null;
         bool longOnly = false;
 
@@ -69,13 +71,15 @@ public static class CliDispatcher {
         return RunWithContainerAsync(
             (services, configuration) => {
                 services.AddEmbedding(configuration);
+                foreach (IServerModule module in modules)
+                    module.ConfigureServices(services, configuration);
                 services.AddTransient<EmbeddingBackfillService>();
             },
             async provider => {
-                EmbeddingBackfillService backfill = provider.GetRequiredService<EmbeddingBackfillService>();
                 ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("CliDispatcher");
 
                 try {
+                    EmbeddingBackfillService backfill = provider.GetRequiredService<EmbeddingBackfillService>();
                     await backfill.RunAsync(ids, longOnly);
                     logger.LogInformation("event=cli.backfill-embeddings exitCode=0");
                     return 0;
