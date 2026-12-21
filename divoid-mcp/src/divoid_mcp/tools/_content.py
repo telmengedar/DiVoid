@@ -1,26 +1,11 @@
-"""
-Shared body resolution for content-bearing tools: the exclusivity guard and the
-containment-gated file read that divoid_set_content and the four composite
-create tools (create_documentation, create_task, create_session_log,
-create_node) use to turn `content` or `path` into bytes.
-
-Two responsibilities, split the way set_content already split them:
-  - guard_exclusive: pure argument check, no I/O -- callable from a tool's
-    _check_invariants before any HTTP call.
-  - resolve_body: I/O resolution, welded to the containment gate (paths.gate)
-    and the open() call -- the read half of the gate/open pair for an
-    uploaded body lives only here.
-
-Whether a body is REQUIRED stays each tool's own concern; this module only
-turns whichever input was given into bytes, or refuses.
-"""
+"""Body resolution for content-bearing tools: the exclusivity guard and the contained file read."""
 
 from __future__ import annotations
 
 import logging
 from typing import Any
 
-from .. import paths
+from .. import contained_files
 from ..errors import InvariantViolation, make_error_content
 
 logger = logging.getLogger(__name__)
@@ -39,7 +24,11 @@ is a deliberate, permanent refusal for that path -- there is no retry, no \
 re-spelled path, and copying the file to another name and uploading the copy is \
 not the remedy. A file that reads as zero bytes is refused (file_empty); a \
 whitespace-only file is uploaded as-is, unlike whitespace-only inline `content`, \
-which is refused.\
+which is refused. \
+The file is read through no-follow, regular-file-only handles: a link planted \
+or swapped in after the path check, or a non-regular file such as a FIFO, is \
+refused with file_read_failed. A runtime or volume without the required secure \
+file support is refused with file_platform_unsupported before any request is sent.\
 """
 
 
@@ -79,21 +68,29 @@ def resolve_body(
         }
 
     try:
-        resolved_path = paths.gate(path)
+        with contained_files.open_source(path) as (stream, _):
+            content_bytes = stream.read()
     except InvariantViolation as exc:
         logger.info("%s path=%r -> %s", label, path, exc.code)
         return None, {"isError": True, "content": make_error_content(exc.code, exc.message)}
-
-    try:
-        with open(resolved_path, "rb") as fh:
-            content_bytes = fh.read()
+    except contained_files.UnsupportedFilesystem:
+        logger.info("%s path=%r -> file_platform_unsupported", label, path)
+        return None, {
+            "isError": True,
+            "content": make_error_content(
+                "file_platform_unsupported",
+                "This runtime or volume lacks the secure no-follow directory descriptors "
+                "or native local NTFS capabilities required for path reads. No request "
+                "was sent.",
+            ),
+        }
     except FileNotFoundError:
         logger.info("%s path=%r -> file_not_found", label, path)
         return None, {
             "isError": True,
             "content": make_error_content("file_not_found", f"No such file: {path!r}."),
         }
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         logger.warning("%s path=%r read failed: %s", label, path, exc)
         return None, {
             "isError": True,

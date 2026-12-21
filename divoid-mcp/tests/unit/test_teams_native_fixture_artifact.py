@@ -23,6 +23,7 @@ _FILES = (
     "src/divoid_mcp/inbox_event_error.py",
     "src/divoid_mcp/inbox_sse.py",
     "src/divoid_mcp/http_client.py",
+    "src/divoid_mcp/tools/_content.py",
     "src/divoid_mcp/tools/download_content.py",
     "src/divoid_mcp/tools/teams_download_attachment.py",
     "src/divoid_mcp/tools/teams_stage_file.py",
@@ -49,7 +50,7 @@ def sparse_fixture(tmp_path, missing=None, portable=False, staging=False):
     shadow_tools = shadow / "tools"
     shadow_tools.mkdir()
     (shadow_tools / "__init__.py").write_text("", encoding="utf-8")
-    for module in ("download_content", "teams_download_attachment", "teams_stage_file",
+    for module in ("_content", "download_content", "teams_download_attachment", "teams_stage_file",
                    "teams_send", "message_reply"):
         (shadow_tools / (module + ".py")).write_text(
             'raise AssertionError("installed tools must never be used")\n', encoding="utf-8")

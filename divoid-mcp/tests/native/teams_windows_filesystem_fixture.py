@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import ctypes as ct
 import hashlib
 import importlib.util
@@ -33,6 +34,7 @@ _ARTIFACT_FILES = (
     "src/divoid_mcp/inbox_event_error.py",
     "src/divoid_mcp/inbox_sse.py",
     "src/divoid_mcp/http_client.py",
+    "src/divoid_mcp/tools/_content.py",
     "src/divoid_mcp/tools/download_content.py",
     "src/divoid_mcp/tools/teams_download_attachment.py",
     "src/divoid_mcp/tools/teams_stage_file.py",
@@ -46,6 +48,7 @@ paths: ModuleType
 filesystem: ModuleType
 downloads: ModuleType
 generic_download: ModuleType
+generic_read: ModuleType
 http_client: ModuleType
 configuration: ModuleType
 _WRITER_PROBE = (
@@ -801,6 +804,74 @@ class GenericDownloadCases(unittest.IsolatedAsyncioTestCase):
         self.no_temporary()
 
 
+class GenericReadCases(unittest.TestCase):
+    """Generic path reads through resolve_body against native files."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="generic-read-", dir=_SCRATCH))
+        self.allowed, self.outside = self.root / "allowed", self.root / "outside"
+        self.allowed.mkdir()
+        self.outside.mkdir()
+        paths.init({"DIVOID_MCP_FILE_ROOT": str(self.allowed)})
+        self.payload = b"\x00\xffgeneric read bytes" * 1000
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+        self.assertFalse(self.root.exists())
+
+    def read(self, path):
+        return generic_read.resolve_body(None, str(path), "native-generic-read")
+
+    def test_windows_generic_read_parent_swap_blocked(self):
+        parent = self.allowed / "parent"
+        parent.mkdir()
+        source = parent / "source.bin"
+        source.write_bytes(self.payload)
+        probed = []
+        real_open_source = filesystem.open_source
+
+        @contextlib.contextmanager
+        def probing_open_source(path):
+            with real_open_source(path) as opened:
+                result = subprocess.run([sys.executable, "-I", "-c", _PARENT_PROBE,
+                    str(parent), str(self.outside)], capture_output=True, timeout=15, check=True)
+                probed.append(json.loads(result.stdout))
+                yield opened
+
+        with unittest.mock.patch.object(filesystem, "open_source", probing_open_source):
+            content, error = self.read(source)
+        print(json.dumps({"generic_read_parent_probe": probed}), flush=True)
+        self.assertEqual(len(probed), 1)
+        self.assertFalse(probed[0]["rename_succeeded"])
+        self.assertEqual(probed[0]["rename_error"], 32)
+        self.assertEqual(probed[0]["writer_error"], 32)
+        self.assertTrue(probed[0]["ioctl_attempted"])
+        self.assertFalse(probed[0]["ioctl_succeeded"])
+        self.assertIn(probed[0]["ioctl_error"], (5, 32, 33))
+        self.assertIsNone(error)
+        self.assertEqual(content, self.payload)
+        parent.rename(self.allowed / "moved")
+        (self.allowed / "moved").rename(parent)
+
+    def test_windows_generic_read_writer_held_refused(self):
+        source = self.allowed / "source.bin"
+        source.write_bytes(self.payload)
+        api = filesystem._WindowsApi()
+        writer = api.create(str(source), 0x40000000, 7, None, 3, 0, None)
+        if writer in (None, ct.c_void_p(-1).value):
+            api.check(0, "CreateFileW.generic_read_writer")
+        try:
+            content, error = self.read(source)
+            self.assertIsNone(content)
+            self.assertTrue(error["isError"])
+            self.assertTrue(error["content"][0]["text"].startswith("file_read_failed:"))
+        finally:
+            api.close(writer)
+        content, error = self.read(source)
+        self.assertIsNone(error)
+        self.assertEqual(content, self.payload)
+
+
 class SafeResult(unittest.TestResult):
     """Emit case outcomes without exception text or synthetic local paths."""
 
@@ -853,7 +924,7 @@ def main() -> int:
             print(json.dumps({"result": "UNVERIFIED", "reason": "pinned_artifact_incomplete",
                               "missing": relative}))
             return 2
-    global paths, filesystem, downloads, generic_download, http_client, configuration
+    global paths, filesystem, downloads, generic_download, generic_read, http_client, configuration
     try:
         loaded = load_pinned_sources()
     except Exception as error:
@@ -864,6 +935,7 @@ def main() -> int:
     downloads, http_client, configuration = (loaded["tools.teams_download_attachment"],
                                              loaded["http_client"], loaded["config"])
     generic_download = loaded["tools.download_content"]
+    generic_read = loaded["tools._content"]
     print(json.dumps({"os": platform.system(), "release": platform.release(),
         "python": platform.python_version(), "includes_registered_download_cases": True,
         "includes_registered_stage_cases": True,
@@ -908,6 +980,7 @@ def main() -> int:
                     unittest.defaultTestLoader.loadTestsFromTestCase(PrimitiveCases),
                     unittest.defaultTestLoader.loadTestsFromTestCase(DownloadCases),
                     unittest.defaultTestLoader.loadTestsFromTestCase(GenericDownloadCases),
+                    unittest.defaultTestLoader.loadTestsFromTestCase(GenericReadCases),
                     unittest.defaultTestLoader.loadTestsFromTestCase(stage_cases)])
             suite.run(result)
             print(json.dumps({"warning_categories": sorted({type(warning.message).__name__
