@@ -5,11 +5,15 @@ resolution used by divoid_set_content and the four composite create tools.
 
 from __future__ import annotations
 
+import os
+import signal
+import stat
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from divoid_mcp import paths
+from divoid_mcp import contained_files, paths
 from divoid_mcp.errors import InvariantViolation
 from divoid_mcp.tools._content import guard_exclusive, resolve_body
 from .namespace_spellings import _NAMESPACE_SPELLINGS
@@ -126,34 +130,19 @@ def test_resolve_body_sensitive_in_root_path_refused(tmp_path: Any) -> None:
     assert _error_code(err) == "path_denied_sensitive"
 
 
-def test_resolve_body_opens_the_resolved_path_not_the_raw_caller_string(
+def test_resolve_body_reads_relative_path_against_working_directory(
     tmp_path: Any, monkeypatch: Any
 ) -> None:
     root_dir = tmp_path / "workspace"
     root_dir.mkdir()
     paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
-
-    target = root_dir / "doc.md"
-    target.write_bytes(b"# hi\n")
-
+    (root_dir / "doc.md").write_bytes(b"# hi\n")
     monkeypatch.chdir(root_dir)
-    raw_relative = "doc.md"
-    expected_resolved = paths.gate(raw_relative)
 
-    captured_files: list[Any] = []
-    real_open = open
-
-    def spy_open(file, *args, **kwargs):
-        captured_files.append(file)
-        return real_open(file, *args, **kwargs)
-
-    monkeypatch.setattr("builtins.open", spy_open)
-
-    content_bytes, err = resolve_body(None, raw_relative, "test-label")
+    content_bytes, err = resolve_body(None, "doc.md", "test-label")
 
     assert err is None
-    assert expected_resolved in captured_files
-    assert raw_relative not in captured_files
+    assert content_bytes == b"# hi\n"
 
 
 def test_resolve_body_never_opens_a_sensitive_file(tmp_path: Any, monkeypatch: Any) -> None:
@@ -164,22 +153,112 @@ def test_resolve_body_never_opens_a_sensitive_file(tmp_path: Any, monkeypatch: A
     target.write_bytes(b"[remote]token=shhh")
     paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
 
-    open_called = False
-    real_open = open
+    opened: list[Any] = []
+    real_open = os.open
 
     def spy_open(file, *args, **kwargs):
-        nonlocal open_called
-        if str(file) == str(target):
-            open_called = True
+        opened.append(file)
         return real_open(file, *args, **kwargs)
 
-    monkeypatch.setattr("builtins.open", spy_open)
+    monkeypatch.setattr(os, "open", spy_open)
 
     content_bytes, err = resolve_body(None, str(target), "test-label")
 
     assert content_bytes is None
     assert _error_code(err) == "path_denied_sensitive"
-    assert not open_called
+    assert "config" not in opened
+
+
+def test_resolve_body_symlink_swap_after_gate_never_reads_outside(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    root_dir = tmp_path / "workspace"
+    root_dir.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_bytes(b"outside private sentinel")
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
+    leaf = root_dir / "doc.md"
+    leaf.write_bytes(b"inside")
+    original_gate = paths.gate
+
+    def gate_then_swap(path: str) -> str:
+        gated = original_gate(path)
+        leaf.unlink()
+        leaf.symlink_to(outside)
+        return gated
+
+    monkeypatch.setattr(paths, "gate", gate_then_swap)
+
+    content_bytes, err = resolve_body(None, str(leaf), "test-label")
+
+    assert leaf.is_symlink()
+    assert content_bytes is None
+    assert _error_code(err) == "file_read_failed"
+
+
+def test_resolve_body_parent_swap_after_gate_never_reads_outside(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    root_dir = tmp_path / "workspace"
+    parent = root_dir / "parent"
+    parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "doc.md").write_bytes(b"outside private sentinel")
+    (parent / "doc.md").write_bytes(b"inside")
+    paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
+    original_gate = paths.gate
+
+    def gate_then_swap(path: str) -> str:
+        gated = original_gate(path)
+        (parent / "doc.md").unlink()
+        parent.rmdir()
+        parent.symlink_to(outside, target_is_directory=True)
+        return gated
+
+    monkeypatch.setattr(paths, "gate", gate_then_swap)
+
+    content_bytes, err = resolve_body(None, str(parent / "doc.md"), "test-label")
+
+    assert parent.is_symlink()
+    assert content_bytes is None
+    assert _error_code(err) == "file_read_failed"
+
+
+def test_resolve_body_fifo_refused_without_blocking(tmp_path: Any) -> None:
+    fifo = tmp_path / "pipe"
+    os.mkfifo(fifo)
+
+    def fail_blocked(signum: int, frame: Any) -> None:
+        pytest.fail("reading a FIFO blocked")
+
+    previous = signal.signal(signal.SIGALRM, fail_blocked)
+    signal.setitimer(signal.ITIMER_REAL, 5)
+    try:
+        content_bytes, err = resolve_body(None, str(fifo), "test-label")
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+    assert stat.S_ISFIFO(fifo.lstat().st_mode)
+    assert content_bytes is None
+    assert _error_code(err) == "file_read_failed"
+
+
+@pytest.mark.parametrize("missing", ["O_NOFOLLOW", "O_DIRECTORY", "O_NONBLOCK", "supports_dir_fd"])
+def test_resolve_body_unsupported_platform_refused_with_generic_code(
+    tmp_path: Any, monkeypatch: Any, missing: str
+) -> None:
+    target = tmp_path / "doc.md"
+    target.write_bytes(b"content")
+    platform = SimpleNamespace(**vars(os))
+    delattr(platform, missing)
+    monkeypatch.setattr(contained_files, "os", platform)
+
+    content_bytes, err = resolve_body(None, str(target), "test-label")
+
+    assert content_bytes is None
+    assert _error_code(err) == "file_platform_unsupported"
 
 
 def test_resolve_body_no_usable_root_returns_file_root_unusable(tmp_path: Any) -> None:

@@ -7,6 +7,7 @@ Architecture reference: DiVoid #8523 §Defect 2, #7895 Finding 1.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import httpx
@@ -349,7 +350,7 @@ async def test_out_of_root_path_rejected_before_http_or_open(
 
 @pytest.mark.asyncio
 async def test_execute_called_directly_with_out_of_root_path_is_still_rejected(
-    tmp_path: Any,
+    server: FastMCP, tmp_path: Any,
 ) -> None:
     """Calls _execute() directly, bypassing register()'s wrapper and _check_invariants."""
     root_dir = tmp_path / "workspace"
@@ -384,44 +385,24 @@ async def test_execute_called_directly_with_out_of_root_path_is_still_rejected(
 
 
 @pytest.mark.asyncio
-async def test_execute_opens_the_resolved_path_not_the_raw_caller_string(
-    tmp_path: Any, monkeypatch: Any
+async def test_execute_uploads_relative_path_bytes_from_working_directory(
+    server: FastMCP, tmp_path: Any, monkeypatch: Any
 ) -> None:
-    """Spies on the builtin open() to capture the exact argument _execute calls it with."""
     root_dir = tmp_path / "workspace"
     root_dir.mkdir()
     paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
-
-    target = root_dir / "doc.md"
-    target.write_bytes(b"# hi\n")
-
+    (root_dir / "doc.md").write_bytes(b"# hi\n")
     monkeypatch.chdir(root_dir)
-    raw_relative = "doc.md"
-    expected_resolved = paths.gate(raw_relative)
-
-    captured_files: list[Any] = []
-    real_open = open
-
-    def spy_open(file, *args, **kwargs):
-        captured_files.append(file)
-        return real_open(file, *args, **kwargs)
-
-    monkeypatch.setattr("builtins.open", spy_open)
 
     config = DivoidConfig(base_url=_DUMMY_BASE, api_key=_DUMMY_KEY, source="env")
     with respx.mock(assert_all_called=True) as mock:
-        mock.post(_CONTENT_URL).mock(return_value=httpx.Response(200, json={"id": _NODE_ID}))
-        result = await _execute_set_content(id=_NODE_ID, config=config, path=raw_relative)
+        route = mock.post(_CONTENT_URL).mock(
+            return_value=httpx.Response(200, json={"id": _NODE_ID})
+        )
+        result = await _execute_set_content(id=_NODE_ID, config=config, path="doc.md")
 
     assert result.get("isError") is not True, f"Expected success, got: {result}"
-    assert expected_resolved in captured_files, (
-        f"Expected open() to be called with the resolved path {expected_resolved!r}, "
-        f"but it was called with: {captured_files!r}"
-    )
-    assert raw_relative not in captured_files, (
-        f"open() must not be called with the raw caller string {raw_relative!r} "
-        f"directly -- got: {captured_files!r}"
-    )
+    assert route.calls.last.request.content == b"# hi\n"
 
 
 @pytest.mark.asyncio
@@ -458,9 +439,9 @@ async def test_sensitive_in_root_path_rejected_before_http_or_open(
 
 @pytest.mark.asyncio
 async def test_execute_called_directly_with_sensitive_path_never_opens_the_file(
-    tmp_path: Any, monkeypatch: Any
+    server: FastMCP, tmp_path: Any, monkeypatch: Any
 ) -> None:
-    """Calls _execute() directly and spies on open() to prove the file is never touched."""
+    """Calls _execute() directly and spies on os.open to prove the file is never touched."""
     root_dir = tmp_path / "workspace"
     git_dir = root_dir / ".git"
     git_dir.mkdir(parents=True)
@@ -468,16 +449,14 @@ async def test_execute_called_directly_with_sensitive_path_never_opens_the_file(
     target.write_bytes(b"[remote]token=shhh")
     paths.init(env={"DIVOID_MCP_FILE_ROOT": str(root_dir)})
 
-    open_called = False
-    real_open = open
+    opened: list[Any] = []
+    real_open = os.open
 
     def spy_open(file, *args, **kwargs):
-        nonlocal open_called
-        if str(file) == str(target):
-            open_called = True
+        opened.append(file)
         return real_open(file, *args, **kwargs)
 
-    monkeypatch.setattr("builtins.open", spy_open)
+    monkeypatch.setattr(os, "open", spy_open)
 
     config = DivoidConfig(base_url=_DUMMY_BASE, api_key=_DUMMY_KEY, source="env")
 
@@ -496,7 +475,7 @@ async def test_execute_called_directly_with_sensitive_path_never_opens_the_file(
     assert result.get("isError") is True
     assert _error_code(result) == "path_denied_sensitive"
     assert not http_called
-    assert not open_called, "The sensitive file must never be opened, even in read mode."
+    assert "config" not in opened, "The sensitive file must never be opened, even in read mode."
 
 
 @pytest.mark.asyncio

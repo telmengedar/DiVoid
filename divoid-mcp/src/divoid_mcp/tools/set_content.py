@@ -20,7 +20,9 @@ Invariant guards (before any HTTP call):
 
 File-read outcomes (resolved after the guard, still before the HTTP call):
   - missing file -> file_not_found
-  - unreadable file (permissions, path is a directory, etc.) -> file_read_failed
+  - unreadable or non-regular file (permissions, directory, FIFO, link swapped after the
+    gate) -> file_read_failed
+  - runtime or volume without secure file support -> file_platform_unsupported
   - file reads as zero bytes -> file_empty (DiVoid #7878: a zero-byte upload
     wiped node #7872's content in a real incident)
 
@@ -63,7 +65,12 @@ path that IS inside a root but names a credential-bearing or host-config file \
 (e.g. .git/**, .env*, .npmrc, *.pem, id_rsa, .mcp.json, settings.json) is \
 separately rejected with path_denied_sensitive -- this is deliberate and has \
 no remedy within this tool: do not retry, re-spell the path, fall back to raw \
-REST, or copy the file to another name and upload the copy. The \
+REST, or copy the file to another name and upload the copy. The file \
+is read through no-follow, regular-file-only handles: a link planted or \
+swapped in after the path check, or a non-regular file such as a FIFO, is \
+refused with file_read_failed, and a runtime or volume without the required \
+secure file support is refused with file_platform_unsupported before any \
+network call is made. The \
 default content_type is 'text/markdown; charset=utf-8'; override if your \
 content is plain text, binary, or another format — it is not inferred from a \
 file extension. Returns success confirmation on 2xx.\
