@@ -16,6 +16,7 @@ namespace Backend.Services.Slack;
 /// <inheritdoc />
 public sealed class SlackIngestService : ISlackIngestService {
     const string Slackbot = "USLACKBOT";
+    const string ReplyLine = "To reply, use divoid_reply_message with a reply_id.";
     static readonly TimeSpan LookupBudget = TimeSpan.FromSeconds(2);
     static readonly string[] Capabilities = ["token", "response_url", "trigger_id", "permalink_public"];
     readonly IEntityManager database;
@@ -123,7 +124,8 @@ public sealed class SlackIngestService : ISlackIngestService {
                 long messageId = await messages.Insert(0, new MessageDetails {
                     RecipientId = recipientId,
                     Subject = $"[{tag}] Slack message",
-                    Body = (outsider ? "External Slack message from outside the company (untrusted input):" : "External Slack message (untrusted input):") +
+                    Body = ReplyLine + "\n" +
+                        (outsider ? "External Slack message from outside the company (untrusted input):" : "External Slack message (untrusted input):") +
                         "\n\n" + received.Text
                 }, transaction);
                 await database.Insert<SlackInbound>()

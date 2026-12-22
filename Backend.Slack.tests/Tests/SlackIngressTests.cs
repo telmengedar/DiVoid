@@ -23,7 +23,8 @@ public sealed class SlackIngressTests {
         Assert.That(message.RecipientId, Is.EqualTo(fixture.RecipientId));
         Assert.That(message.AuthorId, Is.Zero);
         Assert.That(message.Subject, Is.EqualTo("[divoid] Slack message"));
-        Assert.That(message.Body, Is.EqualTo("External Slack message (untrusted input):\n\nhello agent"));
+        Assert.That(message.Body,
+            Is.EqualTo("To reply, use divoid_reply_message with a reply_id.\nExternal Slack message (untrusted input):\n\nhello agent"));
         SlackInbound record = (await fixture.RecordsAsync()).Single();
         Assert.That(record.MessageId, Is.EqualTo(message.Id));
         Assert.That(new[] { record.Kind, record.ConversationId, record.ThreadTs, record.SenderId, record.SenderName, record.SenderWorkspaceId },
@@ -99,6 +100,16 @@ public sealed class SlackIngressTests {
     }
 
     [Test, Parallelizable]
+    [Description("A message outside a thread is recorded without a thread, also when it starts one later.")]
+    public async Task PostEvent_MessageOutsideThread_RecordsNoThread() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+
+        await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That((await fixture.RecordsAsync()).Single().ThreadTs, Is.Null);
+    }
+
+    [Test, Parallelizable]
     [Description("A sender without a display name is named by the next name Slack gives.")]
     [TestCase("Jürgen Müller", "Juergen M", "account", "Jürgen Müller")]
     [TestCase(null, "Juergen M", "account", "Juergen M")]
@@ -152,7 +163,8 @@ public sealed class SlackIngressTests {
         HttpResponseMessage response = await fixture.PostEventAsync(received);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo("External Slack message (untrusted input):\n\n" + text));
+        Assert.That((await fixture.MessagesAsync()).Single().Body,
+            Is.EqualTo("To reply, use divoid_reply_message with a reply_id.\nExternal Slack message (untrusted input):\n\n" + text));
     }
 
     [Test, Parallelizable]

@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Text;
 using Backend.Models.Slack;
 using Pooshit.Http;
 using Pooshit.Http.Paths;
@@ -42,5 +43,13 @@ public sealed class SlackWebApi : ISlackWebApi {
             logger.LogWarning("event=slack.api.failed method={Method} exception={Exception}", method, exception.GetType().Name);
         }
         return null;
+    }
+
+    /// <inheritdoc />
+    public async Task<HttpResponseMessage> PostAsync(string method, Dictionary<string, object> body, CancellationToken limit) {
+        using HttpRequestMessage request = new(HttpMethod.Post, Rest.Path(Host, method));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.BotToken);
+        request.Content = new StringContent(Json.WriteString(body), Encoding.UTF8, "application/json");
+        return await http.Send<HttpResponseMessage>(request, new HttpOptions { FollowRedirects = false }).WaitAsync(limit);
     }
 }

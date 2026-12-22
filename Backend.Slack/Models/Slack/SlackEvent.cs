@@ -12,6 +12,10 @@ public sealed class SlackEvent {
     /// <summary>The conversation identifier.</summary>
     public string Channel { get; set; }
 
+    /// <summary>The kind of the conversation, absent on a mention.</summary>
+    [DataMember(Name = "channel_type")]
+    public string ChannelType { get; set; }
+
     /// <summary>The acting user.</summary>
     public string User { get; set; }
 
