@@ -8,7 +8,7 @@ namespace Backend.tests.Tests;
 /// <summary>When people from outside the company reach the inbox.</summary>
 [TestFixture, Parallelizable]
 public sealed class SlackOriginTests {
-    const string Outsider = "External Slack message from outside the company (untrusted input):\n\nhello agent";
+    const string Outsider = "To reply, use divoid_reply_message with a reply_id.\nExternal Slack message from outside the company (untrusted input):\n\nhello agent";
 
     [Test, Parallelizable]
     [Description("Listing the channel takes effect at once and the message names its sender as a partner.")]
@@ -35,7 +35,8 @@ public sealed class SlackOriginTests {
         HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(), shared: true);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo("External Slack message (untrusted input):\n\nhello agent"));
+        Assert.That((await fixture.MessagesAsync()).Single().Body,
+            Is.EqualTo("To reply, use divoid_reply_message with a reply_id.\nExternal Slack message (untrusted input):\n\nhello agent"));
     }
 
     [Test, Parallelizable]

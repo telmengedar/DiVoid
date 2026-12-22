@@ -32,7 +32,7 @@ public sealed class SlackModuleTests {
         string key = await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read", "write");
 
         long tables = (long)(await database.EntityManager.DBClient.ScalarAsync(
-            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'slackinbound'"))!;
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('slackinbound', 'slackdelivery')"))!;
         HttpResponseMessage list = await fixture.GetAsync(Rest.PathQuery(
             new QueryParameters(new QueryParameter("messageId", "1")), TestSetup.BaseUrl, "api/slack/inbox-messages"), key);
         HttpResponseMessage activity = await fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, "api/messages", 1L, "slack", "activity"), key);
@@ -47,14 +47,14 @@ public sealed class SlackModuleTests {
     }
 
     [Test, Parallelizable]
-    [Description("An enabled module creates its table through the core schema step.")]
+    [Description("An enabled module creates its tables through the core schema step.")]
     public async Task CreateSchemaAsync_SlackEnabled_CreatesTheTable() {
         using DatabaseFixture database = new([new SlackModule()], new Dictionary<string, string?> { ["Slack:Enabled"] = "true" });
 
         long tables = (long)(await database.EntityManager.DBClient.ScalarAsync(
-            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'slackinbound'"))!;
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('slackinbound', 'slackdelivery')"))!;
 
-        Assert.That(tables, Is.EqualTo(1));
+        Assert.That(tables, Is.EqualTo(2));
     }
 
     [Test, Parallelizable, Category("Unit")]
