@@ -217,14 +217,16 @@ public static class TeamsExtensions {
             await context.ForbidAsync(DiVoidBearer.SchemeName);
             return Results.Empty;
         }
-        TeamsMessageService service = context.RequestServices.GetRequiredService<TeamsMessageService>();
-        await service.AuthorizeSendAsync(context.User.GetDivoidUserId());
+        ITeamsSendService sends = context.RequestServices.GetRequiredService<ITeamsSendService>();
+        await sends.AuthorizeSendAsync(context.User.GetDivoidUserId());
         try {
             byte[] data = await ReadBody(context);
             if (data == null)
                 throw new ArgumentException("Body exceeds the request limit.");
             TeamsSendRequest request = Json.Read<TeamsSendRequest>(new UTF8Encoding(false, true).GetString(data));
-            return Results.Ok(await service.SendAsync(context.User.GetDivoidUserId(), request, context.RequestAborted));
+            return Results.Ok(request?.Format == "file"
+                ? await context.RequestServices.GetRequiredService<ITeamsFileTransferService>().SendFileAsync(context.User.GetDivoidUserId(), request, context.RequestAborted)
+                : await sends.SendAsync(context.User.GetDivoidUserId(), request, context.RequestAborted));
         } catch (Exception exception) when (exception is JsonException or FormatException or ArgumentException) {
             throw new Backend.Errors.Exceptions.MessageReplyException(System.Net.HttpStatusCode.BadRequest, "invalid-body", "The Teams send body is invalid.");
         }
@@ -302,12 +304,12 @@ public static class TeamsExtensions {
         } catch (Exception exception) when (exception is JsonException or FormatException or ArgumentException or InvalidOperationException) {
             activity.Properties["divoidUninterpreted"] = true;
         }
-        TeamsMessageService service = context.RequestServices.GetRequiredService<TeamsMessageService>();
+        ITeamsIngestService ingest = context.RequestServices.GetRequiredService<ITeamsIngestService>();
         if (typeName == "invoke" && fields.GetValueOrDefault("name") as string == "fileConsent/invoke")
-            return Results.StatusCode(await service.ReceiveFileConsentAsync(activity, body, context.RequestAborted));
+            return Results.StatusCode(await context.RequestServices.GetRequiredService<ITeamsFileTransferService>().ReceiveFileConsentAsync(activity, body, context.RequestAborted));
         if (activity is ConversationUpdateActivity lifecycle) {
             if (!string.IsNullOrWhiteSpace(activity.Recipient?.Id)) {
-                await service.ObserveLifecycleAsync(lifecycle, context.RequestAborted, body);
+                await ingest.ObserveLifecycleAsync(lifecycle, context.RequestAborted, body);
                 return Results.Ok();
             }
         }
@@ -315,9 +317,9 @@ public static class TeamsExtensions {
             !string.IsNullOrWhiteSpace(activity.Id) && !string.IsNullOrWhiteSpace(activity.Conversation?.Id) &&
             !string.IsNullOrWhiteSpace(activity.From?.Id) && !string.IsNullOrWhiteSpace(activity.Recipient?.Id) &&
             activity.From.Id != activity.Recipient.Id && activity.From.BotId != context.RequestServices.GetRequiredService<TeamsRoutingOptions>().BotAppId)
-            await service.ReceiveAsync(message, context.RequestAborted, body);
+            await ingest.ReceiveAsync(message, context.RequestAborted, body);
         else
-            await service.ObserveActivityAsync(activity, body, activity.Type == "invoke" ? 501 : 200, context.RequestAborted);
+            await ingest.ObserveActivityAsync(activity, body, activity.Type == "invoke" ? 501 : 200, context.RequestAborted);
         return Results.StatusCode(activity.Type == "invoke" ? StatusCodes.Status501NotImplemented : StatusCodes.Status200OK);
     }
 }

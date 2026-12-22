@@ -38,20 +38,20 @@ public static class TeamsApprovalExtensions {
         string id = context.Request.RouteValues["approvalId"] as string;
         if (operation != "register" && (!Guid.TryParseExact(id, "D", out Guid parsed) || parsed.ToString("D") != id))
             throw TeamsApprovalCodec.Error(HttpStatusCode.NotFound, "approval_not_found");
-        TeamsMessageService teams = context.RequestServices.GetRequiredService<TeamsMessageService>();
+        ITeamsApprovalService approvals = context.RequestServices.GetRequiredService<ITeamsApprovalService>();
         object result;
         if (operation == "register")
-            result = await teams.RegisterApproval(await ReadBody(context, 24 * 1024), context.RequestAborted);
+            result = await approvals.RegisterApproval(await ReadBody(context, 24 * 1024), context.RequestAborted);
         else if (operation == "dispatch") {
             if ((await ReadBody(context, 24 * 1024)).Length != 0)
                 throw TeamsApprovalCodec.Error(HttpStatusCode.BadRequest, "invalid-body");
-            result = await teams.DispatchApproval(id, context.RequestAborted);
+            result = await approvals.DispatchApproval(id, context.RequestAborted);
         } else if (operation == "status")
-            result = await teams.ApprovalStatus(id);
+            result = await approvals.ApprovalStatus(id);
         else if (operation == "proof")
-            result = await teams.ApprovalProof(id, context.Request.RouteValues["decisionRef"] as string);
+            result = await approvals.ApprovalProof(id, context.Request.RouteValues["decisionRef"] as string);
         else
-            result = await teams.GetApproval(id);
+            result = await approvals.GetApproval(id);
         return Results.Text(Json.WriteString(result), "application/json", Encoding.UTF8);
     }
 

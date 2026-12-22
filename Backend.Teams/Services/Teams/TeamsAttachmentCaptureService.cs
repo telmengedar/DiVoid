@@ -4,14 +4,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Backend.Models.Messages;
-using Backend.Models.Users;
 using Backend.Services.Transactions;
+using Backend.Services.Users;
 using Microsoft.Extensions.DependencyInjection;
 using Pooshit.Http;
 using Pooshit.Json;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
-using Pooshit.Ocelot.Tokens;
 
 namespace Backend.Services.Teams;
 
@@ -23,9 +22,11 @@ namespace Backend.Services.Teams;
 /// <param name="personalSources">The qualified personal-file HTTP service.</param>
 /// <param name="logger">The bounded capture event logger.</param>
 /// <param name="fileTokens">The isolated federated file-token provider.</param>
+/// <param name="users">The core user checks.</param>
 public sealed class TeamsAttachmentCaptureService(IEntityManager database, UnitOfWorkRunner units, TeamsRoutingOptions options,
     [FromKeyedServices("TeamsAttachmentInline")] IHttpService inlineSources,
-    [FromKeyedServices("TeamsAttachmentFile")] IHttpService personalSources, TeamsFileTokenService fileTokens, ILogger<TeamsAttachmentCaptureService> logger) {
+    [FromKeyedServices("TeamsAttachmentFile")] IHttpService personalSources, TeamsFileTokenService fileTokens, ILogger<TeamsAttachmentCaptureService> logger,
+    IUserService users) {
     /// <summary>The initial local per-file byte bound.</summary>
     public const long MaxBytes = 100_000_000;
 
@@ -119,7 +120,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, UnitO
             Guid.TryParse(parent.TenantId, out Guid tenant) && tenant != Guid.Empty &&
             (options.AllowedTenantIds.Count == 0 || options.AllowedTenantIds.Contains(tenant)) &&
             (!parent.ExpiresAt.HasValue || parent.ExpiresAt > Now) &&
-            await database.Load<User>(DB.Count()).Where(user => user.Id == parent.RecipientId && user.Enabled).ExecuteScalarAsync<long>(transaction) == 1;
+            await users.IsEnabled(parent.RecipientId, transaction);
     }
 
     /// <summary>Reconciles one bounded retained-observation batch without fabricating historical content.</summary>

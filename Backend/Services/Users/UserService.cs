@@ -49,6 +49,10 @@ public class UserService : IUserService {
     }
 
     /// <inheritdoc />
+    public async Task<bool> IsEnabled(long userId, Transaction transaction = null) =>
+        await database.Load<User>(DB.Count()).Where(u => u.Id == userId && u.Enabled).ExecuteScalarAsync<long>(transaction) == 1;
+
+    /// <inheritdoc />
     public async Task<UserDetails> GetUserById(long userId) {
         UserMapper mapper = new();
         UserDetails user = await mapper.EntityFromOperation(mapper.CreateOperation(database).Where(u => u.Id == userId));
