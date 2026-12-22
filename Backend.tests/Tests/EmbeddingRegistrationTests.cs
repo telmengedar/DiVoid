@@ -57,31 +57,77 @@ public class EmbeddingRegistrationTests {
 
 
     [Test, Parallelizable]
-    [Description("PostgresFunction keeps the GCP deployment on the embedding() SQL function.")]
-    [TestCase("PostgresFunction")]
-    [TestCase("postgresfunction")]
-    public void AddEmbedding_PostgresFunction_RegistersFunctionProducer(string producer) {
-        using ServiceProvider provider = Provider(Configuration("PostgreSQL", producer));
-
-        IEmbeddingProducer registered = provider.GetRequiredService<IEmbeddingProducer>();
-
-        Assert.Multiple(() => {
-            Assert.That(registered, Is.TypeOf<PostgresFunctionEmbeddingProducer>());
-            Assert.That(registered.Model, Is.EqualTo("gemini-embedding-001"));
-        });
-    }
-
-
-    [Test, Parallelizable]
-    [Description("A producer name nothing claims refuses startup and names the value without listing accepted values.")]
+    [Description("A producer name nothing claims refuses when the capability resolves and names the value without listing accepted values.")]
     public void AddEmbedding_ProducerNamedButUnclaimed_ThrowsNamingValue() {
-        InvalidOperationException? exception = Assert.Throws<InvalidOperationException>(() => Provider(Configuration("PostgreSQL", "Ollama")));
+        using ServiceProvider provider = Provider(Configuration("PostgreSQL", "Ollama"));
+
+        InvalidOperationException? exception = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IEmbeddingCapability>());
 
         Assert.Multiple(() => {
             Assert.That(exception, Is.Not.Null);
             Assert.That(exception!.Message, Does.Contain("Ollama"));
             Assert.That(exception.Message, Does.Not.Contain("Local"));
             Assert.That(exception.Message, Does.Not.Contain("PostgresFunction"));
+        });
+    }
+
+
+    [Test, Parallelizable]
+    [Description("The core claims no producer name but Local, so PostgresFunction without a module that supplies it refuses and names the value.")]
+    public void AddEmbedding_PostgresFunctionWithoutModule_ThrowsNamingValue() {
+        using ServiceProvider provider = Provider(Configuration("PostgreSQL", "PostgresFunction"));
+
+        InvalidOperationException? exception = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IEmbeddingCapability>());
+
+        Assert.That(exception!.Message, Does.Contain("PostgresFunction"));
+    }
+
+
+    [Test, Parallelizable]
+    [Description("Two producers on a vector database refuse when the capability resolves and name both.")]
+    public void AddEmbedding_TwoProducersRegistered_ThrowsNamingBoth() {
+        using ServiceProvider provider = new ServiceCollection().AddLogging()
+            .AddSingleton<IEmbeddingProducer, RecordingEmbeddingProducer>()
+            .AddSingleton<IEmbeddingProducer, StubFunctionEmbeddingProducer>()
+            .AddEmbedding(Configuration("PostgreSQL", "Recording")).BuildServiceProvider();
+
+        InvalidOperationException? exception = Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IEmbeddingCapability>());
+
+        Assert.Multiple(() => {
+            Assert.That(exception!.Message, Does.Contain(nameof(RecordingEmbeddingProducer)));
+            Assert.That(exception.Message, Does.Contain(nameof(StubFunctionEmbeddingProducer)));
+        });
+    }
+
+
+    [Test, Parallelizable]
+    [Description("A producer a module registered is the active one on a vector database.")]
+    public void AddEmbedding_ModuleProducerClaimed_ExposesItAsActiveProducer() {
+        RecordingEmbeddingProducer registered = new();
+        using ServiceProvider provider = new ServiceCollection().AddLogging().AddSingleton<IEmbeddingProducer>(registered)
+            .AddEmbedding(Configuration("PostgreSQL", "Recording")).BuildServiceProvider();
+
+        IEmbeddingCapability capability = provider.GetRequiredService<IEmbeddingCapability>();
+
+        Assert.Multiple(() => {
+            Assert.That(capability.IsEnabled, Is.True);
+            Assert.That(capability.Producer, Is.SameAs(registered));
+        });
+    }
+
+
+    [Test, Parallelizable]
+    [Description("A producer registered on SQLite stays unexposed, so the capability stays disabled without a producer.")]
+    public void AddEmbedding_SqliteWithRegisteredProducer_ExposesNoProducer() {
+        using ServiceProvider provider = new ServiceCollection().AddLogging().AddSingleton<IEmbeddingProducer, RecordingEmbeddingProducer>()
+            .AddEmbedding(Configuration("Sqlite", "Recording")).BuildServiceProvider();
+
+        Assert.That(provider.GetServices<IEmbeddingProducer>(), Is.Not.Empty, "the producer must be registered, otherwise the capability shows nothing");
+        IEmbeddingCapability capability = provider.GetRequiredService<IEmbeddingCapability>();
+
+        Assert.Multiple(() => {
+            Assert.That(capability.IsEnabled, Is.False);
+            Assert.That(capability.Producer, Is.Null);
         });
     }
 

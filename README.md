@@ -34,6 +34,7 @@ A failing test or an empty unit selection fails the build. Run the same selectio
 ```sh
 dotnet test Backend.tests/Backend.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Teams.tests/Backend.Teams.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
+dotnet test Backend.Embeddings.PostgresFunction.tests/Backend.Embeddings.PostgresFunction.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 ```
 
 Run affected integration tests manually before review, including HTTP/Startup and SQLite coverage;
