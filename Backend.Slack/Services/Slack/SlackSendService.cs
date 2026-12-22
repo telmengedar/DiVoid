@@ -58,8 +58,14 @@ public sealed class SlackSendService : ISlackSendService {
             BodyHash = SlackPayload.Fingerprint(request, target),
             ConversationId = target.ConversationId
         };
-        if (target.UserId != null && await delivery.FindAsync(callerId, 0, send.SendId) == null)
-            send.ConversationId = await OpenAsync(target.UserId, cancellationToken);
+        if (target.UserId != null && await delivery.FindAsync(callerId, 0, send.SendId) == null) {
+            try {
+                send.ConversationId = await OpenAsync(target.UserId, cancellationToken);
+            } catch (SlackSendException) {
+                if (await delivery.FindAsync(callerId, 0, send.SendId) == null)
+                    throw;
+            }
+        }
         return Receipt(await delivery.SendAsync(send, text, transaction => AuthorizeAsync(callerId, transaction), cancellationToken));
     }
 
@@ -83,11 +89,15 @@ public sealed class SlackSendService : ISlackSendService {
 
     async Task<string> OpenAsync(string userId, CancellationToken cancellationToken) {
         SlackConversationResponse answer = null;
+        HttpStatusCode? status = null;
+        int? retryAfter = null;
         try {
             using CancellationTokenSource timeout = new(OpeningLimit, clock);
             using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
             using HttpResponseMessage response = await api.PostAsync("conversations.open",
                 new Dictionary<string, object> { ["users"] = userId }, limit.Token);
+            status = response.StatusCode;
+            retryAfter = (int?)response.Headers.RetryAfter?.Delta?.TotalSeconds;
             if (response.IsSuccessStatusCode)
                 answer = Json.Read<SlackConversationResponse>(await response.Content.ReadAsStringAsync(limit.Token));
         } catch (Exception exception) {
@@ -95,9 +105,15 @@ public sealed class SlackSendService : ISlackSendService {
         }
         if (answer is { Ok: true } && !string.IsNullOrEmpty(answer.Channel?.Id))
             return answer.Channel.Id;
-        logger.LogWarning("event=slack.open.refused error={Error}", answer?.Error);
+        logger.LogWarning("event=slack.open.refused status={Status} error={Error}", (int?)status, answer?.Error);
+        if (status == HttpStatusCode.TooManyRequests)
+            throw new SlackSendException(HttpStatusCode.TooManyRequests, "send_rate_limited",
+                "Slack is rate limiting; this request sent nothing. Repeat it with the same sendId later.") {
+                SlackCode = "ratelimited",
+                RetryAfter = retryAfter
+            };
         throw new SlackSendException(HttpStatusCode.BadGateway, "send_unavailable",
-            "Slack did not open the conversation; nothing was sent. The same sendId may be used again.") { SlackCode = answer?.Error };
+            "Slack did not open the conversation; this request sent nothing. Repeat it with the same sendId.") { SlackCode = answer?.Error };
     }
 
     static MessageReplyException Invalid(string text) => new(HttpStatusCode.BadRequest, "invalid-body", text);

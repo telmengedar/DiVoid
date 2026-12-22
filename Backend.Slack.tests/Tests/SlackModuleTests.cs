@@ -68,17 +68,20 @@ public sealed class SlackModuleTests {
     [TestCase("Slack:AllowedSenderIds", "2")]
     [TestCase("Slack:AllowedSenderIds:0", "nobody")]
     [TestCase("Slack:AllowedSenderIds:0", "0")]
+    [TestCase("Slack:AllowedSenderIds:1", "2")]
     public void ConfigureServices_UnusableSetting_NamesIt(string key, string? value) {
         Dictionary<string, string?> settings = new() {
             ["Slack:Enabled"] = "true", ["Auth:Enabled"] = "true",
             ["Slack:SigningSecret"] = SlackFixture.Secret, ["Slack:BotToken"] = SlackFixture.BotToken
         };
         settings[key] = value;
+        if (key.EndsWith(":1"))
+            settings["Slack:AllowedSenderIds:0"] = value;
 
         InvalidOperationException? refused = Assert.Throws<InvalidOperationException>(() => new SlackModule()
             .ConfigureServices(new ServiceCollection(), new ConfigurationBuilder().AddInMemoryCollection(settings).Build()));
 
-        Assert.That(refused!.Message, Does.Contain(key.Replace(":0", "")));
+        Assert.That(refused!.Message, Does.Contain(key.Replace(":0", "").Replace(":1", "")));
     }
 
     [Test, Parallelizable, Category("Unit")]

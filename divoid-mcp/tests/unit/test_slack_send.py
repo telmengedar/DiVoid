@@ -69,10 +69,57 @@ async def test_unusable_send_id_never_requests(server, tool, send_id):
     assert not respx.calls
 
 
+@pytest.mark.parametrize("code", [
+    "invalid-body", "mention-mismatch", "send_forbidden", "send_not_found", "send_conflict",
+    "send_in_progress", "send_outcome_unknown", "send_failed", "send_rate_limited",
+    "send_unavailable",
+])
 @respx.mock
-async def test_refusal_carries_slack_details(server):
+async def test_refusal_is_reported_under_the_server_code(server, code):
+    respx.post(_SENDS).mock(return_value=httpx.Response(409, json={"code": code, "text": "no"}))
+
+    result = await call(server, "divoid_slack_send",
+                        {"send_id": _ID, "target": {"conversationId": "C1"}, "body": "news"})
+
+    assert result["content"][0]["text"].startswith(f"{code}: ")
+
+
+@respx.mock
+async def test_unopened_conversation_asks_for_no_receipt(server):
+    respx.post(_SENDS).mock(return_value=httpx.Response(502, json={
+        "code": "send_unavailable", "text": "Repeat it with the same sendId.",
+    }))
+
+    result = await call(server, "divoid_slack_send",
+                        {"send_id": _ID, "target": {"userId": "U1"}, "body": "news"})
+
+    message = result["content"][0]["text"]
+    assert message.startswith("send_unavailable: ")
+    assert "same sendId" in message
+    assert "receipt" not in message
+    assert "do not retry" not in message
+
+
+@respx.mock
+async def test_missing_receipt_is_explained_as_a_send(server):
+    respx.get(f"{_SENDS}/{_ID}").mock(return_value=httpx.Response(404, json={
+        "code": "send_not_found", "text": "No receipt exists.",
+    }))
+
+    result = await call(server, "divoid_get_slack_send", {"send_id": _ID})
+
+    message = result["content"][0]["text"]
+    assert message.startswith("send_not_found: ")
+    assert "node" not in message
+    assert "same send_id" in message
+    assert result["http_status"] == 404
+
+
+@pytest.mark.parametrize("upstream,kept", [("ratelimited", "ratelimited"), ("x" * 129, None)])
+@respx.mock
+async def test_refusal_carries_slack_details(server, upstream, kept):
     respx.post(_SENDS).mock(return_value=httpx.Response(429, json={
-        "code": "send_rate_limited", "text": "wait", "slackCode": "ratelimited", "retryAfter": 30,
+        "code": "send_rate_limited", "text": "wait", "slackCode": upstream, "retryAfter": 30,
     }))
 
     result = await call(server, "divoid_slack_send",
@@ -80,8 +127,8 @@ async def test_refusal_carries_slack_details(server):
 
     assert result["isError"]
     assert "send_rate_limited" in str(result["content"])
-    assert (result["http_status"], result["slackCode"], result["retryAfter"]) == (
-        429, "ratelimited", 30)
+    assert (result["http_status"], result.get("slackCode"), result["retryAfter"]) == (
+        429, kept, 30)
 
 
 @respx.mock

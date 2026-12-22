@@ -46,6 +46,9 @@ async def _execute(send_id: str, config: DivoidConfig,
         fields = response.json()
         if fields.get("code") in _CODES:
             code = fields["code"]
+        if code == "send_not_found":
+            message = (f"{context}: no send is recorded under this send_id. Sending the saved "
+                       "request with divoid_slack_send under the same send_id is safe.")
         upstream = fields.get("slackCode")
         if isinstance(upstream, str) and 0 < len(upstream) <= 128 \
                 and all(c.isascii() and (c.isalnum() or c in "_.-") for c in upstream):
@@ -58,7 +61,7 @@ async def _execute(send_id: str, config: DivoidConfig,
             message += f" Refused part of the text: {refused} Rewrite it and send again."
     except (ValueError, TypeError, AttributeError):
         pass
-    if body is not None and response.status >= 500:
+    if body is not None and response.status >= 500 and code != "send_unavailable":
         message += " Inspect the saved receipt; do not retry automatically or change the send_id."
     return {"isError": True, "content": make_error_content(code, message),
             "http_status": response.status, **selected}

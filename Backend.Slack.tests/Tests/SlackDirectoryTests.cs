@@ -1,5 +1,7 @@
 using System.Net;
 using Backend.tests.Fixtures;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
 
@@ -70,7 +72,10 @@ public sealed class SlackDirectoryTests {
             new Dictionary<string, object> { ["id"] = "U0GONE", ["deleted"] = true, ["is_bot"] = false },
             new Dictionary<string, object> { ["id"] = "U0APPBOT", ["is_bot"] = true },
             new Dictionary<string, object> { ["id"] = "USLACKBOT", ["is_bot"] = false },
-            new Dictionary<string, object> { ["id"] = "U0GUEST", ["name"] = "gus", ["is_restricted"] = true });
+            new Dictionary<string, object> {
+                ["id"] = "U0GUEST", ["name"] = "gus", ["is_restricted"] = true,
+                ["profile"] = new Dictionary<string, object> { ["real_name"] = "Gus Guest" }
+            });
 
         HttpResponseMessage response = await fixture.GetAsync(People(), await Key(fixture));
 
@@ -79,26 +84,90 @@ public sealed class SlackDirectoryTests {
         Assert.That(items.Select(item => item["userId"]), Is.EqualTo(new[] { "U0ADA", "U0GUEST" }));
         Assert.That(new[] { items[0]["name"], items[0]["displayName"], items[0]["realName"] },
             Is.EqualTo(new object[] { "ada", "Ada", "Ada Member" }));
+        Assert.That(items[1].GetValueOrDefault("realName"), Is.EqualTo("Gus Guest"));
     }
 
     [Test, Parallelizable]
     [Description("Slack's cursor is handed out as it is and passed back unharmed, and the page size is capped.")]
-    [TestCase("api/slack/targets", "users.conversations", "channels")]
-    [TestCase("api/slack/people", "users.list", "members")]
-    public async Task GetTargets_CursorAndCount_ArePassedThrough(string route, string method, string field) {
+    [TestCase("api/slack/targets", "users.conversations", "channels", "1000", "500")]
+    [TestCase("api/slack/people", "users.list", "members", "1000", "500")]
+    [TestCase("api/slack/people", "users.list", "members", "0", "50")]
+    public async Task GetTargets_CursorAndCount_ArePassedThrough(string route, string method, string field, string count, string limit) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
         const string cursor = "dXNl+cjp/U0&x=";
         Lists(fixture, method, field, cursor);
         string key = await Key(fixture);
 
         HttpResponseMessage response = await fixture.GetAsync(Rest.PathQuery(
-            new QueryParameters(new QueryParameter("count", "1000"), new QueryParameter("continue", cursor)),
+            new QueryParameters(new QueryParameter("count", count),new QueryParameter("continue", cursor)),
             TestSetup.BaseUrl, route), key);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
         Assert.That((await Read(response))["continue"], Is.EqualTo(cursor));
         Dictionary<string, string> query = Query(fixture, method);
-        Assert.That(new[] { query["cursor"], query["limit"] }, Is.EqualTo(new[] { cursor, "500" }));
+        Assert.That(new[] { query["cursor"], query["limit"] }, Is.EqualTo(new[] { cursor, limit }));
+    }
+
+    [Test, Parallelizable]
+    [Description("A rate limited list hands Slack's waiting time to the caller.")]
+    [TestCase("api/slack/targets", "users.conversations")]
+    [TestCase("api/slack/people", "users.list")]
+    public async Task GetTargets_RateLimited_Returns429WithRetryAfter(string route, string method) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        fixture.Slack.Overrides[method] = _ => {
+            HttpResponseMessage limited = new(HttpStatusCode.TooManyRequests);
+            limited.Headers.Add("Retry-After", "30");
+            return Task.FromResult(limited);
+        };
+
+        HttpResponseMessage response = await fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, route), await Key(fixture));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests), await response.Content.ReadAsStringAsync());
+        Dictionary<string, object> error = await Read(response);
+        Assert.That(new[] { error["code"], error.GetValueOrDefault("slackCode"), error.GetValueOrDefault("retryAfter") },
+            Is.EqualTo(new object[] { "slack_rate_limited", "ratelimited", 30L }));
+    }
+
+    [Test, Parallelizable]
+    [Description("A list call Slack gives no answer to is an error, not an empty list.")]
+    [TestCase("api/slack/targets", "users.conversations")]
+    [TestCase("api/slack/people", "users.list")]
+    public async Task GetTargets_ConnectionLost_Returns502(string route, string method) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        fixture.Slack.Overrides[method] = _ => throw new HttpRequestException("connection lost");
+
+        HttpResponseMessage response = await fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, route), await Key(fixture));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadGateway), await response.Content.ReadAsStringAsync());
+        Assert.That((await Read(response))["code"], Is.EqualTo("slack_unavailable"));
+    }
+
+    [Test, Parallelizable]
+    [Description("A list call is given up after five seconds.")]
+    [TestCase("api/slack/targets", "users.conversations")]
+    [TestCase("api/slack/people", "users.list")]
+    public async Task GetTargets_SlackStaysSilent_Returns502AfterTheLimit(string route, string method) {
+        SlackDeadlineClock clock = new();
+        using SlackFixture fixture = await SlackFixture.CreateAsync(configureServices: services => {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(clock);
+        });
+        string key = await Key(fixture);
+        TaskCompletionSource arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<HttpResponseMessage> silence = new();
+        fixture.Slack.Overrides[method] = _ => {
+            arrived.TrySetResult();
+            return silence.Task;
+        };
+
+        Task<HttpResponseMessage> pending = fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, route), key);
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.That(clock.Fire(TimeSpan.FromSeconds(5)), Is.EqualTo(1));
+        HttpResponseMessage response = await pending.WaitAsync(TimeSpan.FromSeconds(10));
+        silence.TrySetCanceled();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadGateway), await response.Content.ReadAsStringAsync());
+        Assert.That((await Read(response))["code"], Is.EqualTo("slack_unavailable"));
     }
 
     [Test, Parallelizable]

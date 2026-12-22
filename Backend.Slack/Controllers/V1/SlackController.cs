@@ -35,6 +35,7 @@ public sealed class SlackController(ISlackInboxService inbox, ISlackSendService 
     [ProducesResponseType(400, Type = typeof(ErrorResponse))]
     [ProducesResponseType(401, Type = typeof(ErrorResponse))]
     [ProducesResponseType(403, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(429, Type = typeof(ErrorResponse))]
     [ProducesResponseType(500, Type = typeof(ErrorResponse))]
     [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public Task<SlackTargetPage> Targets([FromQuery] int? count, [FromQuery(Name = "continue")] string cursor, CancellationToken ct) =>
@@ -50,6 +51,7 @@ public sealed class SlackController(ISlackInboxService inbox, ISlackSendService 
     [ProducesResponseType(400, Type = typeof(ErrorResponse))]
     [ProducesResponseType(401, Type = typeof(ErrorResponse))]
     [ProducesResponseType(403, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(429, Type = typeof(ErrorResponse))]
     [ProducesResponseType(500, Type = typeof(ErrorResponse))]
     [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public Task<SlackPersonPage> People([FromQuery] int? count, [FromQuery(Name = "continue")] string cursor, CancellationToken ct) =>

@@ -8,7 +8,8 @@ namespace Backend.Services.Slack;
 /// <inheritdoc />
 /// <param name="sends">The sender check.</param>
 /// <param name="api">The Web API.</param>
-public sealed class SlackDirectoryService(ISlackSendService sends, ISlackWebApi api) : ISlackDirectoryService {
+/// <param name="clock">The source of the list time limit.</param>
+public sealed class SlackDirectoryService(ISlackSendService sends, ISlackWebApi api, TimeProvider clock) : ISlackDirectoryService {
     const int DefaultCount = 50;
     const int MaximumCount = 500;
     static readonly TimeSpan LookupLimit = TimeSpan.FromSeconds(5);
@@ -56,9 +57,14 @@ public sealed class SlackDirectoryService(ISlackSendService sends, ISlackWebApi 
         };
         if (!string.IsNullOrEmpty(cursor))
             parameters.Add(new QueryParameter("cursor", cursor));
-        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(LookupLimit);
-        T answer = await api.GetAsync<T>(method, new QueryParameters(parameters.ToArray()), limit.Token);
+        using CancellationTokenSource timeout = new(LookupLimit, clock);
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        SlackSendException limited = null;
+        T answer = await api.GetAsync<T>(method, new QueryParameters(parameters.ToArray()), limit.Token,
+            retryAfter => limited = new SlackSendException(HttpStatusCode.TooManyRequests, "slack_rate_limited",
+                "Slack is rate limiting the list; ask again later.") { SlackCode = "ratelimited", RetryAfter = retryAfter });
+        if (limited != null)
+            throw limited;
         return answer is { Ok: true }
             ? answer
             : throw new SlackSendException(HttpStatusCode.BadGateway, "slack_unavailable", "Slack did not answer the list.") { SlackCode = answer?.Error };

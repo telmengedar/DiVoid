@@ -68,18 +68,20 @@ public sealed class SlackSendTests {
 
     [Test, Parallelizable]
     [Description("A message to a person opens the direct conversation with exactly that person and is posted there.")]
-    public async Task PostMessage_ToPerson_PostsIntoTheOpenedConversation() {
+    [TestCase(SlackFixture.Member)]
+    [TestCase("W0GRID")]
+    public async Task PostMessage_ToPerson_PostsIntoTheOpenedConversation(string userId) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        Dictionary<string, object> payload = Payload(ToPerson(), "<at>Ada</at> news");
+        Dictionary<string, object> payload = Payload(ToPerson(userId), "<at>Ada</at> news");
         payload["mentions"] = Mentions(SlackFixture.Member);
 
         HttpResponseMessage response = await Send(fixture, await Key(fixture), payload);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
-        Assert.That(Json.Read<Dictionary<string, object>>(fixture.Slack.Openings.Single())["users"], Is.EqualTo(SlackFixture.Member));
+        Assert.That(Json.Read<Dictionary<string, object>>(fixture.Slack.Openings.Single())["users"], Is.EqualTo(userId));
         Assert.That(new[] { Posted(fixture)["channel"], Posted(fixture)["text"] },
-            Is.EqualTo(new object[] { "D" + SlackFixture.Member, "<@U0MEMBER> news" }));
-        Assert.That((await Read(response))["conversationId"], Is.EqualTo("D" + SlackFixture.Member));
+            Is.EqualTo(new object[] { "D" + userId, "<@U0MEMBER> news" }));
+        Assert.That((await Read(response))["conversationId"], Is.EqualTo("D" + userId));
     }
 
     [Test, Parallelizable]
@@ -156,7 +158,6 @@ public sealed class SlackSendTests {
     [TestCase(200, """{"ok":true}""", null)]
     [TestCase(200, """{"ok":true,"channel":{}}""", null)]
     [TestCase(200, "not json", null)]
-    [TestCase(429, "", null)]
     [TestCase(500, """{"ok":true,"channel":{"id":"D0NOT"}}""", null)]
     [TestCase(0, "", null)]
     public async Task PostMessage_OpeningConversationFails_LeavesSendIdUsable(int status, string answer, string? code) {
@@ -175,8 +176,67 @@ public sealed class SlackSendTests {
         Assert.That(error.GetValueOrDefault("slackCode"), Is.EqualTo(code));
         Assert.That(await fixture.DeliveriesAsync(), Is.Empty);
         Assert.That(fixture.Slack.Posts, Is.Empty);
+        Assert.That(fixture.Logs.Messages, Does.Contain($"event=slack.open.refused status={(status == 0 ? "(null)" : status)} error={code ?? "(null)"}"));
         fixture.Slack.Overrides.Clear();
         Assert.That((await Send(fixture, key, Payload(ToPerson()))).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(fixture.Slack.Posts, Has.Length.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("A rate limit while opening sends nothing and hands Slack's waiting time to the caller.")]
+    public async Task PostMessage_OpeningConversationRateLimited_Returns429WithRetryAfter() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string key = await Key(fixture);
+        fixture.Slack.Overrides["conversations.open"] = _ => {
+            HttpResponseMessage limited = new(HttpStatusCode.TooManyRequests);
+            limited.Headers.Add("Retry-After", "30");
+            return Task.FromResult(limited);
+        };
+
+        HttpResponseMessage response = await Send(fixture, key, Payload(ToPerson()));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests), await response.Content.ReadAsStringAsync());
+        Dictionary<string, object> error = await Read(response);
+        Assert.That(new[] { error["code"], error.GetValueOrDefault("slackCode"), error.GetValueOrDefault("retryAfter") },
+            Is.EqualTo(new object[] { "send_rate_limited", "ratelimited", 30L }));
+        Assert.That(fixture.Logs.Messages, Does.Contain("event=slack.open.refused status=429 error=(null)"));
+        Assert.That(await fixture.DeliveriesAsync(), Is.Empty);
+        fixture.Slack.Overrides.Clear();
+        Assert.That((await Send(fixture, key, Payload(ToPerson()))).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(fixture.Slack.Posts, Has.Length.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("A failed opening does not deny what another request has meanwhile recorded under the same UUID.")]
+    [TestCase(200, HttpStatusCode.OK, "sent")]
+    [TestCase(500, HttpStatusCode.Conflict, "send_outcome_unknown")]
+    public async Task PostMessage_OpeningFailsAfterAnotherRequestSent_AnswersFromTheRecord(int posted, HttpStatusCode expected, string outcome) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string key = await Key(fixture);
+        TaskCompletionSource arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<HttpResponseMessage> slow = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int openings = 0;
+        fixture.Slack.Overrides["conversations.open"] = _ => {
+            if (Interlocked.Increment(ref openings) > 1)
+                return Task.FromResult(SlackApiHandler.Answer(new Dictionary<string, object> {
+                    ["ok"] = true, ["channel"] = new Dictionary<string, object> { ["id"] = "D0PERSON" }
+                }));
+            arrived.TrySetResult();
+            return slow.Task;
+        };
+        if (posted != 200)
+            fixture.Slack.Overrides["chat.postMessage"] = _ => Task.FromResult(new HttpResponseMessage((HttpStatusCode)posted));
+
+        Task<HttpResponseMessage> overtaken = Send(fixture, key, Payload(ToPerson()));
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Send(fixture, key, Payload(ToPerson()));
+        Assert.That(await fixture.DeliveriesAsync(), Has.Count.EqualTo(1));
+        slow.SetResult(SlackApiHandler.Answer(new Dictionary<string, object> { ["ok"] = false, ["error"] = "internal_error" }));
+        HttpResponseMessage response = await overtaken.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.That(response.StatusCode, Is.EqualTo(expected), await response.Content.ReadAsStringAsync());
+        Dictionary<string, object> answer = await Read(response);
+        Assert.That(answer[expected == HttpStatusCode.OK ? "state" : "code"], Is.EqualTo(outcome));
         Assert.That(fixture.Slack.Posts, Has.Length.EqualTo(1));
     }
 
@@ -394,6 +454,7 @@ public sealed class SlackSendTests {
     [TestCase("target", null)]
     [TestCase("target", "{}")]
     [TestCase("target", """{"conversationId":"C0OPEN","userId":"U0MEMBER"}""")]
+    [TestCase("target", """{"conversationId":"U0MEMBER","userId":"U0PARTNER"}""")]
     [TestCase("target", """{"userId":"U0MEMBER,U0PARTNER"}""")]
     [TestCase("target", """{"userId":"C0OPEN"}""")]
     [TestCase("target", """{"conversationId":"U0MEMBER"}""")]
