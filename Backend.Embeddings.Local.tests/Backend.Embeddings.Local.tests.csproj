@@ -35,6 +35,7 @@
     <Compile Include="..\Backend.tests\Fixtures\NodeSearch.cs" Link="Fixtures\NodeSearch.cs" />
     <Compile Include="..\Backend.tests\Fixtures\PgvectorBareDatabase.cs" Link="Fixtures\PgvectorBareDatabase.cs" />
     <Compile Include="..\Backend.tests\Fixtures\TemporaryDirectory.cs" Link="Fixtures\TemporaryDirectory.cs" />
+    <Compile Include="..\Backend.tests\TestRunDirectory.cs" Link="TestRunDirectory.cs" />
     <Compile Include="..\Backend.tests\TestSetup.cs" Link="TestSetup.cs" />
   </ItemGroup>
 

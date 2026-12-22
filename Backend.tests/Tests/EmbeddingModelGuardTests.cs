@@ -328,5 +328,5 @@ public class EmbeddingModelGuardTests
 
     static void Enable(IServiceCollection services) => services.AddSingleton(Enabled);
 
-    static string TempDatabase() => Path.Combine(Path.GetTempPath(), $"guard-host-{Guid.NewGuid():N}.db3");
+    static string TempDatabase() => TestRunDirectory.DatabasePath($"guard-host-{Guid.NewGuid():N}");
 }

@@ -46,7 +46,7 @@ public static class TestSetup
     public static WebApplicationFactory<TProgram> CreateTestFactory<TProgram>(string? dbSuffix = null, string? databasePath = null, Action<IServiceCollection>? configureServices = null, IReadOnlyDictionary<string, string?>? configuration = null)
         where TProgram : class
     {
-        string dbName = databasePath ?? $"/tmp/divoid_http_test_{dbSuffix ?? Guid.NewGuid().ToString("N")}.db3";
+        string dbName = databasePath ?? TestRunDirectory.DatabasePath($"divoid_http_test_{dbSuffix ?? Guid.NewGuid().ToString("N")}");
         return new WebApplicationFactory<TProgram>().WithWebHostBuilder(builder => {
             builder.ConfigureAppConfiguration((_, config) => {
                 config.AddInMemoryCollection(new Dictionary<string, string?> {

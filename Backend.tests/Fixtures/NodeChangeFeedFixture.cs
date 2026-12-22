@@ -77,7 +77,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
             await pg.Start();
             database = pg.Entities;
         } else {
-            path = Path.Combine(Path.GetTempPath(), "divoid_feed_" + Guid.NewGuid().ToString("N") + ".db3");
+            path = TestRunDirectory.DatabasePath("divoid_feed_" + Guid.NewGuid().ToString("N"));
             connection = new SqliteConnectionStringBuilder {
                 DataSource = path, Cache = sharedCache ? SqliteCacheMode.Shared : SqliteCacheMode.Private, DefaultTimeout = 2
             }.ConnectionString;
