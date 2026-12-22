@@ -76,7 +76,7 @@ public sealed class SlackIngestService : ISlackIngestService {
             ConversationId = received.Channel,
             ThreadTs = received.ThreadTs,
             SenderId = received.User
-        }, received.Text, cancellationToken);
+        }, received.Text, false, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -118,9 +118,9 @@ public sealed class SlackIngestService : ISlackIngestService {
             return Task.FromResult(Drop("not-edited"));
         if (!Addressed(envelope, envelope.EventId, received.Channel, changed.Ts))
             return Task.FromResult(Drop("incomplete"));
-        string content = $"{changed.User} {(deleted ? "deleted" : "edited")} the direct message {changed.Ts} in conversation {received.Channel}." +
-            $"\n\nText before:\n{received.PreviousMessage?.Text}" + (deleted ? "" : $"\n\nText now:\n{changed.Text}");
-        return HearAsync(envelope, request, Occurrence(envelope, received.Channel, changed.ThreadTs, changed.User), content, cancellationToken);
+        string content = $"The direct message {changed.Ts} from {changed.User} in conversation {received.Channel} was {(deleted ? "deleted" : "edited")}." +
+            $"\n\nText before:\n{received.PreviousMessage?.Text}" + (deleted ? FilesBefore(changed) : $"\n\nText now:\n{changed.Text}");
+        return HearAsync(envelope, request, Occurrence(envelope, received.Channel, changed.ThreadTs, changed.User), content, false, cancellationToken);
     }
 
     Task<bool> ReceiveReactionAsync(SlackEnvelope envelope, Dictionary<string, object> request, bool added, CancellationToken cancellationToken) {
@@ -134,7 +134,7 @@ public sealed class SlackIngestService : ISlackIngestService {
             return Task.FromResult(Drop("incomplete"));
         string content = $"{received.User} {(added ? "added" : "removed")} the reaction :{received.Reaction}: {(added ? "to" : "from")} " +
             $"the bot's message {item.Ts} in conversation {item.Channel}.";
-        return HearAsync(envelope, request, Occurrence(envelope, item.Channel, null, received.User), content, cancellationToken);
+        return HearAsync(envelope, request, Occurrence(envelope, item.Channel, null, received.User), content, true, cancellationToken);
     }
 
     async Task<bool> ReceiveJoinAsync(SlackEnvelope envelope, Dictionary<string, object> request, CancellationToken cancellationToken) {
@@ -150,12 +150,12 @@ public sealed class SlackIngestService : ISlackIngestService {
             return Undetermined("auth.test");
         if (received.User != own.UserId)
             return Drop("other-member");
-        string inviter = string.IsNullOrEmpty(received.Inviter) ? "" : " by " + received.Inviter;
-        return await DeliverAsync(envelope, request, entry, $"The bot was added to conversation {received.Channel}{inviter}.", false, false,
+        string inviter = string.IsNullOrEmpty(received.Inviter) ? "" : ", invited by " + received.Inviter;
+        return await DeliverAsync(envelope, request, entry, $"The bot joined conversation {received.Channel}{inviter}.", false, false,
             cancellationToken);
     }
 
-    async Task<bool> HearAsync(SlackEnvelope envelope, Dictionary<string, object> request, SlackInbound entry, string content,
+    async Task<bool> HearAsync(SlackEnvelope envelope, Dictionary<string, object> request, SlackInbound entry, string content, bool reaction,
         CancellationToken cancellationToken) {
         if (await IsStoredAsync(entry.EventKey))
             return true;
@@ -173,7 +173,7 @@ public sealed class SlackIngestService : ISlackIngestService {
             return Drop("channel-closed");
         if (entry.SenderId == own.UserId)
             return Drop("not-human");
-        if (envelope.Event.Item != null && envelope.Event.ItemUser != own.UserId)
+        if (reaction && envelope.Event.ItemUser != own.UserId)
             return Drop("not-own-message");
 
         SlackUserResponse lookup = await api.GetAsync<SlackUserResponse>("users.info",
@@ -258,6 +258,9 @@ public sealed class SlackIngestService : ISlackIngestService {
         !string.IsNullOrEmpty(received.User) && received.User != Slackbot && string.IsNullOrEmpty(received.BotId) &&
         received.BotProfile is not { Count: > 0 } &&
         (string.IsNullOrEmpty(received.Subtype) || received.Subtype is "file_share" or "thread_broadcast" or "me_message");
+
+    static string FilesBefore(SlackEvent previous) =>
+        previous.Files is { Length: > 0 } ? "\n\nFiles before:\n" + string.Join('\n', previous.Files.Select(file => file.Name ?? file.Id)) : "";
 
     static bool Addressed(SlackEnvelope envelope, params string[] required) =>
         !string.IsNullOrEmpty(envelope.ApiAppId) && !envelope.ApiAppId.Contains('\n') && !string.IsNullOrEmpty(envelope.TeamId) &&

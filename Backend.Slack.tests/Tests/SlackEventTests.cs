@@ -20,6 +20,7 @@ public sealed class SlackEventTests {
         [Values(false, true)] bool deleted) {
         using SlackFixture fixture = await SlackFixture.CreateAsync(postgres);
         Dictionary<string, object> received = deleted ? Deletion() : Edit();
+        ((Dictionary<string, object>)received[deleted ? "previous_message" : "message"])["thread_ts"] = "1700000400.000001";
 
         HttpResponseMessage response = await PostAsync(fixture, received, "Ev0001");
         HttpResponseMessage redelivered = await PostAsync(fixture, received, "Ev0001");
@@ -30,12 +31,59 @@ public sealed class SlackEventTests {
         Assert.That(message.AuthorId, Is.Zero);
         Assert.That(message.Subject, Is.EqualTo("[divoid] Slack message"));
         Assert.That(message.Body, Is.EqualTo(Header + (deleted
-            ? $"{SlackFixture.Member} deleted the direct message {OriginalTs} in conversation {Direct}.\n\nText before:\nold words"
-            : $"{SlackFixture.Member} edited the direct message {OriginalTs} in conversation {Direct}.\n\nText before:\nold words\n\nText now:\nnew words")));
+            ? $"The direct message {OriginalTs} from {SlackFixture.Member} in conversation {Direct} was deleted.\n\nText before:\nold words"
+            : $"The direct message {OriginalTs} from {SlackFixture.Member} in conversation {Direct} was edited.\n\nText before:\nold words\n\nText now:\nnew words")));
         SlackInbound record = (await fixture.RecordsAsync()).Single();
         Assert.That(new[] { record.Kind, record.ConversationId, record.SenderId, record.SenderName, record.SenderWorkspaceId },
             Is.EqualTo(new[] { "event", Direct, SlackFixture.Member, "Ada Member", SlackFixture.OwnTeam }));
+        Assert.That(record.ThreadTs, Is.EqualTo("1700000400.000001"));
         Assert.That(record.Replyable, Is.False);
+    }
+
+    [Test, Parallelizable]
+    [Description("An edit or deletion of a message with a file arrives, and a deleted one without text names its file.")]
+    public async Task PostEvent_ChangedDirectMessageWithFile_StoresEvent([Values(false, true)] bool deleted) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> received = deleted ? Deletion() : Edit();
+        Dictionary<string, object> changed = (Dictionary<string, object>)received[deleted ? "previous_message" : "message"];
+        changed["subtype"] = "file_share";
+        changed["files"] = new object[] {
+            new Dictionary<string, object> { ["id"] = "F0FIRST", ["name"] = "notes.txt" },
+            new Dictionary<string, object> { ["id"] = "F0SECOND" }
+        };
+        if (deleted)
+            changed["text"] = "";
+
+        HttpResponseMessage response = await PostAsync(fixture, received, "Ev0001");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(Header + (deleted
+            ? $"The direct message {OriginalTs} from {SlackFixture.Member} in conversation {Direct} was deleted.\n\nText before:\n\n\nFiles before:\nnotes.txt\nF0SECOND"
+            : $"The direct message {OriginalTs} from {SlackFixture.Member} in conversation {Direct} was edited.\n\nText before:\nold words\n\nText now:\nnew words")));
+    }
+
+    [Test, Parallelizable]
+    [Description("A message or edit of a person which carries an item field is delivered like any other.")]
+    public async Task PostEvent_HumanMessageWithItemField_IsDelivered([Values(false, true)] bool edit) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> received = edit ? Edit() : fixture.Message();
+        received["item"] = new Dictionary<string, object> { ["type"] = "message", ["channel"] = Direct, ["ts"] = OriginalTs };
+
+        HttpResponseMessage response = await PostAsync(fixture, received, "Ev0001");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("The bot joining a shared channel is reported to an administrator too, who is given no partner messages.")]
+    public async Task PostEvent_BotAddedForAdministratorRecipient_StoresEvent() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(recipientPermissions: ["admin"]);
+
+        HttpResponseMessage response = await PostAsync(fixture, Join(SlackFixture.BotUser, SlackFixture.Partner), "Ev0001", shared: true);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(1));
     }
 
     [Test, Parallelizable]
@@ -286,12 +334,13 @@ public sealed class SlackEventTests {
         HttpResponseMessage redelivered = await PostAsync(fixture, received, "Ev0001", shared);
 
         Assert.That(new[] { response.StatusCode, redelivered.StatusCode }, Is.All.EqualTo(HttpStatusCode.OK));
-        string by = string.IsNullOrEmpty(inviter) ? "" : " by " + inviter;
+        string by = string.IsNullOrEmpty(inviter) ? "" : ", invited by " + inviter;
         Assert.That((await fixture.MessagesAsync()).Single().Body,
-            Is.EqualTo($"{Header}The bot was added to conversation {SlackFixture.Channel}{by}."));
+            Is.EqualTo($"{Header}The bot joined conversation {SlackFixture.Channel}{by}."));
         SlackInbound record = (await fixture.RecordsAsync()).Single();
         Assert.That(new[] { record.Kind, record.ConversationId }, Is.EqualTo(new[] { "event", SlackFixture.Channel }));
         Assert.That(record.Replyable, Is.False);
+        Assert.That(record.SenderId, Is.EqualTo(inviter));
         Assert.That(record.SenderName, Is.Null);
         Assert.That(record.Payload, Does.Not.Contain("secret-project"));
         Assert.That(fixture.Slack.Calls.Select(call => call.Method), Is.EqualTo(new[] { "auth.test" }));
