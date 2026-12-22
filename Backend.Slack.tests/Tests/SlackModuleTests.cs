@@ -64,23 +64,35 @@ public sealed class SlackModuleTests {
     [TestCase("Slack:SigningSecret", null)]
     [TestCase("Slack:SigningSecret", " ")]
     [TestCase("Slack:BotToken", "")]
-    [TestCase("Slack:AllowedSenderIds", "2")]
-    [TestCase("Slack:AllowedSenderIds:0", "nobody")]
-    [TestCase("Slack:AllowedSenderIds:0", "0")]
-    [TestCase("Slack:AllowedSenderIds:1", "2")]
     public void ConfigureServices_UnusableSetting_NamesIt(string key, string? value) {
         Dictionary<string, string?> settings = new() {
             ["Slack:Enabled"] = "true", ["Auth:Enabled"] = "true",
             ["Slack:SigningSecret"] = SlackFixture.Secret, ["Slack:BotToken"] = SlackFixture.BotToken
         };
         settings[key] = value;
-        if (key.EndsWith(":1"))
-            settings["Slack:AllowedSenderIds:0"] = value;
 
         InvalidOperationException? refused = Assert.Throws<InvalidOperationException>(() => new SlackModule()
             .ConfigureServices(new ServiceCollection(), new ConfigurationBuilder().AddInMemoryCollection(settings).Build()));
 
-        Assert.That(refused!.Message, Does.Contain(key.Replace(":0", "").Replace(":1", "")));
+        Assert.That(refused!.Message, Does.Contain(key));
+    }
+
+    [Test, Parallelizable]
+    [Description("A leftover sender setting neither stops the start nor allows the named user to send.")]
+    [TestCase("Slack:AllowedSenderIds:0", "1")]
+    [TestCase("Slack:AllowedSenderIds:0", "0")]
+    [TestCase("Slack:AllowedSenderIds:0", "nobody")]
+    [TestCase("Slack:AllowedSenderIds", "1")]
+    public async Task ConfigureServices_FormerSenderKeySet_IsIgnored(string setting, string value) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(
+            overrides: new Dictionary<string, string?> { [setting] = value }, allowSender: false);
+        Assert.That(fixture.RecipientId, Is.EqualTo(1));
+        string key = await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read");
+
+        HttpResponseMessage response = await fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, "api/slack/people"), key);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden), await response.Content.ReadAsStringAsync());
+        Assert.That(fixture.Slack.Calls, Is.Empty);
     }
 
     [Test, Parallelizable]
