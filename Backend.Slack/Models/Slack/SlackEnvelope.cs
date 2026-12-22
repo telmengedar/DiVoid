@@ -14,6 +14,10 @@ public sealed class SlackEnvelope {
     [DataMember(Name = "team_id")]
     public string TeamId { get; set; }
 
+    /// <summary>The identifier of this event, kept across redeliveries.</summary>
+    [DataMember(Name = "event_id")]
+    public string EventId { get; set; }
+
     /// <summary>Whether the conversation is shared with another organization.</summary>
     [DataMember(Name = "is_ext_shared_channel")]
     public bool? IsExtSharedChannel { get; set; }
