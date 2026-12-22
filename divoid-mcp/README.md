@@ -60,6 +60,15 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 | `divoid_slack_send` | Initiate an authorized explicit Slack send under a saved UUID and exact request |
 | `divoid_get_slack_send` | Inspect that caller-owned saved Slack send receipt without sending |
 
+## Answer size limit (0.26.1)
+
+A client drops the connection when one message from the server passes its line limit (16 MB in
+Claude Code). A tool answer whose serialized line would exceed 15,000,000 bytes is therefore not
+sent; the call returns a `result_too_large` error that says how to get the same data in pieces
+(smaller `count` and paging, leaving out `include_content`, `divoid_download_content`). Most tools
+send their data twice (text and structured content), so the limit is reached at less than half
+that much data. For a tool that changes something, the error says the call was already processed.
+
 ## Recipient inbox events (0.23.0)
 
 ```sh
