@@ -2,7 +2,7 @@ using Backend.Extensions.Startup;
 
 namespace Backend.Services.Slack;
 
-/// <summary>The server-controlled Slack app credentials, allowed senders and partner list owner.</summary>
+/// <summary>The server-controlled Slack app credentials and allowed senders.</summary>
 public sealed class SlackOptions {
     /// <summary>Validates the settings of an enabled Slack module.</summary>
     /// <param name="configuration">The application configuration.</param>
@@ -12,12 +12,6 @@ public sealed class SlackOptions {
         SigningSecret = Required(configuration, "Slack:SigningSecret");
         BotToken = Required(configuration, "Slack:BotToken");
         AllowedSenderIds = Senders(configuration.GetSection("Slack:AllowedSenderIds"));
-        string owner = configuration["Slack:PartnerListOwnerId"];
-        if (string.IsNullOrWhiteSpace(owner))
-            return;
-        if (!long.TryParse(owner, out long ownerId) || ownerId <= 0)
-            throw new InvalidOperationException("Slack:PartnerListOwnerId must be a positive user ID.");
-        PartnerListOwnerId = ownerId;
     }
 
     /// <summary>The secret which signs Slack requests and keys the binding proof.</summary>
@@ -25,9 +19,6 @@ public sealed class SlackOptions {
 
     /// <summary>The bot token of the Web API calls.</summary>
     public string BotToken { get; }
-
-    /// <summary>The user whose node opens channels for partners, absent when no channel can be opened.</summary>
-    public long? PartnerListOwnerId { get; }
 
     /// <summary>The users who may send freely and list people and conversations, nobody when empty.</summary>
     public IReadOnlySet<long> AllowedSenderIds { get; }

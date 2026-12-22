@@ -63,7 +63,6 @@ public sealed class SlackFixture : IDisposable {
             ["Slack:Enabled"] = "true",
             ["Slack:SigningSecret"] = Secret,
             ["Slack:BotToken"] = BotToken,
-            ["Slack:PartnerListOwnerId"] = listOwnerId.ToString(),
             ["Slack:AllowedSenderIds:0"] = recipientId.ToString(),
             ["Auth:Enabled"] = "true",
             ["Keycloak:Audience"] = "divoid-tests",
@@ -104,7 +103,7 @@ public sealed class SlackFixture : IDisposable {
     /// <summary>The bound recipient.</summary>
     public long RecipientId { get; }
 
-    /// <summary>The configured owner of the partner list.</summary>
+    /// <summary>The administrator who owns the partner list.</summary>
     public long ListOwnerId { get; }
 
     /// <summary>Creates a bound recipient, a member, a partner and an open-capable channel without any partner list.</summary>
@@ -118,7 +117,7 @@ public sealed class SlackFixture : IDisposable {
         bool bind = true, string[]? recipientPermissions = null, Action<IServiceCollection>? configureServices = null) {
         SlackDatabase database = await SlackDatabase.CreateAsync(postgres);
         long recipient = await database.AddUserAsync(recipientPermissions ?? ["read", "write"]);
-        long listOwner = await database.AddUserAsync("read", "write");
+        long listOwner = await database.AddUserAsync("read", "write", "admin");
         if (bind)
             await database.AddBindingAsync(App, recipient, recipient, Secret);
         SlackFixture fixture = new(database, recipient, listOwner, overrides ?? new Dictionary<string, string?>(), configureServices);

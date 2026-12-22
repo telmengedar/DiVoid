@@ -63,6 +63,15 @@ public class UserService : IUserService {
         return false;
     }
 
+    /// <inheritdoc />
+    public async Task<long[]> ListAdminAccounts(Transaction transaction = null) {
+        List<long> administrators = new();
+        await foreach (User user in database.Load<User>(u => u.Id, u => u.Permissions).Where(u => u.Enabled).ExecuteEntitiesAsync(transaction))
+            if (GrantsAdmin(user.Permissions))
+                administrators.Add(user.Id);
+        return administrators.ToArray();
+    }
+
     static bool GrantsAdmin(string permissions) =>
         !string.IsNullOrEmpty(permissions) && (Json.Read<string[]>(permissions) ?? []).Contains("admin");
 

@@ -201,7 +201,6 @@ Provide these settings through the deployment's secret provider or environment. 
 Slack__Enabled=true
 Slack__SigningSecret=<signing-secret-of-the-app>
 Slack__BotToken=<bot-token-of-the-app>
-Slack__PartnerListOwnerId=<divoid-user-id, optional>
 Slack__AllowedSenderIds__0=<divoid-user-id, optional>
 ```
 
@@ -211,7 +210,7 @@ To receive every message of the conversations the app is a member of, later and 
 
 To route messages, an operator creates one protected graph node: type exactly `slack-app-binding`, name the Slack app ID, access `None` or `Read`, owner the authorized operator, and UTF-8 JSON content (at most 8 KiB) with `botId` (the app ID again), the receiving `userId`, the session `tag` and `proof`. The proof is `hmac-sha256-v1:` followed by the lowercase hex HMAC-SHA256, keyed with the signing secret, of `DiVoid/SlackAppBinding/v1\n{appId}\n{nodeId}\n{ownerId}\n` (LF newlines, including the final one). Without a valid binding Slack is answered 503 and sends again.
 
-Members of your own workspace can write wherever the app is, except in channels shared with another organization. Messages from bots, workflows and Slackbot are never delivered. A shared channel is closed to everyone, your own members included, and a guest or other outsider is not heard anywhere, until you open the channel: create a text node of type `slack-partner-channels`, owned by the user named in `Slack__PartnerListOwnerId`, which neither everyone nor the organization can write, with one channel ID per line and nothing else on that line. The bot must be a member of the channel, direct and group messages cannot be opened, and removing the line or the bot closes it at once. The list opens nothing when it is missing, ambiguous (a second protected list), larger than 8 KiB, or when the receiving user owns it or holds administrator permission.
+Members of your own workspace can write wherever the app is, except in channels shared with another organization. Messages from bots, workflows and Slackbot are never delivered. A shared channel is closed to everyone, your own members included, and a guest or other outsider is not heard anywhere, until you open the channel: create a text node of type `slack-partner-channels` which neither everyone nor the organization can write, with one channel ID per line and nothing else on that line. The node counts only while its owner is an enabled user whose account holds administrator permission (permission on an API key does not count); all other nodes of this type are ignored. The bot must be a member of the channel, direct and group messages cannot be opened, and removing the line or the bot closes it at once. The list opens nothing when no node counts, when more than one does, when it is not text or larger than 8 KiB, or when the receiving user holds administrator permission through the account or an API key.
 
 Messages arrive with author `0`, subject `[<tag>] Slack message` and an untrusted-input prefix. The recipient reads sender and origin with `GET /api/slack/inbox-messages?messageId=...` and the received content with `GET /api/messages/{messageId}/slack/activity` (MCP: `divoid_list_messages`, `divoid_slack_get_activity`), until 30 days after the inbox message is deleted.
 

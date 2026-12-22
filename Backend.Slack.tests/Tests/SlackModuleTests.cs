@@ -1,4 +1,5 @@
 using System.Net;
+using Backend.Models.Nodes;
 using Backend.Modules;
 using Backend.Services.Slack;
 using Backend.tests.Fixtures;
@@ -63,8 +64,6 @@ public sealed class SlackModuleTests {
     [TestCase("Slack:SigningSecret", null)]
     [TestCase("Slack:SigningSecret", " ")]
     [TestCase("Slack:BotToken", "")]
-    [TestCase("Slack:PartnerListOwnerId", "nobody")]
-    [TestCase("Slack:PartnerListOwnerId", "0")]
     [TestCase("Slack:AllowedSenderIds", "2")]
     [TestCase("Slack:AllowedSenderIds:0", "nobody")]
     [TestCase("Slack:AllowedSenderIds:0", "0")]
@@ -82,6 +81,25 @@ public sealed class SlackModuleTests {
             .ConfigureServices(new ServiceCollection(), new ConfigurationBuilder().AddInMemoryCollection(settings).Build()));
 
         Assert.That(refused!.Message, Does.Contain(key.Replace(":0", "").Replace(":1", "")));
+    }
+
+    [Test, Parallelizable]
+    [Description("A leftover list owner setting neither stops the start nor lets the list of the named user open a channel.")]
+    [TestCase("3")]
+    [TestCase("0")]
+    [TestCase("nobody")]
+    public async Task ConfigureServices_FormerListKeySet_IsIgnored(string value) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(
+            overrides: new Dictionary<string, string?> { ["Slack:PartnerListOwnerId"] = value });
+        long named = await fixture.Database.AddUserAsync("read", "write");
+        Assert.That(named, Is.EqualTo(3));
+        await fixture.Database.AddNodeAsync("slack-partner-channels", "partners", named, NodeAccess.Read, SlackFixture.Channel);
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(fixture.Logs.Messages, Does.Contain("event=slack.dropped category=channel-closed"));
+        Assert.That(await fixture.MessagesAsync(), Is.Empty);
     }
 
     [Test, Parallelizable, Category("Unit")]
