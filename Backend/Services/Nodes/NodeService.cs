@@ -577,18 +577,14 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     }
 
     /// <summary>
-    /// builds the link sub-query for both directions of <see cref="NodeLink"/> from
-    /// a <paramref name="prevHopOp"/> id-subquery.  This is the same Union-of-two-directions
-    /// pattern used by the original <c>linkedto</c> filter, generalized to accept a
-    /// server-side subquery instead of a materialized id-array so the entire chain
-    /// composes into a single SQL statement.
+    /// ids at either end of every link which touches the named node set
     /// </summary>
-    LoadOperation<NodeLink> BuildLinkSubquery(LoadOperation<Node> prevHopOp)
+    LoadOperation<NodeLink> BuildLinkSubquery(CommonTableExpression nodeSet)
     {
         return database.Load<NodeLink>(l => l.SourceId)
-                       .Where(l => l.SourceId.In(prevHopOp) || l.TargetId.In(prevHopOp))
+                       .Where(l => l.SourceId.In(nodeSet) || l.TargetId.In(nodeSet))
                        .Union(database.Load<NodeLink>(l => l.TargetId)
-                                      .Where(l => l.SourceId.In(prevHopOp) || l.TargetId.In(prevHopOp)));
+                                      .Where(l => l.SourceId.In(nodeSet) || l.TargetId.In(nodeSet)));
     }
 
     /// <summary>
@@ -612,40 +608,30 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
         PredicateExpression<Node> gate = NodeAuthorization.BuildVisibilityPredicate(database, callerId, isAdmin);
 
-        PredicateExpression<Node> seedPredicate = null;
+        List<CommonTableExpression> hopSets = [];
+        PredicateExpression<Node> pathPredicate = null;
         Expression<Func<Node, bool>> seedPred = GenerateHopFilter(hops[0]);
         if (seedPred != null)
-            seedPredicate &= new PredicateExpression<Node>(seedPred);
-        if (gate != null)
-            seedPredicate &= gate;
-
-        LoadOperation<Node> currentHopOp = database.Load<Node>(n => n.Id);
-        if (seedPredicate != null)
-            currentHopOp.Where(seedPredicate.Content);
+            pathPredicate &= new PredicateExpression<Node>(seedPred);
 
         for (int i = 1; i < hops.Length; i++)
         {
             ct.ThrowIfCancellationRequested();
 
-            LoadOperation<Node> prevHopOp = currentHopOp;
-            LoadOperation<NodeLink> linkOp = BuildLinkSubquery(prevHopOp);
+            if (gate != null)
+                pathPredicate &= gate;
+            CommonTableExpression previousHop = database.Load<Node>(n => n.Id)
+                                                        .Where(pathPredicate?.Content)
+                                                        .AsCte($"hop{i - 1}");
+            hopSets.Add(previousHop);
+            LoadOperation<NodeLink> linkOp = BuildLinkSubquery(previousHop);
 
-            PredicateExpression<Node> chainPredicate = null;
-            chainPredicate &= n => n.Id.In(linkOp) && !n.Id.In(prevHopOp);
+            pathPredicate = new PredicateExpression<Node>(n => n.Id.In(linkOp) && !n.Id.In(previousHop));
 
             Expression<Func<Node, bool>> hopPred = GenerateHopFilter(hops[i]);
             if (hopPred != null)
-                chainPredicate &= new PredicateExpression<Node>(hopPred);
-            if (gate != null)
-                chainPredicate &= gate;
-
-            currentHopOp = database.Load<Node>(n => n.Id).Where(chainPredicate.Content);
+                pathPredicate &= new PredicateExpression<Node>(hopPred);
         }
-
-        // The terminal operation uses the mapper join (Node + NodeType) and sort
-        Expression<Func<Node, bool>> terminalPredicate = hops.Length == 1
-            ? GenerateHopFilter(hops[0])
-            : n => n.Id.In(currentHopOp);
 
         // standard filter predicates (status, type, name, id, nostatus, linkedto, bounds) compose
         // with the path-resolved terminal set — same pipeline as the plain-list branch.
@@ -653,8 +639,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         // replaces the existing clause on each call, so callers must combine manually.
         Expression<Func<Node, bool>> standardPredicate = GenerateFilter(filter, callerId, isAdmin);
         PredicateExpression<Node> combined = null;
-        if (terminalPredicate != null)
-            combined &= new PredicateExpression<Node>(terminalPredicate);
+        if (pathPredicate != null)
+            combined &= pathPredicate;
         if (standardPredicate != null)
             combined &= new PredicateExpression<Node>(standardPredicate);
 
@@ -668,6 +654,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             ApplySemanticSearch(terminal, filter, mapper, ref combined);
         }
 
+        terminal.With([.. hopSets]);
         terminal.Where(combined?.Content);
 
         return new(terminal);

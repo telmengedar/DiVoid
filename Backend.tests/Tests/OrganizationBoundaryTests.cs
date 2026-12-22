@@ -77,6 +77,30 @@ public class OrganizationBoundaryTests {
         Assert.That(typePage.Result.Select(t => t.Type), Does.Not.Contain("hidden-only"));
     }
 
+    /// <summary>Checks a path crosses and ends on organization-readable nodes for members only.</summary>
+    /// <param name="postgres">Whether PostgreSQL is selected.</param>
+    /// <returns>The asynchronous operation.</returns>
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task ListPagedByPath_OrgReadChain_IsWalkedByMembersOnly(bool postgres) {
+        using OrganizationTestEnvironment environment = await OrganizationTestEnvironment.Create(postgres);
+        HttpOptions member = await environment.Options(await environment.User(environment.OrganizationId));
+        HttpOptions outsider = await environment.Options(await environment.User(environment.OtherOrganizationId));
+        NodeDetails start = await environment.Graph.Nodes.CreateNode(new NodeDetails { Name = "start", Access = NodeAccess.Read }, environment.Graph.OwnerId);
+        NodeDetails middle = await environment.Graph.Nodes.CreateNode(new NodeDetails { Name = "middle", Access = NodeAccess.OrgRead }, environment.Graph.OwnerId);
+        NodeDetails end = await environment.Graph.Nodes.CreateNode(new NodeDetails { Name = "end", Access = NodeAccess.OrgRead }, environment.Graph.OwnerId);
+        await environment.Graph.Nodes.LinkNodes(start.Id, middle.Id, environment.Graph.OwnerId, true);
+        await environment.Graph.Nodes.LinkNodes(middle.Id, end.Id, environment.Graph.OwnerId, true);
+        string url = Rest.PathQuery(new QueryParameters("path", $"[id:{start.Id}]/[]/[]"), TestSetup.BaseUrl, "api", "nodes");
+
+        using HttpResponseMessage admitted = await environment.Graph.HttpService().Get<HttpResponseMessage>(url, member);
+        using HttpResponseMessage denied = await environment.Graph.HttpService().Get<HttpResponseMessage>(url, outsider);
+
+        Assert.That(admitted.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(Json.Read<Page<NodeDetails>>(await admitted.Content.ReadAsStringAsync()).Result.Select(n => n.Id), Is.EquivalentTo(new[] { start.Id, end.Id }));
+        Assert.That(Json.Read<Page<NodeDetails>>(await denied.Content.ReadAsStringAsync()).Result, Is.Empty);
+    }
+
     /// <summary>Checks denied target mutations and content operations preserve stored state.</summary>
     /// <param name="postgres">Whether PostgreSQL is selected.</param>
     /// <returns>The asynchronous operation.</returns>
