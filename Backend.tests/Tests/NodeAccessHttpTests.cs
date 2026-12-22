@@ -1,11 +1,13 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
@@ -775,6 +777,47 @@ public class NodeAccessHttpTests
         Assert.Multiple(() => {
             Assert.That(ownerIds, Does.Contain(b), "the route through the private second intermediate must exist for its owner");
             Assert.That(strangerIds, Does.Not.Contain(b), "a stranger must not reach B through a private second intermediate");
+        });
+    }
+
+    [Test]
+    public async Task ListPagedByPath_StrangerPrivateTerminal_ReturnsEmpty()
+    {
+        (HttpClient owner, HttpClient stranger, long a, long p, _) = await BuildPrivateIntermediateGraphAsync(NodeAccess.None);
+        string path = $"[id:{a}]/[]";
+
+        (long[] ownerIds, _) = await PathAsync(owner, path);
+        (long[] strangerIds, long strangerTotal) = await PathAsync(stranger, path);
+
+        Assert.Multiple(() => {
+            Assert.That(ownerIds, Is.EquivalentTo(new[] { p }), "the private neighbour must be the terminal for its owner");
+            Assert.That(strangerIds, Is.Empty, "a stranger must not receive an unreadable terminal");
+            Assert.That(strangerTotal, Is.EqualTo(0L));
+        });
+    }
+
+    [Test, CancelAfter(120000)]
+    public async Task ListPagedByPath_StrangerDeepPath_ReturnsTerminal(CancellationToken cancellationToken)
+    {
+        HttpClient owner = AuthClient(await CreateUserAsync());
+        HttpClient stranger = AuthClient(await CreateUserAsync());
+        long[] chain = new long[7];
+        for (int i = 0; i < chain.Length; i++)
+        {
+            chain[i] = await CreateNodeAsync(owner, $"Chain{i}-{Guid.NewGuid():N}", NodeAccess.Read | NodeAccess.Write);
+            if (i > 0)
+                await LinkAsync(owner, chain[i - 1], chain[i]);
+        }
+        string path = $"[id:{chain[0]}]" + string.Concat(Enumerable.Repeat("/[]", chain.Length - 1));
+        long[] expected = [chain[0], chain[2], chain[4], chain[6]];
+
+        (long[] ownerIds, _) = await PathAsync(owner, path).WaitAsync(cancellationToken);
+        (long[] strangerIds, long strangerTotal) = await PathAsync(stranger, path).WaitAsync(cancellationToken);
+
+        Assert.Multiple(() => {
+            Assert.That(ownerIds, Is.EquivalentTo(expected), "the chain must be walkable to its end for its owner");
+            Assert.That(strangerIds, Is.EquivalentTo(expected), "a readable chain must be walkable to its end for a stranger");
+            Assert.That(strangerTotal, Is.EqualTo(expected.LongLength));
         });
     }
 

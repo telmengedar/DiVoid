@@ -12,6 +12,7 @@ using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Errors;
 using Pooshit.AspNetCore.Services.Patches;
 using Pooshit.Http;
+using Pooshit.Http.Paths;
 using Pooshit.Json;
 
 namespace Backend.tests.Tests;
@@ -293,6 +294,41 @@ public class NodePathQueryHttpTests
             Assert.That(ids, Does.Contain(proj1Id));
             Assert.That(ids, Does.Contain(proj2Id));
             Assert.That(ids, Does.Not.Contain(org1Id));
+        });
+    }
+
+    [Test, Parallelizable]
+    public async Task ListPagedByPath_PreviousHopNodesLinkedToEachOther_AreExcludedFromNextHop()
+    {
+        using WebApplicationFactory<Program> isolated = TestSetup.CreateTestFactory();
+        IHttpService client = TestSetup.HttpServiceFor(isolated);
+
+        async Task<long> CreateAsync(string type, string name)
+            => (await client.Post<NodeDetails, NodeDetails>(
+                Rest.Path(TestSetup.BaseUrl, "api", "nodes"),
+                new NodeDetails { Type = type, Name = name },
+                new HttpOptions())).Id;
+
+        Task ConnectAsync(long source, long target)
+            => client.Post<long>(Rest.Path(TestSetup.BaseUrl, "api", "nodes", source, "links"), target);
+
+        async Task<List<long>> TraverseAsync(string path)
+            => (await ParseResultAsync(await client.Get<HttpResponseMessage>(
+                Rest.PathQuery(new QueryParameters("path", path), TestSetup.BaseUrl, "api", "nodes")))).ids;
+
+        long project = await CreateAsync("project", "Parent");
+        long first = await CreateAsync("task", "First");
+        long second = await CreateAsync("task", "Second");
+        await ConnectAsync(project, first);
+        await ConnectAsync(project, second);
+        await ConnectAsync(first, second);
+
+        List<long> previousHop = await TraverseAsync($"[id:{project}]/[type:task]");
+        List<long> nextHop = await TraverseAsync($"[id:{project}]/[type:task]/[]");
+
+        Assert.Multiple(() => {
+            Assert.That(previousHop, Is.EquivalentTo(new[] { first, second }), "both linked tasks must make up the previous hop");
+            Assert.That(nextHop, Is.EquivalentTo(new[] { project }), "tasks of the previous hop must not reappear through their link to each other");
         });
     }
 
