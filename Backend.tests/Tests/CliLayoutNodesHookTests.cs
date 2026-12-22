@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Backend.Init;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
@@ -57,7 +58,7 @@ public class CliLayoutNodesHookTests {
     static async Task<(long UserId, long NodeId)> Seed(string database) {
         await using SqliteConnection connection = Open(database);
         IEntityManager entities = new EntityManager(ClientFactory.Create(connection, new SQLiteInfo()));
-        await new DatabaseModelService(entities, NullLogger<DatabaseModelService>.Instance).StartAsync(CancellationToken.None);
+        await new DatabaseModelService(entities, NullLogger<DatabaseModelService>.Instance, [], new ConfigurationBuilder().Build()).StartAsync(CancellationToken.None);
         long userId = await entities.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.Permissions, u => u.CreatedAt)
             .Values("layout-subscriber", true, "[\"read\",\"write\"]", DateTime.UtcNow).ReturnID().ExecuteAsync();
         NodeService nodes = new(entities, new EmbeddingCapability(false), new UnitOfWorkRunner(entities, new NodeChangeFeed(), []));

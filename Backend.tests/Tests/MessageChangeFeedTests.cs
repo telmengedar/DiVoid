@@ -93,29 +93,23 @@ public class MessageChangeFeedTests {
         Assert.That(await Count(fixture), Is.EqualTo(1));
     }
 
-    /// <summary>Checks native Teams commit wakes once while dedup replay cannot replace the durable row.</summary>
+    /// <summary>Checks an insert inside a caller-supplied transaction wakes the recipient only when the outer transaction commits.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task InboxChanges_TeamsOuterCommitAndDedup_WakeRecipient() {
-        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(true);
-        await Install(database.Entities);
-        using TeamsRoutingFixture fixture = new(database);
-        ApiKeyDetails key = await fixture.Host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = database.RecipientId, Permissions = ["read"] });
-        await using NodeChangeFeedConnection stream = await NodeChangeFeedConnection.OpenAsync(fixture.Host.CreateHandler(), Path(), key.PlaintextKey);
-        Assert.That(await stream.Frame(), Does.Contain("postgres-database"));
-        using HttpResponseMessage ingress = await fixture.Host.Http.Post<Dictionary<string, object?>, HttpResponseMessage>(Rest.Path(TestSetup.BaseUrl, "api", "teams", "messages"), TeamsWebhookFixture.Activity(), Options(fixture.Host.Token()));
-        Assert.That(ingress.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(await stream.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
-        using HttpResponseMessage replay = await fixture.Host.Http.Post<Dictionary<string, object?>, HttpResponseMessage>(Rest.Path(TestSetup.BaseUrl, "api", "teams", "messages"), TeamsWebhookFixture.Activity(), Options(fixture.Host.Token()));
-        Assert.That(replay.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(await database.Entities.Load<Message>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+    public async Task Insert_OuterTransaction_WakesRecipientOnlyAtCommit() {
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
+        await using NodeChangeFeedConnection stream = await Open(fixture);
         Task<string> pending = stream.Frame();
+        using Transaction transaction = fixture.Database.Transaction();
+        long id = await fixture.Host.Services.GetRequiredService<IMessageService>().Insert(fixture.OwnerId,
+            new MessageDetails { RecipientId = fixture.OwnerId, Subject = "[test] outer", Body = "private" }, transaction);
+        Assert.That(id, Is.GreaterThan(0));
         await Task.Delay(150);
         Assert.That(pending.IsCompleted, Is.False);
-        await fixture.Host.Services.GetRequiredService<MessageService>().Delete(database.RecipientId, false,
-            (await database.Entities.Load<Message>().ExecuteEntityAsync()).Id);
+        Assert.That(await Count(fixture), Is.Zero);
+        transaction.Commit();
         Assert.That(await pending, Is.EqualTo("event:invalidate\ndata:{}"));
-        Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
+        Assert.That(await Count(fixture), Is.EqualTo(1));
     }
 
     /// <summary>Checks cross-process authority writes close idle streams without another inbox operation.</summary>

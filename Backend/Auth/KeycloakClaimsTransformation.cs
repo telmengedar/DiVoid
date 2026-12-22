@@ -45,20 +45,11 @@ public class KeycloakClaimsTransformation : IClaimsTransformation {
 
     /// <inheritdoc />
     public async Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal) {
-        if (principal.Identities.Any(identity => identity.AuthenticationType == "TeamsBot"))
-            return principal;
-
         // Idempotency guard — avoid double-augmentation on retried requests
         if (principal.HasClaim(AugmentedMarker, "1"))
             return principal;
 
-        // Only process JWT principals (they carry an 'iss' claim; API-key principals do not).
-        // We avoid relying on AuthenticationType because the JsonWebTokenHandler used by
-        // JwtBearer in .NET 9 may produce identities whose AuthenticationType differs
-        // from JwtBearerDefaults.AuthenticationScheme ("Bearer") in some host configurations.
-        // The presence of 'iss' is a reliable discriminator: it is always present in a
-        // validated Keycloak JWT and never present in an API-key principal.
-        if (!principal.HasClaim(c => c.Type == "iss"))
+        if (!principal.Identities.Any(identity => identity.AuthenticationType == DiVoidBearer.ValidatedJwtIdentityType))
             return principal;
 
         string userIdClaim = principal.FindFirstValue(userIdClaimName);

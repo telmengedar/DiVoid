@@ -1,3 +1,4 @@
+using Backend.Modules;
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -278,7 +279,7 @@ public class TeamsWebhookTests {
     /// <returns>The asynchronous test operation.</returns>
     [Test, Parallelizable]
     public async Task ProcessAsync_TraceLogging_DoesNotExposePayloadOrCredentials() {
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsWebhookFixture fixture = new(graphBinding: true, configureServices: services => {
             services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(capture));
             services.PostConfigure<LoggerFilterOptions>(options => {
@@ -334,7 +335,7 @@ public class TeamsWebhookTests {
     /// <returns>The asynchronous test operation.</returns>
     [Test, Parallelizable]
     public async Task Create_TeamsEnabled_PreservesKeycloakAndApiKeyCallerIdentity() {
-        using DatabaseFixture database = new();
+        using DatabaseFixture database = new([new TeamsModule()], new Dictionary<string, string?> { ["Teams:Enabled"] = "true" });
         using RSA rsa = RSA.Create(2048);
         RsaSecurityKey key = new(rsa) { KeyId = "keycloak-test" };
         using TeamsWebhookFixture fixture = new(configureServices: services => {

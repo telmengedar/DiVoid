@@ -1,7 +1,9 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Backend.Init;
 using Backend.Models.Auth;
 using Backend.Models.Nodes;
+using Backend.Modules;
 using Microsoft.Data.Sqlite;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
@@ -33,7 +35,9 @@ public sealed class DatabaseFixture : IDisposable
     /// <summary>
     /// creates a new database fixture
     /// </summary>
-    public DatabaseFixture()
+    /// <param name="modules">modules which contribute their tables, none for the core schema alone</param>
+    /// <param name="configuration">settings the modules read while creating their tables</param>
+    public DatabaseFixture(IServerModule[]? modules = null, IReadOnlyDictionary<string, string?>? configuration = null)
     {
         connection = new SqliteConnection("Data Source=:memory:");
         connection.Open();
@@ -41,12 +45,12 @@ public sealed class DatabaseFixture : IDisposable
         EntityManager = new EntityManager(
             ClientFactory.Create(connection, new SQLiteInfo()));
 
-        ApplySchema().GetAwaiter().GetResult();
+        ApplySchema(modules ?? [], configuration ?? new Dictionary<string, string?>()).GetAwaiter().GetResult();
     }
 
-    async Task ApplySchema()
+    async Task ApplySchema(IServerModule[] modules, IReadOnlyDictionary<string, string?> configuration)
     {
-        DatabaseModelService svc = new(EntityManager, NullLogger<DatabaseModelService>.Instance);
+        DatabaseModelService svc = new(EntityManager, NullLogger<DatabaseModelService>.Instance, modules, new ConfigurationBuilder().AddInMemoryCollection(configuration).Build());
         await svc.StartAsync(CancellationToken.None);
     }
 

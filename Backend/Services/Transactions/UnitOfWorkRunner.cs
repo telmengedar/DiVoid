@@ -22,7 +22,11 @@ public sealed class UnitOfWorkRunner {
         this.observers = observers;
     }
 
-    internal Task<T> RunAsync<T>(Func<Transaction, Task<T>> action) =>
+    /// <summary>Runs <paramref name="action"/> in one transaction which commits when it returns.</summary>
+    /// <typeparam name="T">The result type of the action.</typeparam>
+    /// <param name="action">The work to run in the transaction.</param>
+    /// <returns>The result of the action.</returns>
+    public Task<T> RunAsync<T>(Func<Transaction, Task<T>> action) =>
         ExecuteAsync(work => action(work.Transaction), false, false, default);
 
     internal Task<T> RunAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, CancellationToken ct = default) =>

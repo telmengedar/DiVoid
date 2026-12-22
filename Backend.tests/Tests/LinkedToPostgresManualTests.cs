@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Backend.Services.NodeChanges;
 using Backend.Services.Transactions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -37,7 +38,7 @@ public class LinkedToPostgresManualTests
 
     static async Task ApplySchema(IEntityManager em)
     {
-        DatabaseModelService svc = new(em, NullLogger<DatabaseModelService>.Instance);
+        DatabaseModelService svc = new(em, NullLogger<DatabaseModelService>.Instance, [], new ConfigurationBuilder().Build());
         await svc.StartAsync(CancellationToken.None);
     }
 

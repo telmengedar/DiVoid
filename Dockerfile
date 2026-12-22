@@ -11,7 +11,7 @@
 # RUNTIME
 # -------
 # The service listens on port 80 (HTTP/1+2).  HTTP/3 (QUIC) is configured in
-# Program.cs but is a host/reverse-proxy concern at deploy time.
+# Backend/Hosting/ServiceHost.cs but is a host/reverse-proxy concern at deploy time.
 #
 # Database defaults to SQLite at /data/DiVoid.db3 — mount a volume there.
 # Override Database__Type at runtime for PostgreSQL:
@@ -34,14 +34,20 @@ WORKDIR /src
 # independently of source changes.
 COPY DiVoid.sln ./
 COPY Backend/Backend.csproj Backend/
+COPY Backend.Teams/Backend.Teams.csproj Backend.Teams/
+COPY Backend.Host/Backend.Host.csproj Backend.Host/
 COPY Backend.tests/Backend.tests.csproj Backend.tests/
+COPY Backend.Teams.tests/Backend.Teams.tests.csproj Backend.Teams.tests/
 
 # Restore all dependencies from nuget.org (default SDK config)
 RUN dotnet restore DiVoid.sln
 
 # Copy full source after restore to maximise layer cache hits
 COPY Backend/ Backend/
+COPY Backend.Teams/ Backend.Teams/
+COPY Backend.Host/ Backend.Host/
 COPY Backend.tests/ Backend.tests/
+COPY Backend.Teams.tests/ Backend.Teams.tests/
 
 # Compile Release
 RUN dotnet build DiVoid.sln -c Release --no-restore
@@ -62,8 +68,17 @@ RUN dotnet test Backend.tests/Backend.tests.csproj \
         --blame-hang-timeout 2min \
         -- RunConfiguration.TreatNoTestsAsError=true
 
+RUN dotnet test Backend.Teams.tests/Backend.Teams.tests.csproj \
+        -c Release \
+        --no-build \
+        --filter TestCategory=Unit \
+        --logger "console;verbosity=normal" \
+        --blame-hang \
+        --blame-hang-timeout 2min \
+        -- RunConfiguration.TreatNoTestsAsError=true
+
 # Publish here so the runtime stage can COPY from a stage it depends on
-RUN dotnet publish Backend/Backend.csproj -c Release --no-build -o /app/publish
+RUN dotnet publish Backend.Host/Backend.Host.csproj -c Release --no-build -o /app/publish
 
 # -----------------------------------------------------------------------------
 # Stage 3: runtime — lean aspnet image; no SDK, no test dependencies
@@ -77,7 +92,7 @@ WORKDIR /app
 # tests are never skipped.
 COPY --from=test /app/publish .
 
-# The service binds to port 80 (see Program.cs / Kestrel config)
+# The service binds to port 80 (see Backend/Hosting/ServiceHost.cs Kestrel config)
 EXPOSE 80
 
 # Default to SQLite with a volume-mounted data directory.
@@ -90,4 +105,4 @@ ENV Embedding__ModelPath=/data/models/embeddinggemma-2
 # Create the data directory; in production mount a volume at /data
 RUN mkdir -p /data
 
-ENTRYPOINT ["dotnet", "Backend.dll"]
+ENTRYPOINT ["dotnet", "Backend.Host.dll"]

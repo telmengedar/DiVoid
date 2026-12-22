@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Backend.Services.NodeChanges;
 using Backend.Services.Transactions;
 using Backend.Init;
@@ -314,7 +315,7 @@ public class EmbeddingModelGuardTests
         await using (SqliteConnection connection = new($"Data Source={path}")) {
             await connection.OpenAsync();
             IEntityManager seed = new EntityManager(ClientFactory.Create(connection, new SQLiteInfo()));
-            await new DatabaseModelService(seed, NullLogger<DatabaseModelService>.Instance).StartAsync(CancellationToken.None);
+            await new DatabaseModelService(seed, NullLogger<DatabaseModelService>.Instance, [], new ConfigurationBuilder().Build()).StartAsync(CancellationToken.None);
             await Record(seed, Gemma);
         }
 

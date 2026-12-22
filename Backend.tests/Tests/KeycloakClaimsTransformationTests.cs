@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Backend.Auth;
 using Backend.Models.Users;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using Pooshit.Ocelot.Entities;
@@ -22,6 +23,7 @@ namespace Backend.tests.Tests;
 /// </summary>
 [TestFixture, Parallelizable]
 public class KeycloakClaimsTransformationTests {
+    const string Authority = "https://test-keycloak.local/realms/master";
 
     static IConfiguration BuildConfig(string userIdClaimName = "userId") =>
         new ConfigurationBuilder()
@@ -30,13 +32,16 @@ public class KeycloakClaimsTransformationTests {
             })
             .Build();
 
-    static ClaimsPrincipal BuildJwtPrincipal(string sub, long? divoidUserId = null) {
+    static ClaimsPrincipal BuildJwtPrincipal(string sub, long? divoidUserId = null, string issuer = Authority, bool validated = true) {
         ClaimsIdentity identity = new("Bearer");
-        identity.AddClaim(new Claim("iss", "https://test-keycloak.local/realms/master"));
+        identity.AddClaim(new Claim("iss", issuer));
         identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, sub));
         if (divoidUserId.HasValue)
             identity.AddClaim(new Claim("userId", divoidUserId.Value.ToString()));
-        return new ClaimsPrincipal(identity);
+        ClaimsPrincipal principal = new(identity);
+        if (validated)
+            principal.AddIdentity(new ClaimsIdentity(DiVoidBearer.ValidatedJwtIdentityType));
+        return principal;
     }
 
     static async Task<long> InsertEnabledUserAsync(IEntityManager db, string name) {
@@ -109,15 +114,49 @@ public class KeycloakClaimsTransformationTests {
 
 
     [Test, Parallelizable]
+    public async Task TransformAsync_PrincipalOfForeignScheme_ReturnsPrincipalUnaugmented() {
+        using DatabaseFixture db = new();
+        long userId = await InsertEnabledUserAsync(db.EntityManager, "transform-foreign-scheme");
+        KeycloakClaimsTransformation t = new(db.EntityManager, BuildConfig(), NullLogger<KeycloakClaimsTransformation>.Instance);
+        ClaimsPrincipal foreign = BuildJwtPrincipal(sub: "bot", divoidUserId: userId, validated: false);
+        ClaimsPrincipal own = BuildJwtPrincipal(sub: "own", divoidUserId: userId);
+
+        ClaimsPrincipal foreignResult = await t.TransformAsync(foreign);
+        ClaimsPrincipal ownResult = await t.TransformAsync(own);
+
+        Assert.That(ownResult.FindAll(ClaimsExtensions.DivoidUserIdClaimType), Has.Exactly(1).Items,
+            "A principal the DiVoid JWT scheme validated must be augmented, otherwise the foreign result proves nothing");
+        Assert.That(foreignResult.Identities.Count(), Is.EqualTo(1));
+        Assert.That(foreignResult.HasClaim(claim => claim.Type == ClaimsExtensions.DivoidUserIdClaimType), Is.False,
+            "A principal of a foreign scheme must come back unaugmented even if it carries the configured issuer and a user id");
+    }
+
+
+    [Test, Parallelizable]
+    public async Task TransformAsync_ValidatedPrincipalWithOtherIssuer_Augments() {
+        using DatabaseFixture db = new();
+        long userId = await InsertEnabledUserAsync(db.EntityManager, "transform-discovery-issuer");
+        KeycloakClaimsTransformation t = new(db.EntityManager, BuildConfig(), NullLogger<KeycloakClaimsTransformation>.Instance);
+
+        ClaimsPrincipal result = await t.TransformAsync(BuildJwtPrincipal(sub: "own", divoidUserId: userId, issuer: Authority + "/"));
+
+        Assert.That(result.FindAll(ClaimsExtensions.DivoidUserIdClaimType), Has.Exactly(1).Items);
+    }
+
+
+    [Test, Parallelizable]
     public async Task TransformAsync_ApiKeyPrincipal_PassesThroughUnchanged() {
         using DatabaseFixture db = new();
-        KeycloakClaimsTransformation t = new(db.EntityManager, BuildConfig(), NullLogger<KeycloakClaimsTransformation>.Instance);
+        LogCapture capture = new();
+        KeycloakClaimsTransformation t = new(db.EntityManager, BuildConfig(), LoggerFactory.Create(builder => builder.AddProvider(capture)).CreateLogger<KeycloakClaimsTransformation>());
         ClaimsIdentity identity = new("ApiKey");
         identity.AddClaim(new Claim("divoid.user_id", "10"));
         ClaimsPrincipal principal = new(identity);
         ClaimsPrincipal result = await t.TransformAsync(principal);
         Assert.That(result.Identities.Count(), Is.EqualTo(1),
-            "API-key principal (no iss claim) must pass through without additional identities");
+            "API-key principal (not validated by the JWT scheme) must pass through without additional identities");
+        Assert.That(capture.Messages, Is.Empty,
+            "An API-key principal carries no user id claim, so any JWT augmentation attempt would log auth.jwt.no_user_id");
     }
 
 

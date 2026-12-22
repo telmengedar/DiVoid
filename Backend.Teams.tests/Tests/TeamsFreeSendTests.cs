@@ -189,7 +189,7 @@ public class TeamsFreeSendTests {
     [Test, Parallelizable]
     public async Task TeamsFreeSend_IdempotencyConcurrencyAndReceiptOwnership() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        TeamsLogCapture capture = new();
+        LogCapture capture = new();
         using TeamsRoutingFixture fixture = new(database, new() { ["Teams:AllowedSenderIds:0"] = database.RecipientId.ToString() },
             configureServices: services => services.AddLogging(logging => logging.AddProvider(capture)));
         await Seed(fixture);

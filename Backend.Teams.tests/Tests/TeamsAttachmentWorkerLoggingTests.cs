@@ -17,7 +17,7 @@ public sealed class TeamsAttachmentWorkerLoggingTests {
         TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Mock<IServiceScopeFactory> scopes = new(MockBehavior.Strict);
         scopes.Setup(factory => factory.CreateScope()).Callback(() => { started.TrySetResult(); }).Throws(failure);
-        using TeamsLogCapture capture = new();
+        using LogCapture capture = new();
         using ILoggerFactory logs = LoggerFactory.Create(builder => builder.AddProvider(capture));
         using TeamsAttachmentCaptureWorker worker = new(scopes.Object, logs.CreateLogger<TeamsAttachmentCaptureWorker>());
 
@@ -43,7 +43,7 @@ public sealed class TeamsAttachmentWorkerLoggingTests {
         TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Mock<IServiceScopeFactory> scopes = new(MockBehavior.Strict);
         scopes.Setup(factory => factory.CreateScope()).Callback(() => { started.TrySetResult(); }).Throws(failure);
-        using TeamsLogCapture capture = new();
+        using LogCapture capture = new();
         using ILoggerFactory logs = LoggerFactory.Create(builder => builder.AddProvider(capture));
         using TeamsAttachmentCaptureWorker worker = new(scopes.Object, logs.CreateLogger<TeamsAttachmentCaptureWorker>());
 
@@ -67,7 +67,7 @@ public sealed class TeamsAttachmentWorkerLoggingTests {
         TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Mock<IServiceScopeFactory> scopes = new(MockBehavior.Strict);
         scopes.Setup(factory => factory.CreateScope()).Callback(() => { stopping.Cancel(); started.TrySetResult(); }).Throws(new OperationCanceledException());
-        using TeamsLogCapture capture = new();
+        using LogCapture capture = new();
         using ILoggerFactory logs = LoggerFactory.Create(builder => builder.AddProvider(capture));
         using TeamsAttachmentCaptureWorker worker = new(scopes.Object, logs.CreateLogger<TeamsAttachmentCaptureWorker>());
 

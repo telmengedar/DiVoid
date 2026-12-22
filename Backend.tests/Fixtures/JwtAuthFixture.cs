@@ -44,13 +44,14 @@ public sealed class JwtAuthFixture : IDisposable
     /// <param name="database">The optional real provider override.</param>
     /// <param name="configureServices">The optional test transport instrumentation.</param>
     /// <param name="authEnabled">Whether normal authentication is enabled.</param>
-    public JwtAuthFixture(IEntityManager? database = null, Action<IServiceCollection>? configureServices = null, bool authEnabled = true)
+    /// <param name="discoveryIssuer">The issuer the discovery document announces, the configured authority when absent.</param>
+    public JwtAuthFixture(IEntityManager? database = null, Action<IServiceCollection>? configureServices = null, bool authEnabled = true, string? discoveryIssuer = null)
     {
         rsa        = RSA.Create(2048);
         signingKey = new RsaSecurityKey(rsa) { KeyId = "test-key-1" };
 
         string jwks          = BuildJwks();
-        string discoveryJson = BuildDiscoveryDocument();
+        string discoveryJson = BuildDiscoveryDocument(discoveryIssuer ?? TestAuthority);
         metadata = new FakeJwksHandlerPublic(TestAuthority, discoveryJson, jwks);
 
         string dbPath = $"/tmp/divoid_jwt_auth_test_{Guid.NewGuid():N}.db3";
@@ -192,9 +193,9 @@ public sealed class JwtAuthFixture : IDisposable
         });
     }
 
-    static string BuildDiscoveryDocument() =>
+    static string BuildDiscoveryDocument(string issuer) =>
         JsonSerializer.Serialize(new {
-            issuer                                  = TestAuthority,
+            issuer                                  = issuer,
             jwks_uri                                = $"{TestAuthority}/protocol/openid-connect/certs",
             authorization_endpoint                  = $"{TestAuthority}/protocol/openid-connect/auth",
             token_endpoint                          = $"{TestAuthority}/protocol/openid-connect/token",

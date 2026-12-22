@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Backend.Services.NodeChanges;
 using Backend.Services.Transactions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -65,7 +66,7 @@ public class EmbeddingVector768PostgresManualTests
             return (T)command.ExecuteScalar()!;
         }
 
-        public Task Start() => new DatabaseModelService(Entities, NullLogger<DatabaseModelService>.Instance).StartAsync(CancellationToken.None);
+        public Task Start() => new DatabaseModelService(Entities, NullLogger<DatabaseModelService>.Instance, [], new ConfigurationBuilder().Build()).StartAsync(CancellationToken.None);
 
         public void Dispose()
         {

@@ -36,7 +36,7 @@ public sealed class TeamsWebhookFixture : IDisposable {
     /// <summary>The signed synthetic Connector service URL.</summary>
     public const string ServiceUrl = "https://smba.trafficmanager.net/emea/";
     readonly RSA rsa = RSA.Create(2048);
-    readonly WebApplicationFactory<Program> factory;
+    readonly WebApplicationFactory<Backend.Host.Program> factory;
     readonly IHttpService http;
     readonly TeamsRoutingDatabase? routingDatabase;
 
@@ -67,7 +67,7 @@ public sealed class TeamsWebhookFixture : IDisposable {
         if (overrides != null)
             foreach (KeyValuePair<string, string?> value in overrides)
                 config[value.Key] = value.Value;
-        factory = TestSetup.CreateTestFactory().WithWebHostBuilder(builder => {
+        factory = TestSetup.CreateTestFactory<Backend.Host.Program>().WithWebHostBuilder(builder => {
             if (environmentName != null)
                 builder.UseEnvironment(environmentName);
             builder.ConfigureAppConfiguration((_, builderConfiguration) => builderConfiguration.AddInMemoryCollection(config));

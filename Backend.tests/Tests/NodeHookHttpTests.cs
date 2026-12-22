@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -355,7 +356,7 @@ public class NodeHookHttpTests {
     public async Task DerivedTimestampBackfill_DoesNotNotify() {
         await Hook();
         await db.Update<Node>().Set(n => n.Created == DateTime.MinValue).Where(n => n.Id == nodeId).ExecuteAsync();
-        await new Backend.Init.DatabaseModelService(db, NullLogger<Backend.Init.DatabaseModelService>.Instance).StartAsync(default);
+        await new Backend.Init.DatabaseModelService(db, NullLogger<Backend.Init.DatabaseModelService>.Instance, [], new ConfigurationBuilder().Build()).StartAsync(default);
         Assert.That(await Messages(), Is.Empty);
     }
 
