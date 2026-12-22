@@ -16,7 +16,6 @@ namespace Backend.Services.Slack;
 /// <inheritdoc />
 public sealed class SlackIngestService : ISlackIngestService {
     const string Slackbot = "USLACKBOT";
-    const int StateNameLevels = 3;
     const string ReplyLine = "To reply, use divoid_reply_message with a reply_id.";
     static readonly TimeSpan LookupBudget = TimeSpan.FromSeconds(2);
     static readonly string[] Capabilities = ["token", "response_url", "trigger_id", "permalink_public"];
@@ -236,7 +235,7 @@ public sealed class SlackIngestService : ISlackIngestService {
                         row => row.ConversationId, row => row.ThreadTs, row => row.SenderId, row => row.SenderName,
                         row => row.SenderWorkspaceId, row => row.Payload)
                     .Values(messageId, recipientId, entry.Kind, entry.Replyable, entry.EventKey, entry.ConversationId, entry.ThreadTs,
-                        entry.SenderId, entry.SenderName, entry.SenderWorkspaceId, Json.WriteString(Sanitize(request)))
+                        entry.SenderId, entry.SenderName, entry.SenderWorkspaceId, Json.WriteString(Stored(request)))
                     .ExecuteAsync(transaction);
                 return true;
             });
@@ -300,11 +299,19 @@ public sealed class SlackIngestService : ISlackIngestService {
         return readable.Length <= 256 ? readable : readable[..256];
     }
 
-    static object Sanitize(object value, int namedLevels = 0) => value switch {
-        Dictionary<string, object> fields => fields.Where(field => namedLevels > 0 || !Capabilities.Contains(field.Key))
-            .ToDictionary(field => field.Key,
-                field => Sanitize(field.Value, namedLevels > 0 ? namedLevels - 1 : field.Key == "state" ? StateNameLevels : 0)),
-        IEnumerable<object> items => items.Select(item => Sanitize(item)).ToArray(),
+    static object Stored(Dictionary<string, object> request) {
+        Dictionary<string, object> stored = (Dictionary<string, object>)Sanitize(request);
+        if (request.GetValueOrDefault("state") is Dictionary<string, object> state &&
+            state.GetValueOrDefault("values") is Dictionary<string, object> blocks)
+            ((Dictionary<string, object>)stored["state"])["values"] = blocks.ToDictionary(block => block.Key,
+                block => ((Dictionary<string, object>)block.Value).ToDictionary(action => action.Key, action => Sanitize(action.Value)));
+        return stored;
+    }
+
+    static object Sanitize(object value) => value switch {
+        Dictionary<string, object> fields => fields.Where(field => !Capabilities.Contains(field.Key))
+            .ToDictionary(field => field.Key, field => Sanitize(field.Value)),
+        IEnumerable<object> items => items.Select(Sanitize).ToArray(),
         _ => value
     };
 }

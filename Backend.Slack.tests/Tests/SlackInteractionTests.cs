@@ -379,7 +379,7 @@ public sealed class SlackInteractionTests {
             ["values"] = new Dictionary<string, object> {
                 ["trigger_id"] = new Dictionary<string, object> {
                     ["token"] = new Dictionary<string, object> {
-                        ["type"] = "file_input",
+                        ["type"] = "file_input", ["response_url"] = "synthetic-element-url",
                         ["files"] = new object[] {
                             new Dictionary<string, object> { ["name"] = "kept-file", ["permalink_public"] = "synthetic-public-link" }
                         }
@@ -396,8 +396,33 @@ public sealed class SlackInteractionTests {
         Assert.That(activity.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         string body = await activity.Content.ReadAsStringAsync();
         Assert.That(body, Does.Contain("\"trigger_id\":{\"token\":{").And.Contain("kept-file"));
-        Assert.That(body, Does.Not.Contain("synthetic-public-link").And.Not.Contain("synthetic-verification-token")
-            .And.Not.Contain(SlackClick.Trigger));
+        Assert.That(body, Does.Not.Contain("synthetic-public-link").And.Not.Contain("synthetic-element-url")
+            .And.Not.Contain("synthetic-verification-token").And.Not.Contain(SlackClick.Trigger));
+    }
+
+    [Test, Parallelizable]
+    [Description("Only the block and action names of the form are kept, so a capability elsewhere under a state field is removed.")]
+    public async Task GetActivity_CapabilityUnderStateOutsideTheFormNames_IsRemoved() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> click = SlackClick.Submit();
+        ((Dictionary<string, object>)click["state"])["response_url"] = "synthetic-state-url";
+        ((Dictionary<string, object>)click["message"])["state"] = new Dictionary<string, object> {
+            ["token"] = "synthetic-message-token",
+            ["values"] = new Dictionary<string, object> {
+                ["block"] = new Dictionary<string, object> { ["trigger_id"] = "synthetic-message-trigger" }
+            }
+        };
+        await fixture.PostClickAsync(click);
+        long messageId = (await fixture.RecordsAsync()).Single().MessageId;
+        string key = await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read");
+
+        HttpResponseMessage activity = await fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, "api/messages", messageId, "slack", "activity"), key);
+
+        Assert.That(activity.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        string body = await activity.Content.ReadAsStringAsync();
+        Assert.That(body, Does.Contain("\"value\":\"because\""));
+        Assert.That(body, Does.Not.Contain("synthetic-state-url").And.Not.Contain("synthetic-message-token")
+            .And.Not.Contain("synthetic-message-trigger"));
     }
 
     [Test, Parallelizable]

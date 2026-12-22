@@ -104,6 +104,8 @@ public sealed class SlackBlockKitTests {
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("range", "channel")))]), "untyped").SetName("element-without-type");
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", 5), ("range", "channel")))]), "untyped").SetName("element-with-numeric-type");
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", "user")))]), "user").SetName("user-without-id");
+        yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", "broadcast"), ("range", "channel"), ("unsafe", true)))]), "broadcast")
+            .SetName("element-with-a-flag");
         yield return new TestCaseData(Card(blocks: [Container("rich_text_quote")]), "broadcast").SetName("broadcast-in-quote");
         yield return new TestCaseData(Card(blocks: [Container("rich_text_preformatted")]), "broadcast").SetName("broadcast-in-preformatted");
         yield return new TestCaseData(Card(blocks: [Obj(("type", "section"), ("text", Obj(("type", "mrkdwn"), ("text", "<!channel> look"))))]),
@@ -288,7 +290,13 @@ public sealed class SlackBlockKitTests {
             ("notation-in-mrkdwn",
                 """{"type":"divider","block_id\":\"a\"},{\"type\":\"section\",\"text\":{\"type\":\"mrkdwn\",\"text\":\"<!channel>\"},\"block_id":"b"}"""),
             ("top-level-fields",
-                """{"type":"divider","block_id\":\"a\"}],\"link_names\":true,\"reply_broadcast\":true,\"channel\":\"C0VICTIM\",\"attachments\":[{\"fallback":"b"}""")
+                """{"type":"divider","block_id\":\"a\"}],\"link_names\":true,\"reply_broadcast\":true,\"channel\":\"C0VICTIM\",\"attachments\":[{\"fallback":"b"}"""),
+            ("in-nested-object",
+                """{"type":"section","text":{"type":"plain_text","text":"x","a\":\"b\"}},{\"type\":\"rich_text\",\"elements\":[{\"type\":\"rich_text_section\",\"elements\":[{\"type\":\"broadcast\",\"range\":\"channel\"}]}],\"c\":{\"d":"e"}}"""),
+            ("in-rich-text-element",
+                """{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"text","text":"x","a\":\"b\"},{\"type\":\"broadcast\",\"range\":\"channel\",\"c":"d"}]}]}"""),
+            ("backslash-only", """{"type":"divider","a\\b":"c"}"""),
+            ("control-character-only", """{"type":"divider","a\nb":"c"}""")
         ];
         foreach ((string name, string block) in cases) {
             yield return new TestCaseData(false, block).SetName("reply-" + name);
