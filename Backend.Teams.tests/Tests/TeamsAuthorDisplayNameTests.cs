@@ -158,7 +158,7 @@ public class TeamsAuthorDisplayNameTests {
         Assert.That(await Count<Message>(database), Is.Zero);
         await fixture.ReconcileDeletedMessagesAsync();
         TeamsMessageOrigin retained = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
-        Assert.That(retained.ConsumedAt, Is.Not.Null);
+        Assert.That(retained.ExpiresAt, Is.Not.Null);
         Assert.That(Json.WriteString(retained), Does.Not.Contain(label).And.Not.Contain("externalAuthorDisplayName"));
         Assert.That(await Count<TeamsInboxMessage>(database), Is.Zero);
     }

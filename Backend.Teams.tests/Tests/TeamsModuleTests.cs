@@ -18,7 +18,7 @@ public class TeamsModuleTests {
         "teamsfiletransfer", "teamsinboxmessage", "teamsmessageorigin", "teamsmessagereply", "teamsperson", "teamssend", "teamstarget"
     ];
 
-    static async Task<string[]> CreatedTables(string? enabled) {
+    static async Task<string[]> CreatedSchema(string? enabled, Func<SqliteConnection, string[]> read) {
         using SqliteConnection connection = new("Data Source=:memory:");
         connection.Open();
         IEntityManager entities = new EntityManager(ClientFactory.Create(connection, new SQLiteInfo()));
@@ -28,17 +28,22 @@ public class TeamsModuleTests {
             await new TeamsModule().CreateSchemaAsync(new SchemaService(entities.DBClient), transaction, configuration);
             transaction.Commit();
         }
-        return ListTables(connection);
+        return read(connection);
     }
 
-    static string[] ListTables(SqliteConnection connection) {
+    static Task<string[]> CreatedTables(string? enabled) => CreatedSchema(enabled, ListTables);
+
+    static string[] ListTables(SqliteConnection connection) =>
+        ReadNames(connection, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+
+    static string[] ReadNames(SqliteConnection connection, string query) {
         using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
-        List<string> tables = [];
+        command.CommandText = query;
+        List<string> names = [];
         using SqliteDataReader reader = command.ExecuteReader();
         while (reader.Read())
-            tables.Add(reader.GetString(0));
-        return tables.ToArray();
+            names.Add(reader.GetString(0));
+        return names.ToArray();
     }
 
     /// <summary>Checks a disabled module creates none of its tables.</summary>
@@ -55,6 +60,20 @@ public class TeamsModuleTests {
     [Test, Parallelizable]
     public async Task CreateSchemaAsync_TeamsEnabled_ContributesAllTwelveTables() {
         Assert.That(await CreatedTables("true"), Is.EqualTo(TeamsTables));
+    }
+
+    /// <summary>Checks a fresh database gets no column that nothing reads on the retention tables.</summary>
+    /// <param name="table">The created table.</param>
+    /// <param name="absent">The column names the table must not carry.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase("teamsactivityobservation", new[] { "receiptcount", "lastreceivedat", "consumedat" })]
+    [TestCase("teamsmessageorigin", new[] { "consumedat" })]
+    [Parallelizable]
+    public async Task CreateSchemaAsync_TeamsEnabled_CreatesNoWriteOnlyColumns(string table, string[] absent) {
+        string[] columns = await CreatedSchema("true", connection => ReadNames(connection, $"SELECT name FROM pragma_table_info('{table}')"));
+
+        Assert.That(columns, Does.Contain("messageid").And.Contain("expiresat"));
+        Assert.That(columns.Intersect(absent), Is.Empty);
     }
 
     /// <summary>Checks the host's own composition path creates the module tables of a Teams-enabled instance.</summary>

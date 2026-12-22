@@ -97,7 +97,7 @@ public sealed partial class TeamsMessageService {
             TeamsActivityObservation previous = rawActivity == null ? null : await database.Load<TeamsActivityObservation>()
                 .Where(row => row.Key == ActivityKey(activity, rawActivity)).ExecuteEntityAsync(transaction);
             if (previous != null)
-                return await SaveEvent(activity, rawActivity, previous.ProtocolStatus, previous.RecipientId, null, tenantId, transaction, previous.OriginalMessageId);
+                return previous.MessageId;
             TeamsMessageOrigin original = await database.Load<TeamsMessageOrigin>()
                 .Where(origin => origin.DedupKey == dedup).ExecuteEntityAsync(transaction);
             if (original != null) {
@@ -604,13 +604,12 @@ public sealed partial class TeamsMessageService {
         long[] batch = candidates.Take(64).ToArray();
         long[] missing = batch.Except(await messages.ExistingIds(batch)).ToArray();
         if (missing.Length > 0) {
-            long? consumed = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            long? expires = consumed + 30 * 24 * 60 * 60;
+            long? expires = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 30 * 24 * 60 * 60;
             await database.Update<TeamsMessageOrigin>()
-                .Set(origin => origin.ConsumedAt == consumed, origin => origin.ExpiresAt == expires)
+                .Set(origin => origin.ExpiresAt == expires)
                 .Where(origin => origin.MessageId.In(missing) && origin.ExpiresAt == null).ExecuteAsync();
             await database.Update<TeamsActivityObservation>()
-                .Set(activity => activity.ConsumedAt == consumed, activity => activity.ExpiresAt == expires)
+                .Set(activity => activity.ExpiresAt == expires)
                 .Where(activity => activity.MessageId.In(missing) && activity.ExpiresAt == null).ExecuteAsync();
             await database.Delete<TeamsInboxMessage>().Where(inbox => inbox.MessageId.In(missing)).ExecuteAsync();
         }

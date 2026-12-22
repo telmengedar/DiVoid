@@ -63,9 +63,8 @@ public class TeamsMultipleReplyTests {
         using HttpResponseMessage ack = await fixture.CreateReply(id, Guid.NewGuid(), "acknowledgment");
         using HttpResponseMessage consumed = await fixture.Host.Send(HttpMethod.Delete, Rest.Path("api/messages", id), fixture.UserToken(database.RecipientId));
         Assert.That(consumed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        long? ago = DateTimeOffset.UtcNow.AddDays(-2).ToUnixTimeSeconds();
-        long? expiry = ago + 30 * 24 * 60 * 60;
-        await database.Entities.Update<TeamsMessageOrigin>().Set(origin => origin.ConsumedAt == ago, origin => origin.ExpiresAt == expiry).ExecuteAsync();
+        long? expiry = DateTimeOffset.UtcNow.AddDays(28).ToUnixTimeSeconds();
+        await database.Entities.Update<TeamsMessageOrigin>().Set(origin => origin.ExpiresAt == expiry).ExecuteAsync();
         await database.SetBindingAsync(database.BindingId, database.RecipientId, database.OtherId, "rebound");
         using TeamsRoutingFixture rebound = new(database);
         Guid key = Guid.NewGuid();
@@ -76,7 +75,6 @@ public class TeamsMultipleReplyTests {
         Assert.That(deniedGet.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(answer.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         TeamsMessageOrigin retained = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
-        Assert.That(retained.ConsumedAt, Is.EqualTo(ago));
         Assert.That(retained.ExpiresAt, Is.EqualTo(expiry));
         Assert.That(await Count<Message>(database), Is.Zero);
         Assert.That(rebound.Host.Connector.Bodies, Has.Count.EqualTo(1));
