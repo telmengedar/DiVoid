@@ -56,6 +56,15 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 | `divoid_teams_download_attachment` | Stream one completed retained attachment to a contained atomic local destination |
 | `divoid_slack_get_activity` | Read the original recipient's retained, untrusted content of one Slack message |
 
+## Answer size limit (0.26.1)
+
+A client drops the connection when one message from the server passes its line limit (16 MB in
+Claude Code). A tool answer whose serialized line would exceed 15,000,000 bytes is therefore not
+sent; the call returns a `result_too_large` error that says how to get the same data in pieces
+(smaller `count` and paging, leaving out `include_content`, `divoid_download_content`). Most tools
+send their data twice (text and structured content), so the limit is reached at less than half
+that much data. For a tool that changes something, the error says the call was already processed.
+
 ## Recipient inbox events (0.23.0)
 
 ```sh

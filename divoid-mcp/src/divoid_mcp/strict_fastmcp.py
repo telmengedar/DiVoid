@@ -1,4 +1,4 @@
-"""FastMCP dispatch that rejects unknown parameters and preserves nullable text."""
+"""FastMCP dispatch that rejects unknown parameters, preserves nullable text and bounds answers."""
 
 from __future__ import annotations
 
@@ -9,11 +9,17 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ContentBlock
 
+from .message_limit import bound_tool_results
 from .string_preserving_metadata import StringPreservingMetadata
 
 
 class StrictFastMCP(FastMCP):
-    """Validates tool parameter names and keeps nullable string arguments verbatim."""
+    """Validates tool parameter names, keeps nullable string arguments verbatim and never
+    answers a tool call with a message too large for the client."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        bound_tool_results(self._mcp_server)
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any]
