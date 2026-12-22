@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -178,17 +179,30 @@ public sealed class SlackFixture : IDisposable {
     /// <param name="timestamp">The signed time, now when absent.</param>
     /// <param name="secret">The signing secret.</param>
     /// <param name="signedBody">The body the signature covers when it differs from the sent one.</param>
+    /// <param name="interaction">Whether the body goes to the interactions route instead of the events route.</param>
     /// <returns>The response.</returns>
-    public async Task<HttpResponseMessage> PostAsync(string body, long? timestamp = null, string secret = Secret, string? signedBody = null) {
+    public async Task<HttpResponseMessage> PostAsync(string body, long? timestamp = null, string secret = Secret, string? signedBody = null,
+        bool interaction = false) {
         string sent = (timestamp ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()).ToString();
         string signature = "v0=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret),
             Encoding.UTF8.GetBytes($"v0:{sent}:{signedBody ?? body}")));
-        using HttpRequestMessage request = new(HttpMethod.Post, Rest.Path(TestSetup.BaseUrl, "api/slack/events"));
-        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        using HttpRequestMessage request = new(HttpMethod.Post,
+            Rest.Path(TestSetup.BaseUrl, interaction ? "api/slack/interactions" : "api/slack/events"));
+        request.Content = new StringContent(body, Encoding.UTF8, interaction ? "application/x-www-form-urlencoded" : "application/json");
         request.Headers.Add("X-Slack-Request-Timestamp", sent);
         request.Headers.Add("X-Slack-Signature", signature);
         return await http.Send<HttpResponseMessage>(request, null);
     }
+
+    /// <summary>Builds the form body Slack posts for a click.</summary>
+    /// <param name="click">The interaction fields.</param>
+    /// <returns>The form encoded body.</returns>
+    public static string Form(Dictionary<string, object> click) => "payload=" + WebUtility.UrlEncode(Json.WriteString(click));
+
+    /// <summary>Posts a click the way Slack signs it.</summary>
+    /// <param name="click">The interaction fields.</param>
+    /// <returns>The response.</returns>
+    public Task<HttpResponseMessage> PostClickAsync(Dictionary<string, object> click) => PostAsync(Form(click), interaction: true);
 
     /// <summary>Reads an address of the API with a bearer credential.</summary>
     /// <param name="address">The absolute address.</param>

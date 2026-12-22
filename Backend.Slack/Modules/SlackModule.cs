@@ -50,6 +50,7 @@ public sealed class SlackModule : IServerModule {
         if (!Enabled(configuration))
             return;
         endpoints.MapSlackEvents();
+        endpoints.MapSlackInteractions();
     }
 
     static bool Enabled(IConfiguration configuration) => configuration.GetValue<bool>("Slack:Enabled");

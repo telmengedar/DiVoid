@@ -78,22 +78,30 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         "received Slack message use divoid_reply_message with a reply_id, not this tool. "
         "Requires an enabled caller with write permission on the server's Slack sender list. "
         "Save a nonzero UUID send_id and the exact request before the first attempt. target is "
-        "exactly {conversationId: C.../G.../D...} or {userId: U.../W...}. body is markdown of at "
-        "most 12000 characters; no card, file or thread. Only users declared in mentions "
-        "{id: Slack user id, name} with a matching literal <at>Name</at> tag are notified; other "
-        "text starting with <! or <@ and @here, @channel, @everyone are refused, also in code. "
-        "The same send_id and request returns the stored receipt without sending; a changed text "
+        "exactly {conversationId: C.../G.../D...} or {userId: U.../W...}. Either body is markdown of "
+        "at most 12000 characters, or format=blockKit with card={blocks: [...], text: fallback shown "
+        "in notifications} and no body, for buttons and form fields; no file or thread. Only users "
+        "declared in mentions {id: Slack user id, name} are notified: in markdown with a matching "
+        "literal <at>Name</at> tag, in blockKit with that tag in the card text or in mrkdwn/markdown "
+        "text, or as <@id> or a rich text user element. Other text starting with <! or <@ and @here, "
+        "@channel, @everyone are refused, also in code. A click on a button (not a link button, and "
+        "not a select or checkbox change alone) arrives as an inbox message with the form values; its "
+        "message timestamp equals outboundActivityId. "
+        "The same send_id and request returns the stored receipt without sending; a changed message "
         "or target under it is refused (send_conflict). send_unavailable means nothing was sent "
         "and the send_id stays usable. send_failed and send_rate_limited permit only an "
         "understood explicit retry with the same send_id. sending/unknown "
         "(send_outcome_unknown) may have been posted: inspect divoid_get_slack_send, never "
         "resend or generate a new send_id."
     ))
-    async def divoid_slack_send(send_id: str, target: dict[str, str], body: str,
-                                mentions: list[dict[str, str]] | None = None) -> dict[str, Any]:
-        request: dict[str, Any] = {"target": target, "body": body}
-        if mentions is not None:
-            request["mentions"] = mentions
+    async def divoid_slack_send(send_id: str, target: dict[str, str], body: str | None = None,
+                                mentions: list[dict[str, str]] | None = None,
+                                format: str | None = None,
+                                card: dict[str, Any] | None = None) -> dict[str, Any]:
+        request: dict[str, Any] = {"target": target}
+        for name, value in (("body", body), ("format", format), ("card", card), ("mentions", mentions)):
+            if value is not None:
+                request[name] = value
         return await _execute(send_id, config, request)
 
     @mcp_server.tool(description=(

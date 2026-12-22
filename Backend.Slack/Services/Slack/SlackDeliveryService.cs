@@ -47,7 +47,7 @@ public sealed class SlackDeliveryService : ISlackDeliveryService {
     public Task<SlackDelivery> FindAsync(long callerId, long messageId, string sendId) => Load(callerId, messageId, sendId, null);
 
     /// <inheritdoc />
-    public async Task<SlackDelivery> SendAsync(SlackDelivery send, string text, Func<Transaction, Task> authorize,
+    public async Task<SlackDelivery> SendAsync(SlackDelivery send, Dictionary<string, object> message, Func<Transaction, Task> authorize,
         CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         (SlackDelivery delivery, bool claimed) claim;
@@ -58,7 +58,7 @@ public sealed class SlackDeliveryService : ISlackDeliveryService {
         }
         if (!claim.claimed)
             return claim.delivery;
-        return await AttemptAsync(claim.delivery, text, cancellationToken);
+        return await AttemptAsync(claim.delivery, message, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -113,7 +113,7 @@ public sealed class SlackDeliveryService : ISlackDeliveryService {
             return (delivery, true);
         });
 
-    async Task<SlackDelivery> AttemptAsync(SlackDelivery delivery, string text, CancellationToken cancellationToken) {
+    async Task<SlackDelivery> AttemptAsync(SlackDelivery delivery, Dictionary<string, object> message, CancellationToken cancellationToken) {
         DeliveryState state = DeliveryState.Unknown;
         string code = null;
         string timestamp = null;
@@ -123,7 +123,7 @@ public sealed class SlackDeliveryService : ISlackDeliveryService {
             using CancellationTokenSource timeout = new(SendLimit, clock);
             using CancellationTokenSource attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
             using HttpResponseMessage response = await api.PostAsync("chat.postMessage",
-                SlackPayload.Request(delivery.ConversationId, delivery.ThreadTs, text), attempt.Token);
+                SlackPayload.Request(delivery.ConversationId, delivery.ThreadTs, message), attempt.Token);
             if (response.StatusCode == HttpStatusCode.TooManyRequests) {
                 limited = true;
                 state = DeliveryState.Failed;

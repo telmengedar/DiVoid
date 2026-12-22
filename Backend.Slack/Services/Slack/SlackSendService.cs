@@ -51,7 +51,7 @@ public sealed class SlackSendService : ISlackSendService {
         if (target == null || (target.ConversationId == null) == (target.UserId == null) ||
             !Regex.IsMatch(target.ConversationId ?? target.UserId, target.UserId == null ? @"\A[CDG][A-Z0-9]+\z" : @"\A[UW][A-Z0-9]+\z"))
             throw Invalid("target takes exactly one Slack conversationId or one Slack userId.");
-        string text = SlackPayload.Render(request);
+        Dictionary<string, object> message = SlackPayload.Render(request);
         SlackDelivery send = new() {
             CallerId = callerId,
             SendId = sendId.ToString("D"),
@@ -66,7 +66,7 @@ public sealed class SlackSendService : ISlackSendService {
                     throw;
             }
         }
-        return Receipt(await delivery.SendAsync(send, text, transaction => AuthorizeAsync(callerId, transaction), cancellationToken));
+        return Receipt(await delivery.SendAsync(send, message, transaction => AuthorizeAsync(callerId, transaction), cancellationToken));
     }
 
     /// <inheritdoc />

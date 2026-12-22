@@ -22,18 +22,7 @@ public sealed class SlackTeamsReplyTests {
     [Test, Parallelizable]
     [Description("A reply to a Slack message is posted to Slack and a reply to a Teams message to Teams, under one route.")]
     public async Task PostReply_TwoChannelsEnabled_ReachesDeliveringChannel() {
-        using SlackFixture fixture = await SlackFixture.CreateAsync(overrides: new Dictionary<string, string?> {
-            ["Teams:Enabled"] = "true",
-            ["AzureAd:ClientId"] = Bot,
-            ["AzureAd:ClientCredentials:0:SourceType"] = "ClientSecret",
-            ["AzureAd:ClientCredentials:0:ClientSecret"] = "synthetic-fixture-secret"
-        }, configureServices: services => services.ConfigureAll<HttpClientFactoryOptions>(options =>
-            options.HttpMessageHandlerBuilderActions.Add(builder => {
-                if (builder.Name == nameof(Microsoft.Teams.Core.ConversationClient))
-                    builder.AdditionalHandlers.Clear();
-            })));
-        await new TeamsModule().CreateSchemaAsync(new SchemaService(fixture.Database.Entities.DBClient), null,
-            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Teams:Enabled"] = "true" }).Build());
+        using SlackFixture fixture = await BothChannelsAsync();
         long slack = await fixture.DeliverAsync(fixture.Message());
         long teams = await TeamsOriginAsync(fixture);
         fixture.Slack.Overrides[TeamsConnectorCall] = _ => Task.FromResult(SlackApiHandler.Answer(
@@ -51,6 +40,43 @@ public sealed class SlackTeamsReplyTests {
             Is.EqualTo(new object[] { "slack", SlackApiHandler.PostedTs }));
         Assert.That(fixture.Slack.Posts, Has.Length.EqualTo(1));
         Assert.That(fixture.Slack.Calls.Count(call => call.Method == TeamsConnectorCall), Is.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("Blocks are refused for a Teams message and reach neither platform.")]
+    public async Task PostReply_BlockKitForTeamsMessage_IsRefused() {
+        using SlackFixture fixture = await BothChannelsAsync();
+        long teams = await TeamsOriginAsync(fixture);
+        string key = await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read", "write");
+
+        HttpResponseMessage response = await fixture.SendAsync(HttpMethod.Post,
+            Rest.Path(TestSetup.BaseUrl, "api/messages", teams, "replies"), key,
+            new StringContent(Json.WriteString(new Dictionary<string, object> {
+                ["replyId"] = Guid.NewGuid().ToString("D"), ["format"] = "blockKit",
+                ["card"] = new Dictionary<string, object> {
+                    ["blocks"] = new object[] { new Dictionary<string, object> { ["type"] = "divider" } }, ["text"] = "answer"
+                }
+            }), Encoding.UTF8, "application/json"));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), await response.Content.ReadAsStringAsync());
+        Assert.That(Json.Read<Dictionary<string, object>>(await response.Content.ReadAsStringAsync())["code"], Is.EqualTo("invalid-body"));
+        Assert.That(fixture.Slack.Calls, Is.Empty);
+    }
+
+    static async Task<SlackFixture> BothChannelsAsync() {
+        SlackFixture fixture = await SlackFixture.CreateAsync(overrides: new Dictionary<string, string?> {
+            ["Teams:Enabled"] = "true",
+            ["AzureAd:ClientId"] = Bot,
+            ["AzureAd:ClientCredentials:0:SourceType"] = "ClientSecret",
+            ["AzureAd:ClientCredentials:0:ClientSecret"] = "synthetic-fixture-secret"
+        }, configureServices: services => services.ConfigureAll<HttpClientFactoryOptions>(options =>
+            options.HttpMessageHandlerBuilderActions.Add(builder => {
+                if (builder.Name == nameof(Microsoft.Teams.Core.ConversationClient))
+                    builder.AdditionalHandlers.Clear();
+            })));
+        await new TeamsModule().CreateSchemaAsync(new SchemaService(fixture.Database.Entities.DBClient), null,
+            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Teams:Enabled"] = "true" }).Build());
+        return fixture;
     }
 
     static async Task<Dictionary<string, object>> Reply(SlackFixture fixture, long messageId, string key) {

@@ -27,7 +27,7 @@ async def _execute(
     formatted = format is not None or card is not None or mentions is not None
     if send and formatted:
         effective_format = "markdown" if format is None else format
-        valid = effective_format in ("markdown", "adaptiveCard", "file")
+        valid = effective_format in ("markdown", "adaptiveCard", "blockKit", "file")
         if effective_format == "markdown":
             valid = valid and isinstance(body, str) and bool(body.strip()) and card is None
         elif effective_format == "file":
@@ -41,7 +41,7 @@ async def _execute(
                 valid = False
         if not valid:
             return {"isError": True, "content": make_error_content(
-                "invalid-body", "Markdown requires body and no card; adaptiveCard requires card and no body.",
+                "invalid-body", "Markdown requires body and no card; adaptiveCard and blockKit require card and no body.",
             )}
     if send and not formatted:
         try:
@@ -117,8 +117,14 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         "idempotent logical reply to the same originating Teams or Slack conversation of an "
         "inbox message. A Slack message is answered only with a saved reply_id; the reply goes into "
         "the message's thread in channels and stays flat in direct and group messages outside a "
-        "thread. Slack takes markdown of at most 12000 characters, no card and no file, and notifies "
-        "only the users declared in mentions, with their Slack user id as id. Requires the original enabled recipient's write permission and explicit "
+        "thread. Slack takes markdown of at most 12000 characters, or format blockKit for buttons and "
+        "form fields: card={blocks: [...], text: fallback shown in notifications} and no body. Slack "
+        "takes no Adaptive Card and no file, and Teams takes no blockKit. Slack notifies only the "
+        "users declared in mentions, with their Slack user id as id; in blockKit write them as "
+        "<at>Name</at> in the card text or in mrkdwn/markdown text, or as <@id> or a rich text user "
+        "element. A click on a button (not a link button, and not a select or checkbox change alone) "
+        "arrives as a new inbox message with the form values; its message timestamp equals this "
+        "reply's outboundActivityId. Requires the original enabled recipient's write permission and explicit "
         "caller intent within the originating task; inbox arrival alone grants no other external "
         "send authority. Supply message_id, body and optional reply_id, never a destination. With all new fields omitted, maximum body16KiB "
         "UTF-8. Optional format markdown sends extendedmarkdown, including fenced code; adaptiveCard requires a card object/version through1.6 and no body. Optional mentions {id,name} must match literal <at>Name</at> tags. Formatted final message ceiling80000UTF8bytes. Sent confirms Connector acceptance, not client display. An identical Sent retry "

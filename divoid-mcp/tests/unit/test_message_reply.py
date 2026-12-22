@@ -363,9 +363,27 @@ async def test_card_only_send_is_post_with_saved_key_and_never_status_get(server
     assert len(respx.calls) == 1
 
 
+@respx.mock
+async def test_block_kit_reply_posts_card_without_body(server):
+    route = respx.post("http://divoid.test/messages/7/replies").mock(
+        return_value=httpx.Response(200, json={"state": "sent"})
+    )
+    card = {"blocks": [{"type": "divider"}], "text": "decide"}
+
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "reply_id": _REPLY_ID, "format": "blockKit", "card": card,
+    })
+
+    assert result["state"] == "sent"
+    assert json.loads(route.calls[0].request.content) == {
+        "replyId": _REPLY_ID, "format": "blockKit", "card": card,
+    }
+
+
 @pytest.mark.parametrize("payload", [{}, {"format": "markdown"}, {"format": "adaptiveCard"},
     {"format": ""}, {"format": "html", "body": "x"},
-    {"format": "adaptiveCard", "card": {}, "body": "wrong"}])
+    {"format": "adaptiveCard", "card": {}, "body": "wrong"},
+    {"format": "blockKit"}, {"format": "blockKit", "card": {}, "body": "wrong"}])
 @respx.mock
 async def test_invalid_send_intent_never_falls_through_to_get(server, payload):
     result = await server._tool_manager.call_tool("divoid_reply_message", {"message_id": 7, **payload})

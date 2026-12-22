@@ -45,6 +45,20 @@ async def test_send_posts_the_saved_request(server):
 
 
 @respx.mock
+async def test_send_posts_blocks_without_a_body(server):
+    route = respx.post(_SENDS).mock(return_value=httpx.Response(200, json={"state": "sent"}))
+    card = {"blocks": [{"type": "divider"}], "text": "decide"}
+
+    await call(server, "divoid_slack_send", {
+        "send_id": _ID, "target": {"conversationId": "C1"}, "format": "blockKit", "card": card,
+    })
+
+    assert json.loads(route.calls.last.request.content) == {
+        "sendId": _ID, "target": {"conversationId": "C1"}, "format": "blockKit", "card": card,
+    }
+
+
+@respx.mock
 async def test_receipt_is_read_without_sending(server):
     respx.get(f"{_SENDS}/{_ID}").mock(return_value=httpx.Response(200, json={"state": "unknown"}))
 

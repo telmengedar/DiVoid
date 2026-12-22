@@ -79,6 +79,34 @@ public sealed class SlackIngestService : ISlackIngestService {
         }, received.Text, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public async Task<bool> ReceiveInteractionAsync(Dictionary<string, object> request, string payload, CancellationToken cancellationToken) {
+        if (request.GetValueOrDefault("type") as string != "block_actions")
+            return Drop("unsubscribed");
+        SlackInteraction click = Json.Read<SlackInteraction>(payload);
+        SlackAction action = click.Actions?.FirstOrDefault();
+        if (action?.Type != "button" || IsLink(click.Message, action))
+            return Drop("not-submitting");
+        SlackEnvelope envelope = new() { ApiAppId = click.ApiAppId, TeamId = click.Team?.Id, Event = new SlackEvent() };
+        string channel = click.Channel?.Id;
+        string ts = click.Container?.MessageTs;
+        string user = click.User?.Id;
+        string once = action.ActionTs ?? click.TriggerId;
+        if (!Addressed(envelope, channel, ts, user, once))
+            return Drop("incomplete");
+        string content = $"{user} clicked the button {action.ActionId} of block {action.BlockId} on the message {ts} in conversation {channel}." +
+            $"\n\nButton value: {action.Value}\n\nForm values:\n{Json.WriteString(click.State?.GetValueOrDefault("values"))}";
+        return await HearAsync(envelope, request, new SlackInbound {
+            Kind = "submission",
+            Replyable = true,
+            EventKey = EventKey("submission", envelope.TeamId, channel, ts, user, action.BlockId, action.ActionId, once),
+            ConversationId = channel,
+            ThreadTs = click.Message?.ThreadTs,
+            SenderId = user,
+            SenderWorkspaceId = click.User.TeamId
+        }, content, cancellationToken);
+    }
+
     Task<bool> ReceiveChangeAsync(SlackEnvelope envelope, Dictionary<string, object> request, bool deleted, CancellationToken cancellationToken) {
         SlackEvent received = envelope.Event;
         SlackEvent changed = deleted ? received.PreviousMessage : received.Message;
@@ -140,6 +168,9 @@ public sealed class SlackIngestService : ISlackIngestService {
         SlackIdentityResponse own = await identity.GetAsync(budget.Token);
         if (own == null)
             return Undetermined("auth.test");
+        bool foreign = entry.Kind == "submission" && entry.SenderWorkspaceId != own.TeamId;
+        if (foreign && !await partners.IsListedAsync(entry.ConversationId))
+            return Drop("channel-closed");
         if (entry.SenderId == own.UserId)
             return Drop("not-human");
         if (envelope.Event.Item != null && envelope.Event.ItemUser != own.UserId)
@@ -157,9 +188,9 @@ public sealed class SlackIngestService : ISlackIngestService {
 
         bool ownMember = sender.TeamId == own.TeamId && sender.IsStranger != true && sender.IsExternal != true &&
             sender.IsRestricted != true && sender.IsUltraRestricted != true;
-        bool throughList = shared || !ownMember;
+        bool throughList = shared || foreign || !ownMember;
         if (throughList) {
-            if (!shared && !await partners.IsListedAsync(entry.ConversationId))
+            if (!shared && !foreign && !await partners.IsListedAsync(entry.ConversationId))
                 return Drop("channel-closed");
             SlackConversationResponse conversation = await api.GetAsync<SlackConversationResponse>("conversations.info",
                 new QueryParameters(new QueryParameter("channel", entry.ConversationId)), budget.Token);
@@ -231,6 +262,18 @@ public sealed class SlackIngestService : ISlackIngestService {
     static bool Addressed(SlackEnvelope envelope, params string[] required) =>
         !string.IsNullOrEmpty(envelope.ApiAppId) && !envelope.ApiAppId.Contains('\n') && !string.IsNullOrEmpty(envelope.TeamId) &&
         required.All(value => !string.IsNullOrEmpty(value));
+
+    static bool IsLink(SlackClickedMessage message, SlackAction action) =>
+        message?.Blocks?.OfType<Dictionary<string, object>>()
+            .Where(block => block.GetValueOrDefault("block_id") as string == action.BlockId)
+            .Any(block => HoldsLink(block, action.ActionId)) == true;
+
+    static bool HoldsLink(object value, string actionId) => value switch {
+        Dictionary<string, object> fields => fields.GetValueOrDefault("action_id") as string == actionId && fields.ContainsKey("url") ||
+            fields.Values.Any(nested => HoldsLink(nested, actionId)),
+        IEnumerable<object> items => items.Any(nested => HoldsLink(nested, actionId)),
+        _ => false
+    };
 
     static SlackInbound Occurrence(SlackEnvelope envelope, string conversation, string thread, string actor) => new() {
         Kind = "event",
