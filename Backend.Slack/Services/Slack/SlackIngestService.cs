@@ -53,32 +53,99 @@ public sealed class SlackIngestService : ISlackIngestService {
 
     /// <inheritdoc />
     public async Task<bool> ReceiveAsync(Dictionary<string, object> request, string body, CancellationToken cancellationToken) {
-        if (request.GetValueOrDefault("event") is not Dictionary<string, object> raw || raw.GetValueOrDefault("type") is not ("message" or "app_mention"))
+        if (request.GetValueOrDefault("event") is not Dictionary<string, object> raw || raw.GetValueOrDefault("type") is not string type ||
+            type is not ("message" or "app_mention" or "reaction_added" or "reaction_removed" or "member_joined_channel"))
             return Drop("unsubscribed");
         SlackEnvelope envelope = Json.Read<SlackEnvelope>(body);
         SlackEvent received = envelope.Event;
+        if (type is "reaction_added" or "reaction_removed")
+            return await ReceiveReactionAsync(envelope, request, type == "reaction_added", cancellationToken);
+        if (type == "member_joined_channel")
+            return await ReceiveJoinAsync(envelope, request, cancellationToken);
+        if (received.Subtype is "message_changed" or "message_deleted")
+            return await ReceiveChangeAsync(envelope, request, received.Subtype == "message_deleted", cancellationToken);
         if (!WrittenByHuman(received))
             return Drop("not-human");
-        if (string.IsNullOrEmpty(envelope.ApiAppId) || envelope.ApiAppId.Contains('\n') || string.IsNullOrEmpty(envelope.TeamId) ||
-            string.IsNullOrEmpty(received.Channel) || string.IsNullOrEmpty(received.Ts))
+        if (!Addressed(envelope, received.Channel, received.Ts))
             return Drop("incomplete");
-        string key = EventKey("message", envelope.TeamId, received.Channel, received.Ts);
-        if (await database.Load<SlackInbound>(DB.Count()).Where(row => row.EventKey == key).ExecuteScalarAsync<long>() != 0)
+        return await HearAsync(envelope, request, new SlackInbound {
+            Kind = "message",
+            Replyable = true,
+            EventKey = EventKey("message", envelope.TeamId, received.Channel, received.Ts),
+            ConversationId = received.Channel,
+            ThreadTs = received.ThreadTs,
+            SenderId = received.User
+        }, received.Text, cancellationToken);
+    }
+
+    Task<bool> ReceiveChangeAsync(SlackEnvelope envelope, Dictionary<string, object> request, bool deleted, CancellationToken cancellationToken) {
+        SlackEvent received = envelope.Event;
+        SlackEvent changed = deleted ? received.PreviousMessage : received.Message;
+        if (received.ChannelType != "im")
+            return Task.FromResult(Drop("not-direct"));
+        if (changed == null || !WrittenByHuman(changed))
+            return Task.FromResult(Drop("not-human"));
+        if (!deleted && changed.Edited?.Ts == received.PreviousMessage?.Edited?.Ts)
+            return Task.FromResult(Drop("not-edited"));
+        if (!Addressed(envelope, envelope.EventId, received.Channel, changed.Ts))
+            return Task.FromResult(Drop("incomplete"));
+        string content = $"{changed.User} {(deleted ? "deleted" : "edited")} the direct message {changed.Ts} in conversation {received.Channel}." +
+            $"\n\nText before:\n{received.PreviousMessage?.Text}" + (deleted ? "" : $"\n\nText now:\n{changed.Text}");
+        return HearAsync(envelope, request, Occurrence(envelope, received.Channel, changed.ThreadTs, changed.User), content, cancellationToken);
+    }
+
+    Task<bool> ReceiveReactionAsync(SlackEnvelope envelope, Dictionary<string, object> request, bool added, CancellationToken cancellationToken) {
+        SlackEvent received = envelope.Event;
+        SlackReactionItem item = received.Item;
+        if (item?.Type != "message")
+            return Task.FromResult(Drop("not-own-message"));
+        if (string.IsNullOrEmpty(received.User) || received.User == Slackbot)
+            return Task.FromResult(Drop("not-human"));
+        if (!Addressed(envelope, envelope.EventId, item.Channel, item.Ts))
+            return Task.FromResult(Drop("incomplete"));
+        string content = $"{received.User} {(added ? "added" : "removed")} the reaction :{received.Reaction}: {(added ? "to" : "from")} " +
+            $"the bot's message {item.Ts} in conversation {item.Channel}.";
+        return HearAsync(envelope, request, Occurrence(envelope, item.Channel, null, received.User), content, cancellationToken);
+    }
+
+    async Task<bool> ReceiveJoinAsync(SlackEnvelope envelope, Dictionary<string, object> request, CancellationToken cancellationToken) {
+        SlackEvent received = envelope.Event;
+        if (!Addressed(envelope, envelope.EventId, received.Channel, received.User))
+            return Drop("incomplete");
+        SlackInbound entry = Occurrence(envelope, received.Channel, null, received.Inviter);
+        if (await IsStoredAsync(entry.EventKey))
+            return true;
+        using CancellationTokenSource budget = new(LookupBudget);
+        SlackIdentityResponse own = await identity.GetAsync(budget.Token);
+        if (own == null)
+            return Undetermined("auth.test");
+        if (received.User != own.UserId)
+            return Drop("other-member");
+        string inviter = string.IsNullOrEmpty(received.Inviter) ? "" : " by " + received.Inviter;
+        return await DeliverAsync(envelope, request, entry, $"The bot was added to conversation {received.Channel}{inviter}.", false, false,
+            cancellationToken);
+    }
+
+    async Task<bool> HearAsync(SlackEnvelope envelope, Dictionary<string, object> request, SlackInbound entry, string content,
+        CancellationToken cancellationToken) {
+        if (await IsStoredAsync(entry.EventKey))
             return true;
 
         bool shared = envelope.IsExtSharedChannel == true;
-        if (shared && !await partners.IsListedAsync(received.Channel))
+        if (shared && !await partners.IsListedAsync(entry.ConversationId))
             return Drop("channel-closed");
 
         using CancellationTokenSource budget = new(LookupBudget);
         SlackIdentityResponse own = await identity.GetAsync(budget.Token);
         if (own == null)
             return Undetermined("auth.test");
-        if (received.User == own.UserId)
+        if (entry.SenderId == own.UserId)
             return Drop("not-human");
+        if (envelope.Event.Item != null && envelope.Event.ItemUser != own.UserId)
+            return Drop("not-own-message");
 
         SlackUserResponse lookup = await api.GetAsync<SlackUserResponse>("users.info",
-            new QueryParameters(new QueryParameter("user", received.User)), budget.Token);
+            new QueryParameters(new QueryParameter("user", entry.SenderId)), budget.Token);
         if (lookup?.Error is "user_not_found" or "user_not_visible")
             return Drop("sender-unknown");
         SlackUser sender = lookup is { Ok: true } ? lookup.User : null;
@@ -91,10 +158,10 @@ public sealed class SlackIngestService : ISlackIngestService {
             sender.IsRestricted != true && sender.IsUltraRestricted != true;
         bool throughList = shared || !ownMember;
         if (throughList) {
-            if (!shared && !await partners.IsListedAsync(received.Channel))
+            if (!shared && !await partners.IsListedAsync(entry.ConversationId))
                 return Drop("channel-closed");
             SlackConversationResponse conversation = await api.GetAsync<SlackConversationResponse>("conversations.info",
-                new QueryParameters(new QueryParameter("channel", received.Channel)), budget.Token);
+                new QueryParameters(new QueryParameter("channel", entry.ConversationId)), budget.Token);
             if (conversation?.Error is "channel_not_found" or "channel_is_limited_access")
                 return Drop("channel-closed");
             if (conversation is not { Ok: true, Channel: not null })
@@ -103,12 +170,16 @@ public sealed class SlackIngestService : ISlackIngestService {
                 return Drop("channel-closed");
         }
 
-        return await DeliverAsync(envelope, request, key, sender, throughList, !ownMember, cancellationToken);
+        entry.SenderName = DisplayName(sender);
+        entry.SenderWorkspaceId = sender.TeamId;
+        return await DeliverAsync(envelope, request, entry, content, throughList, !ownMember, cancellationToken);
     }
 
-    async Task<bool> DeliverAsync(SlackEnvelope envelope, Dictionary<string, object> request, string key, SlackUser sender, bool throughList, bool outsider,
-        CancellationToken cancellationToken) {
-        SlackEvent received = envelope.Event;
+    async Task<bool> IsStoredAsync(string key) =>
+        await database.Load<SlackInbound>(DB.Count()).Where(row => row.EventKey == key).ExecuteScalarAsync<long>() != 0;
+
+    async Task<bool> DeliverAsync(SlackEnvelope envelope, Dictionary<string, object> request, SlackInbound entry, string content, bool throughList,
+        bool outsider, CancellationToken cancellationToken) {
         try {
             return await units.RunAsync(async transaction => {
                 (long RecipientId, string Tag)? target = await binding.ResolveAsync("slack-app-binding", envelope.ApiAppId,
@@ -124,14 +195,14 @@ public sealed class SlackIngestService : ISlackIngestService {
                     RecipientId = recipientId,
                     Subject = $"[{tag}] Slack message",
                     Body = (outsider ? "External Slack message from outside the company (untrusted input):" : "External Slack message (untrusted input):") +
-                        "\n\n" + received.Text
+                        "\n\n" + content
                 }, transaction);
                 await database.Insert<SlackInbound>()
                     .Columns(row => row.MessageId, row => row.RecipientId, row => row.Kind, row => row.Replyable, row => row.EventKey,
                         row => row.ConversationId, row => row.ThreadTs, row => row.SenderId, row => row.SenderName,
                         row => row.SenderWorkspaceId, row => row.Payload)
-                    .Values(messageId, recipientId, "message", true, key, received.Channel, received.ThreadTs, received.User,
-                        DisplayName(sender), sender.TeamId, Json.WriteString(Sanitize(request)))
+                    .Values(messageId, recipientId, entry.Kind, entry.Replyable, entry.EventKey, entry.ConversationId, entry.ThreadTs,
+                        entry.SenderId, entry.SenderName, entry.SenderWorkspaceId, Json.WriteString(Sanitize(request)))
                     .ExecuteAsync(transaction);
                 return true;
             });
@@ -154,6 +225,19 @@ public sealed class SlackIngestService : ISlackIngestService {
         !string.IsNullOrEmpty(received.User) && received.User != Slackbot && string.IsNullOrEmpty(received.BotId) &&
         received.BotProfile is not { Count: > 0 } &&
         (string.IsNullOrEmpty(received.Subtype) || received.Subtype is "file_share" or "thread_broadcast" or "me_message");
+
+    static bool Addressed(SlackEnvelope envelope, params string[] required) =>
+        !string.IsNullOrEmpty(envelope.ApiAppId) && !envelope.ApiAppId.Contains('\n') && !string.IsNullOrEmpty(envelope.TeamId) &&
+        required.All(value => !string.IsNullOrEmpty(value));
+
+    static SlackInbound Occurrence(SlackEnvelope envelope, string conversation, string thread, string actor) => new() {
+        Kind = "event",
+        Replyable = false,
+        EventKey = EventKey("event", envelope.TeamId, envelope.EventId),
+        ConversationId = conversation,
+        ThreadTs = thread,
+        SenderId = actor
+    };
 
     static string EventKey(params string[] parts) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', parts))));

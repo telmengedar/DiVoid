@@ -12,6 +12,10 @@ public sealed class SlackEvent {
     /// <summary>The conversation identifier.</summary>
     public string Channel { get; set; }
 
+    /// <summary>The kind of the conversation, absent on a mention.</summary>
+    [DataMember(Name = "channel_type")]
+    public string ChannelType { get; set; }
+
     /// <summary>The acting user.</summary>
     public string User { get; set; }
 
@@ -35,4 +39,27 @@ public sealed class SlackEvent {
 
     /// <summary>The attached files.</summary>
     public SlackFile[] Files { get; set; }
+
+    /// <summary>The message as it is after a change.</summary>
+    public SlackEvent Message { get; set; }
+
+    /// <summary>The message as it was before a change.</summary>
+    [DataMember(Name = "previous_message")]
+    public SlackEvent PreviousMessage { get; set; }
+
+    /// <summary>The mark of the last edit of a message.</summary>
+    public SlackEdit Edited { get; set; }
+
+    /// <summary>The name of a reaction.</summary>
+    public string Reaction { get; set; }
+
+    /// <summary>The thing reacted to.</summary>
+    public SlackReactionItem Item { get; set; }
+
+    /// <summary>The author of the thing reacted to.</summary>
+    [DataMember(Name = "item_user")]
+    public string ItemUser { get; set; }
+
+    /// <summary>The user who added a member to a conversation.</summary>
+    public string Inviter { get; set; }
 }
