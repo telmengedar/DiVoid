@@ -334,7 +334,8 @@ public class NodeChangeFeedTests {
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task NodeChanges_ConnectionCapacityCancellationAndIndependentOwners() {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
+        NodeChangeDisconnectSignal disconnected = new();
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(configureServices: services => services.AddSingleton<IStartupFilter>(disconnected));
         List<NodeChangeFeedConnection> streams = [];
         try {
             for (int index = 0; index < 8; ++index)
@@ -346,6 +347,7 @@ public class NodeChangeFeedTests {
                 Assert.That(await stream.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
             await streams[0].DisposeAsync();
             streams.RemoveAt(0);
+            await disconnected.Completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await using NodeChangeFeedConnection replacement = await Connect(fixture);
         } finally {
             foreach (NodeChangeFeedConnection stream in streams)
