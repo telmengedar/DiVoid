@@ -106,7 +106,7 @@ public class TeamsAuthorDisplayNameTests {
             Microsoft.Teams.Core.Schema.CoreActivity.FromJsonString(Json.WriteString(Activity("Toni"))));
         Assert.That(activity.From, Is.Not.Null);
         activity.From!.Name = "invalid\ud800";
-        long id = await fixture.Host.Services.GetRequiredService<TeamsMessageService>().ReceiveAsync((Microsoft.Teams.Apps.MessageActivity)activity, default);
+        long id = await fixture.Host.Services.GetRequiredService<ITeamsIngestService>().ReceiveAsync((Microsoft.Teams.Apps.MessageActivity)activity, default);
         Assert.That(id, Is.GreaterThan(0));
         Assert.That((await database.Entities.Load<TeamsInboxMessage>().Where(row => row.MessageId == id).ExecuteEntityAsync()).ExternalAuthorDisplayName, Is.Null);
     }

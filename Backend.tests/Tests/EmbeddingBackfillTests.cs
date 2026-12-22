@@ -57,6 +57,20 @@ public class EmbeddingBackfillTests
             "Embedding must remain null — capability was disabled so RunAsync must be a no-op");
     }
 
+    [Test, Parallelizable, Category("Unit")]
+    [Description("A vector store without an active producer fails the backfill naming the cause and reads no node, instead of reporting a no-op.")]
+    public async Task RunAsync_VectorStoreWithoutProducer_FailsNamingCause()
+    {
+        using DatabaseFixture fixture = new();
+        EmbeddingBackfillService backfill = MakeBackfill(fixture, new EmbeddingCapability(true));
+        EmbeddingBackfillService control = MakeBackfill(fixture, DisabledCapability);
+        await control.RunAsync();
+
+        InvalidOperationException? exception = Assert.ThrowsAsync<InvalidOperationException>(() => backfill.RunAsync());
+
+        Assert.That(exception!.Message, Does.Contain("no embedding producer is active"));
+    }
+
     // -----------------------------------------------------------------------
     // 2. Capability enabled on SQLite — selection logic tests
     //

@@ -1,5 +1,7 @@
 using Backend.Init;
 using Backend.Services.Embeddings;
+using Backend.tests.Fixtures;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
@@ -84,6 +86,24 @@ public class EmbeddingModelGuardServiceTests {
         Assert.Multiple(() => {
             guard.VerifyNoOtherCalls();
             producer.VerifyNoOtherCalls();
+        });
+    }
+
+
+    [Test, Parallelizable]
+    [Description("A vector store without a producer starts without the guard and the preparation, and logs that semantic search is off.")]
+    public async Task StartAsync_VectorStoreWithoutProducer_TouchesNeitherGuardNorProducer() {
+        Mock<IEmbeddingModelGuard> guard = new();
+        LogCapture log = new();
+        using ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddProvider(log));
+        EmbeddingModelGuardService service = new(guard.Object, new EmbeddingCapability(true), factory.CreateLogger<EmbeddingModelGuardService>());
+
+        await service.StartAsync(CancellationToken.None);
+
+        Assert.Multiple(() => {
+            guard.VerifyNoOtherCalls();
+            Assert.That(log.Messages, Has.One.Contain("semantic search is off"));
+            Assert.That(log.Entries.Single().Level, Is.EqualTo(LogLevel.Warning));
         });
     }
 }

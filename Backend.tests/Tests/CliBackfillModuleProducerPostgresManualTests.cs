@@ -70,4 +70,21 @@ public class CliBackfillModuleProducerPostgresManualTests {
             Assert.That(database.Scalar<bool>("SELECT embedding IS NULL FROM node WHERE id = @id", ("id", id)), Is.True);
         });
     }
+
+    [Test]
+    [Explicit("Manual Postgres test - requires POSTGRES_CONNECTION to a superuser connection with the pgvector extension available.")]
+    [Category("PostgresManual")]
+    [Description("The backfill verb exits with 1 naming the missing producer when the entry carries no producer module, and embeds nothing.")]
+    public async Task RunAsync_BackfillVectorStoreWithoutProducer_ExitsOneNamingCause() {
+        using EmbeddingPostgresDatabase database = new();
+        long id = await SeedNode(database);
+
+        CliResult result = await CliInProcess.RunAsync(() => CliDispatcher.RunAsync(["backfill-embeddings"]), Environment(database, string.Empty));
+
+        Assert.Multiple(() => {
+            Assert.That(result.ExitCode, Is.EqualTo(1));
+            Assert.That(result.StdErr, Does.Contain("no embedding producer is active"));
+            Assert.That(database.Scalar<bool>("SELECT embedding IS NULL FROM node WHERE id = @id", ("id", id)), Is.True);
+        });
+    }
 }

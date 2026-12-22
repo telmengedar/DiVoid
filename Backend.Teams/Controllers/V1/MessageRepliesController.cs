@@ -10,12 +10,15 @@ namespace Backend.Controllers.V1;
 /// <summary>Independently idempotent replies to the authenticated original conversation.</summary>
 [ApiController, Route("api/messages/{messageId:long}/replies")]
 public class MessageRepliesController : ControllerBase {
-    readonly TeamsMessageService transport;
+    readonly ITeamsReplyService replies;
+    readonly ITeamsFileTransferService files;
 
     /// <summary>Creates the logical-reply resource controller.</summary>
-    /// <param name="transport">The retained-origin transport.</param>
-    public MessageRepliesController(TeamsMessageService transport) {
-        this.transport = transport;
+    /// <param name="replies">The retained-origin replies.</param>
+    /// <param name="files">The staged file replies.</param>
+    public MessageRepliesController(ITeamsReplyService replies, ITeamsFileTransferService files) {
+        this.replies = replies;
+        this.files = files;
     }
 
     /// <summary>Reads one original-recipient-authorized logical reply receipt.</summary>
@@ -30,7 +33,7 @@ public class MessageRepliesController : ControllerBase {
     [ProducesResponseType(404, Type = typeof(ErrorResponse))]
     [ProducesResponseType(500, Type = typeof(ErrorResponse))]
     public Task<MessageReplyDetails> Get(long messageId, string replyId) =>
-        transport.GetReplyAsync(User.GetDivoidUserId(), messageId, ParseId(replyId));
+        replies.GetReplyAsync(User.GetDivoidUserId(), messageId, ParseId(replyId));
 
     /// <summary>Attempts one explicit logical response to the saved original conversation.</summary>
     /// <param name="messageId">The original inbox identifier.</param>
@@ -48,7 +51,9 @@ public class MessageRepliesController : ControllerBase {
     [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public Task<MessageReplyDetails> Create(long messageId, [FromBody] MessageReplyRequest reply, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(reply);
-        return transport.CreateReplyAsync(User.GetDivoidUserId(), messageId, ParseId(reply.ReplyId), reply, cancellationToken);
+        return reply.Format == "file"
+            ? files.ReplyFileAsync(User.GetDivoidUserId(), messageId, ParseId(reply.ReplyId), reply, cancellationToken)
+            : replies.CreateReplyAsync(User.GetDivoidUserId(), messageId, ParseId(reply.ReplyId), reply, cancellationToken);
     }
 
     static Guid ParseId(string value) => Guid.TryParse(value, out Guid id) && id != Guid.Empty

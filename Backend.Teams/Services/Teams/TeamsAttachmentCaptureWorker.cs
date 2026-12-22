@@ -21,21 +21,22 @@ public sealed class TeamsAttachmentCaptureWorker(IServiceScopeFactory scopes, IL
                 using IServiceScope scope = scopes.CreateScope();
                 TeamsAttachmentCaptureService captures = scope.ServiceProvider.GetRequiredService<TeamsAttachmentCaptureService>();
                 stage = "file-transfer";
-                TeamsMessageService teams = scope.ServiceProvider.GetRequiredService<TeamsMessageService>();
-                if (await teams.ProcessFileTransferAsync(stoppingToken)) continue;
+                ITeamsFileTransferService files = scope.ServiceProvider.GetRequiredService<ITeamsFileTransferService>();
+                if (await files.ProcessFileTransferAsync(stoppingToken)) continue;
                 stage = "reconcile";
                 await captures.ReconcileAsync(stoppingToken);
                 stage = "cleanup";
-                reconcileCursor = await teams.ReconcileDeletedMessagesAsync(reconcileCursor);
-                await scope.ServiceProvider.GetRequiredService<TeamsMessageService>().CleanupAttachmentsAsync();
+                ITeamsRetentionService retention = scope.ServiceProvider.GetRequiredService<ITeamsRetentionService>();
+                reconcileCursor = await retention.ReconcileDeletedMessagesAsync(reconcileCursor);
+                await retention.CleanupAttachmentsAsync();
                 stage = "capture";
                 if (await captures.CaptureNextAsync(stoppingToken)) continue;
             } catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception exception) {
-                Exception[] causes = TeamsMessageService.FailureCauses(exception).ToArray();
-                if (causes.Any(TeamsMessageService.QuotesInput))
+                Exception[] causes = TeamsFailureDiagnostics.FailureCauses(exception).ToArray();
+                if (causes.Any(TeamsFailureDiagnostics.QuotesInput))
                     logger.LogError("Teams attachment capture failure stage={Stage} exceptions={ExceptionDetails}; durable work remains pending.",
-                        stage, string.Join("\n", causes.Select(TeamsMessageService.MessageFreeStack)));
+                        stage, string.Join("\n", causes.Select(TeamsFailureDiagnostics.MessageFreeStack)));
                 else
                     logger.LogError(exception, "Teams attachment capture failure stage={Stage}; durable work remains pending.", stage);
             }

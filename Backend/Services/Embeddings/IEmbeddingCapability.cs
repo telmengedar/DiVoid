@@ -8,14 +8,13 @@ namespace Backend.Services.Embeddings;
 public interface IEmbeddingCapability {
 
     /// <summary>
-    /// true when the active database is Postgres and the embedding() custom function
-    /// should be called on text-content uploads.
+    /// true when the active database is Postgres and stores vectors, whether or not a producer is active.
     /// false on SQLite (test fixture) — the embedding step is skipped entirely.
     /// </summary>
     bool IsEnabled { get; }
 
     /// <summary>
-    /// the registered embedding producer, null when none is registered
+    /// the registered embedding producer, null when none is registered: semantic queries are refused and writes clear the vector they would have recomputed
     /// </summary>
     IEmbeddingProducer Producer { get; }
 }

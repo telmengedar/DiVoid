@@ -2,6 +2,7 @@ using Backend.Models.Users;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
 using Pooshit.AspNetCore.Services.Patches;
+using Pooshit.Ocelot.Clients;
 
 namespace Backend.Services.Users;
 
@@ -23,6 +24,14 @@ public interface IUserService {
     /// <param name="userId">id of user to get</param>
     /// <returns>user details</returns>
     Task<UserDetails> GetUserById(long userId);
+
+    /// <summary>
+    /// determines whether a user exists and is enabled
+    /// </summary>
+    /// <param name="userId">id of user to check</param>
+    /// <param name="transaction">transaction to read in, if any</param>
+    /// <returns>true if the user exists and is enabled, false otherwise</returns>
+    Task<bool> IsEnabled(long userId, Transaction transaction = null);
 
     /// <summary>
     /// lists existing users

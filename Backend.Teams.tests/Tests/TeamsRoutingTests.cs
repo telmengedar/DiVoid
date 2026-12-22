@@ -30,7 +30,7 @@ public class TeamsRoutingTests {
         long id = await Receive(fixture);
         fixture.Host.Connector.ResponseBarrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
         using CancellationTokenSource cancellation = new();
-        Task<MessageReplyDiagnosis> pending = fixture.Host.Services.GetRequiredService<TeamsMessageService>()
+        Task<MessageReplyDiagnosis> pending = fixture.Host.Services.GetRequiredService<ITeamsReplyService>()
             .DiagnoseAsync(database.RecipientId, id, cancellation.Token);
         await fixture.Host.Connector.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -561,8 +561,8 @@ public class TeamsRoutingTests {
         long id = await Receive(fixture);
         fixture.Host.Connector.ResponseBarrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
         using CancellationTokenSource cancellation = new();
-        TeamsMessageService service = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
-        Task<MessageReplyReceipt> reply = service.ReplyAsync(database.RecipientId, id, "explicit cancelled reply", cancellation.Token);
+        ITeamsReplyService service = fixture.Host.Services.GetRequiredService<ITeamsReplyService>();
+        Task<MessageReplyReceipt> reply = service.ReplyAsync(database.RecipientId, id, new MessageReplyBody { Body = "explicit cancelled reply" }, cancellation.Token);
         await fixture.Host.Connector.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         cancellation.Cancel();
@@ -718,7 +718,7 @@ public class TeamsRoutingTests {
         Assert.That(logged.Fields["MessageId"], Is.EqualTo(id));
         Assert.That(logged.Exception, Is.TypeOf<Pooshit.Ocelot.Errors.StatementException>());
         Assert.That(logged.Exception!.InnerException, Is.TypeOf<Microsoft.Data.Sqlite.SqliteException>());
-        Assert.That(logged.Exception!.StackTrace, Does.Contain(nameof(TeamsMessageService)));
+        Assert.That(logged.Exception!.StackTrace, Does.Contain(nameof(TeamsOutbound)));
         TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>().Where(value => value.MessageId == id).ExecuteEntityAsync();
         Assert.That(origin.ReplyState, Is.EqualTo(TeamsReplyState.Sending));
         Assert.That(origin.OutboundActivityId, Is.Null);
