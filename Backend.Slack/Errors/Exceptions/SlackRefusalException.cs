@@ -15,7 +15,7 @@ public sealed class SlackRefusalException : MessageReplyException {
     const int MaximumElementLength = 40;
     readonly string refusedText;
 
-    /// <summary>Creates the refusal of a part of a text. The message carries no part of the text, so that it may be logged.</summary>
+    /// <summary>Creates the refusal of a part of a text.</summary>
     /// <param name="refusedText">The part of the text which caused the refusal.</param>
     public SlackRefusalException(string refusedText) : this(refusedText, NotationRefused) { }
 
