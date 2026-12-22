@@ -54,7 +54,7 @@ public sealed class JwtAuthFixture : IDisposable
         string discoveryJson = BuildDiscoveryDocument(discoveryIssuer ?? TestAuthority);
         metadata = new FakeJwksHandlerPublic(TestAuthority, discoveryJson, jwks);
 
-        string dbPath = $"/tmp/divoid_jwt_auth_test_{Guid.NewGuid():N}.db3";
+        string dbPath = TestRunDirectory.DatabasePath($"divoid_jwt_auth_test_{Guid.NewGuid():N}");
 
         factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
             builder.ConfigureAppConfiguration((_, config) => {

@@ -34,7 +34,7 @@ public class CorsPreflightAuthPipelineOrderTests {
 
     [OneTimeSetUp]
     public void Setup() {
-        string dbPath = $"/tmp/divoid_cors_auth_order_test_{Guid.NewGuid():N}.db3";
+        string dbPath = TestRunDirectory.DatabasePath($"divoid_cors_auth_order_test_{Guid.NewGuid():N}");
 
         // Build RSA signing key the same way JwtAuthFixture does so the JWT middleware
         // starts without a live Keycloak instance. CORS origins are layered on top.

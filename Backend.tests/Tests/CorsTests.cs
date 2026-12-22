@@ -28,7 +28,7 @@ public class CorsTests {
 
     [OneTimeSetUp]
     public void Setup() {
-        string dbName = $"/tmp/divoid_cors_test_{Guid.NewGuid():N}.db3";
+        string dbName = TestRunDirectory.DatabasePath($"divoid_cors_test_{Guid.NewGuid():N}");
         factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
             builder.ConfigureAppConfiguration((_, config) => {
                 config.AddInMemoryCollection(new Dictionary<string, string?> {
