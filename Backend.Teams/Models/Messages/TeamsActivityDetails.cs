@@ -53,12 +53,6 @@ public sealed class TeamsActivityDetails {
     /// <summary>The original message correlated to a redelivery variant.</summary>
     public long? OriginalMessageId { get; set; }
 
-    /// <summary>The exact-byte delivery count.</summary>
-    public long ReceiptCount { get; set; }
-
-    /// <summary>The last receipt time in Unix seconds.</summary>
-    public long LastReceivedAt { get; set; }
-
     /// <summary>Whether original-origin replies are supported.</summary>
     public bool Replyable { get; set; }
 

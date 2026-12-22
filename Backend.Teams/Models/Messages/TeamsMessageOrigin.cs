@@ -37,9 +37,6 @@ public class TeamsMessageOrigin {
     /// <summary>The native external sender identifier.</summary>
     public string SenderId { get; set; }
 
-    /// <summary>The inbox consumption time in UTC Unix seconds.</summary>
-    public long? ConsumedAt { get; set; }
-
     /// <summary>The retained route expiration in UTC Unix seconds.</summary>
     [Index("expiry")]
     public long? ExpiresAt { get; set; }
