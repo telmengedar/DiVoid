@@ -224,11 +224,8 @@ public sealed class SlackIngressTests {
     }
 
     [Test, Parallelizable]
-    [Description("Edits, deletions, joins and events which are no messages are acknowledged and dropped.")]
-    [TestCase("""{"type":"message","subtype":"message_changed","channel":"D0DIRECT","ts":"1.2","message":{"user":"U0MEMBER","text":"new"}}""")]
-    [TestCase("""{"type":"message","subtype":"message_deleted","channel":"D0DIRECT","ts":"1.2","deleted_ts":"1.1"}""")]
+    [Description("Join notices and events of kinds DiVoid does not read are acknowledged and dropped.")]
     [TestCase("""{"type":"message","subtype":"channel_join","channel":"C0OPEN","user":"U0MEMBER","ts":"1.2"}""")]
-    [TestCase("""{"type":"reaction_added","user":"U0MEMBER","reaction":"+1","item":{"type":"message","channel":"C0OPEN","ts":"1.1"}}""")]
     [TestCase("""{"type":"team_join","user":{"id":"U0NEW","team_id":"T0OWN"}}""")]
     [TestCase("""{"type":"channel_created","channel":{"id":"C0NEW","name":"new"}}""")]
     public async Task PostEvent_NoNewMessage_IsDropped(string received) {
