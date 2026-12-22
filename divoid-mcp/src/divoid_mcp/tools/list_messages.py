@@ -44,7 +44,7 @@ For each message in your current project's scope (check the subject tag): act on
 it, then delete it (there is no archive; undeleted messages are bugs). Leave \
 messages outside your project scope untouched — a different session matching that \
 scope will pick them up. \
-Save the message id before deletion when replyTransport is teams; an explicit external reply uses divoid_reply_message. \
+Save the message id before deletion when replyTransport is teams or slack; an explicit external reply uses divoid_reply_message, for slack with a saved reply_id. \
 Response shape: {result: [{id, authorId, recipientId, subject, body, createdAt, \
 replyTransport, externalAuthorDisplayName, teams, slack}], \
 total, continue} where continue is the offset for the next page (null when exhausted). \

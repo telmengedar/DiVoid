@@ -235,6 +235,55 @@ async def test_plural_timeout_reports_uncertainty_without_second_attempt(server)
     assert len(respx.calls) == 1
 
 
+@pytest.mark.parametrize("tool,method,arguments", [
+    ("divoid_reply_message", "POST", {"message_id": 7, "body": "text"}),
+    ("divoid_get_message_reply", "GET", {"message_id": 7}),
+])
+@respx.mock
+async def test_missing_legacy_route_says_slack_needs_a_reply_id(server, tool, method, arguments):
+    respx.request(method, "http://divoid.test/messages/7/reply").mock(
+        return_value=httpx.Response(404)
+    )
+
+    result = await server._tool_manager.call_tool(tool, arguments)
+
+    assert result["http_status"] == 404
+    assert "A Slack message is answered only with a saved reply_id." in str(result["content"])
+
+
+@respx.mock
+async def test_missing_logical_route_does_not_ask_for_a_reply_id(server):
+    respx.post("http://divoid.test/messages/7/replies").mock(return_value=httpx.Response(404))
+
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "body": "text", "reply_id": _REPLY_ID,
+    })
+
+    assert result["http_status"] == 404
+    assert "Slack message" not in str(result["content"])
+
+
+@pytest.mark.parametrize("extra", [{}, {"format": "markdown"}])
+@pytest.mark.parametrize("status,code,selected", [
+    (502, "reply_failed", {"slackCode": "not_in_channel"}),
+    (429, "reply_rate_limited", {"slackCode": "ratelimited", "retryAfter": 30}),
+])
+@respx.mock
+async def test_slack_failure_hands_on_code_and_waiting_time(server, extra, status, code, selected):
+    respx.post("http://divoid.test/messages/7/replies").mock(
+        return_value=httpx.Response(status, json={"code": code, "text": "Not sent.", **selected})
+    )
+
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "body": "text", "reply_id": _REPLY_ID, **extra,
+    })
+
+    assert result["http_status"] == status
+    assert {name: result.get(name) for name in selected} == selected
+    if extra:
+        assert code in str(result["content"])
+
+
 async def test_production_schema_keeps_reply_selectors_and_adds_teams_readers():
     from divoid_mcp.server import _create_server
     production = _create_server(DivoidConfig(base_url="http://divoid.test", api_key="dummy", source="env"))

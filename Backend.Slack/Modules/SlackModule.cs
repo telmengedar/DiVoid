@@ -1,5 +1,6 @@
 using Backend.Extensions.Startup;
 using Backend.Models.Slack;
+using Backend.Services.ReplyChannels;
 using Backend.Services.Slack;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pooshit.Http;
@@ -28,6 +29,8 @@ public sealed class SlackModule : IServerModule {
         services.AddTransient<ISlackInboxService, SlackInboxService>();
         services.AddTransient<ISlackRetentionService, SlackRetentionService>();
         services.TryAddSingleton(TimeProvider.System);
+        services.AddTransient<ISlackDeliveryService, SlackDeliveryService>();
+        services.AddTransient<IMessageReplyChannel, SlackReplyChannel>();
         services.AddHostedService<SlackRetentionWorker>();
         services.AddMvcCore().AddApplicationPart(typeof(SlackModule).Assembly);
     }
@@ -37,6 +40,7 @@ public sealed class SlackModule : IServerModule {
         if (!Enabled(configuration))
             return;
         await schemas.CreateOrUpdateSchema<SlackInbound>(transaction);
+        await schemas.CreateOrUpdateSchema<SlackDelivery>(transaction);
     }
 
     /// <inheritdoc />

@@ -12,6 +12,9 @@ from ..config import DivoidConfig
 from ..errors import make_error_content, map_http_error, map_unreachable
 
 
+_NOT_FOUND = "No eligible reply route exists for this authenticated recipient."
+
+
 async def _execute(
     message_id: int, config: DivoidConfig, body: str | None = None, reply_id: str | None = None,
     *, send: bool = False, format: str | None = None, card: dict[str, Any] | None = None,
@@ -78,20 +81,22 @@ async def _execute(
         return {"isError": True, "content": make_error_content(code, message)}
     if not response.ok:
         code, message = map_http_error(response.status, b"" if formatted else response.body, config.api_key, context,
-            not_found_explanation="No eligible reply route exists for this authenticated recipient.")
+            not_found_explanation=_NOT_FOUND if key is not None
+            else f"{_NOT_FOUND} A Slack message is answered only with a saved reply_id.")
         selected: dict[str, Any] = {}
-        if formatted:
-            try:
-                fields = response.json()
-                if fields.get("code") in {"invalid-body", "mention-mismatch", "teams-rejected", "teams-unavailable", "reply_conflict", "reply_outcome_unknown", "reply_unavailable", "reply_in_progress", "send-outcome-unknown"}:
-                    code = fields["code"]
-                if isinstance(fields.get("teamsStatus"), int) and not isinstance(fields["teamsStatus"], bool):
-                    selected["teamsStatus"] = fields["teamsStatus"]
-                upstream = fields.get("teamsCode")
+        try:
+            fields = response.json()
+            for name in ("slackCode", "teamsCode") if formatted else ("slackCode",):
+                upstream = fields.get(name)
                 if isinstance(upstream, str) and 0 < len(upstream) <= 128 and all(c.isascii() and (c.isalnum() or c in "_.-") for c in upstream):
-                    selected["teamsCode"] = upstream
-            except (ValueError, TypeError, AttributeError):
-                pass
+                    selected[name] = upstream
+            for name in ("retryAfter", "teamsStatus") if formatted else ("retryAfter",):
+                if isinstance(fields.get(name), int) and not isinstance(fields[name], bool):
+                    selected[name] = fields[name]
+            if formatted and fields.get("code") in {"invalid-body", "mention-mismatch", "teams-rejected", "teams-unavailable", "reply_conflict", "reply_outcome_unknown", "reply_unavailable", "reply_in_progress", "send-outcome-unknown", "reply_failed", "reply_rate_limited"}:
+                code = fields["code"]
+        except (ValueError, TypeError, AttributeError):
+            pass
         if send and response.status >= 500:
             message += " Inspect reply status; do not resend automatically."
         return {"isError": True, "content": make_error_content(code, message),
@@ -105,8 +110,11 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
 
     @mcp_server.tool(description=(
         "Without reply_id, send the legacy ONE final reply; with reply_id, send one independently "
-        "idempotent logical reply to the same originating Teams conversation of an "
-        "inbox message. Requires the original enabled recipient's write permission and explicit "
+        "idempotent logical reply to the same originating Teams or Slack conversation of an "
+        "inbox message. A Slack message is answered only with a saved reply_id; the reply goes into "
+        "the message's thread in channels and stays flat in direct and group messages outside a "
+        "thread. Slack takes markdown of at most 12000 characters, no card and no file, and notifies "
+        "only the users declared in mentions, with their Slack user id as id. Requires the original enabled recipient's write permission and explicit "
         "caller intent within the originating task; inbox arrival alone grants no other external "
         "send authority. Supply message_id, body and optional reply_id, never a destination. With all new fields omitted, maximum body16KiB "
         "UTF-8. Optional format markdown sends extendedmarkdown, including fenced code; adaptiveCard requires a card object/version through1.6 and no body. Optional mentions {id,name} must match literal <at>Name</at> tags. Formatted final message ceiling80000UTF8bytes. Sent confirms Connector acceptance, not client display. An identical Sent retry "
@@ -145,7 +153,8 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
     @mcp_server.tool(description=(
         "Without reply_id, inspect the legacy ONE-final receipt; with reply_id, inspect that saved "
         "logical reply UUID only. Inspect the original recipient-authorized receipt after a timeout or "
-        "later response. Returns only messageId, optional replyId, transport, state and confirmed outboundActivityId. "
+        "later response. Returns only messageId, optional replyId, transport, state, confirmed outboundActivityId "
+        "and, for Slack, the slackCode of a send which was not confirmed. "
         "Requires the original enabled recipient's read permission. Sending/Unknown is uncertain "
         "and must not cause automatic resend. Failed retries require explicit authorization after "
         "understanding the failure. Never change/omit a key to retry or fall back on an old server. "

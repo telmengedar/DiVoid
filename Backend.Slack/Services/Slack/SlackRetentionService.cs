@@ -1,6 +1,7 @@
 using Backend.Models.Slack;
 using Backend.Services.Messages;
 using Pooshit.Ocelot.Entities;
+using Pooshit.Ocelot.Entities.Operations;
 using Pooshit.Ocelot.Fields;
 
 namespace Backend.Services.Slack;
@@ -22,6 +23,9 @@ public sealed class SlackRetentionService : ISlackRetentionService {
     /// <inheritdoc />
     public async Task CleanupAsync() {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        LoadOperation<SlackInbound> expired = database.Load<SlackInbound>(row => row.MessageId)
+            .Where(row => row.ExpiresAt != null && row.ExpiresAt <= now);
+        await database.Delete<SlackDelivery>().Where(row => row.MessageId.In(expired)).ExecuteAsync();
         await database.Delete<SlackInbound>().Where(row => row.ExpiresAt != null && row.ExpiresAt <= now).ExecuteAsync();
     }
 

@@ -54,7 +54,8 @@ public sealed class SlackFixture : IDisposable {
     readonly IHttpService http;
     int sequence;
 
-    SlackFixture(SlackDatabase database, long recipientId, long listOwnerId, Dictionary<string, string?> overrides) {
+    SlackFixture(SlackDatabase database, long recipientId, long listOwnerId, Dictionary<string, string?> overrides,
+        Action<IServiceCollection>? configureServices) {
         Database = database;
         RecipientId = recipientId;
         ListOwnerId = listOwnerId;
@@ -79,6 +80,7 @@ public sealed class SlackFixture : IDisposable {
                 services.AddSingleton<ILoggerProvider>(Logs);
                 services.ConfigureAll<HttpClientFactoryOptions>(options =>
                     options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = Slack));
+                configureServices?.Invoke(services);
             });
         http = new HttpService(factory.Server.CreateHandler());
     }
@@ -106,15 +108,16 @@ public sealed class SlackFixture : IDisposable {
     /// <param name="overrides">Configuration which replaces the defaults.</param>
     /// <param name="bind">Whether the app is bound to the recipient.</param>
     /// <param name="recipientPermissions">The account permissions of the recipient.</param>
+    /// <param name="configureServices">Further replacements of application services.</param>
     /// <returns>The running fixture.</returns>
     public static async Task<SlackFixture> CreateAsync(bool postgres = false, Dictionary<string, string?>? overrides = null,
-        bool bind = true, string[]? recipientPermissions = null) {
+        bool bind = true, string[]? recipientPermissions = null, Action<IServiceCollection>? configureServices = null) {
         SlackDatabase database = await SlackDatabase.CreateAsync(postgres);
         long recipient = await database.AddUserAsync(recipientPermissions ?? ["read", "write"]);
         long listOwner = await database.AddUserAsync("read", "write");
         if (bind)
             await database.AddBindingAsync(App, recipient, recipient, Secret);
-        SlackFixture fixture = new(database, recipient, listOwner, overrides ?? new Dictionary<string, string?>());
+        SlackFixture fixture = new(database, recipient, listOwner, overrides ?? new Dictionary<string, string?>(), configureServices);
         fixture.Slack.Users[Member] = User(OwnTeam, "Ada Member");
         fixture.Slack.Users[Partner] = User(PartnerTeam, "Pat Partner");
         fixture.Slack.Channels[Channel] = new Dictionary<string, object> { ["is_member"] = true };
@@ -192,6 +195,36 @@ public sealed class SlackFixture : IDisposable {
         if (key != null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         return await http.Send<HttpResponseMessage>(request, null);
+    }
+
+    /// <summary>Sends a request with a bearer credential.</summary>
+    /// <param name="method">The request method.</param>
+    /// <param name="address">The absolute address.</param>
+    /// <param name="key">The API key.</param>
+    /// <param name="content">The request content.</param>
+    /// <returns>The response.</returns>
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string address, string key, HttpContent? content = null) {
+        using HttpRequestMessage request = new(method, address);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        request.Content = content;
+        return await http.Send<HttpResponseMessage>(request, null);
+    }
+
+    /// <summary>Delivers one event and names the inbox message it became.</summary>
+    /// <param name="received">The event fields.</param>
+    /// <returns>The inbox message identifier.</returns>
+    public async Task<long> DeliverAsync(Dictionary<string, object> received) {
+        await PostEventAsync(received);
+        return (await RecordsAsync())[^1].MessageId;
+    }
+
+    /// <summary>The send records.</summary>
+    /// <returns>The records of all sends.</returns>
+    public async Task<List<SlackDelivery>> DeliveriesAsync() {
+        List<SlackDelivery> deliveries = new();
+        await foreach (SlackDelivery delivery in Database.Entities.Load<SlackDelivery>().ExecuteEntitiesAsync())
+            deliveries.Add(delivery);
+        return deliveries;
     }
 
     /// <summary>The inbox messages of the recipient.</summary>

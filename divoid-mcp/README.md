@@ -104,6 +104,10 @@ Deploy the compatible backend/schema before upgrading this MCP projection: older
 mappers reject the new field. Package version alone does not prove backend deployment or active
 host adoption. Tool names, arguments, reply destinations and receipt semantics stay unchanged.
 
+## Slack replies (0.26.0)
+
+`divoid_reply_message` also answers Slack messages. It needs a saved `reply_id` for them; a call without one is answered 404. The reply goes into the message's thread in channels and stays flat in direct and group messages outside a thread. Slack takes markdown of at most 12000 characters, without card or file. Only users declared in `mentions` are notified, with their Slack user id as `id` and a matching `<at>Name</at>` tag; other notification tokens and `@here`, `@channel`, `@everyone` are refused. An error carries `slackCode` and, after a rate limit, `retryAfter`. The rules for `reply_id` under Teams replies apply unchanged.
+
 ## Teams replies (0.21.0)
 
 The existing two reply tools now accept an optional nullable `reply_id`. Omitting it (or passing null) keeps the singular one-final-reply API unchanged. A supplied nonzero UUID selects the separate plural resource; this requires the compatible backend to be deployed first. A 404 from an older backend is an error: never retry by dropping the UUID or switching tools/modes.

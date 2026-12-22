@@ -43,6 +43,26 @@ public sealed class SlackRetentionTests {
     }
 
     [Test, Parallelizable]
+    [Description("The send records live exactly as long as the record of the message they answer.")]
+    public async Task CleanupAsync_ExpiredOrigin_RemovesItsSends([Values(false, true)] bool postgres) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(postgres);
+        long expired = await fixture.DeliverAsync(fixture.Message());
+        long kept = await fixture.DeliverAsync(fixture.Message());
+        foreach (long id in new[] { expired, kept })
+            await fixture.Database.Entities.Insert<SlackDelivery>()
+                .Columns(row => row.MessageId, row => row.CallerId, row => row.SendId)
+                .Values(id, fixture.RecipientId, Guid.NewGuid().ToString("D")).ExecuteAsync();
+        await fixture.Database.Entities.Update<SlackInbound>().Set(row => row.ExpiresAt == 1L)
+            .Where(row => row.MessageId == expired).ExecuteAsync();
+        using IServiceScope scope = fixture.Services.CreateScope();
+
+        await scope.ServiceProvider.GetRequiredService<ISlackRetentionService>().CleanupAsync();
+
+        Assert.That((await fixture.DeliveriesAsync()).Select(delivery => delivery.MessageId), Is.EqualTo(new[] { kept }));
+        Assert.That((await fixture.RecordsAsync()).Select(record => record.MessageId), Is.EqualTo(new[] { kept }));
+    }
+
+    [Test, Parallelizable]
     [Description("The background worker starts the expiry without being asked.")]
     public async Task StartAsync_DeletedMessage_SetsTheExpiry() {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
