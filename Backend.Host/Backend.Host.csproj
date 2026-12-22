@@ -12,6 +12,7 @@
     <ProjectReference Include="..\Backend.Embeddings.Local\Backend.Embeddings.Local.csproj" />
     <ProjectReference Include="..\Backend.Embeddings.PostgresFunction\Backend.Embeddings.PostgresFunction.csproj" />
     <ProjectReference Include="..\Backend.Teams\Backend.Teams.csproj" />
+    <ProjectReference Include="..\Backend.Slack\Backend.Slack.csproj" />
   </ItemGroup>
 
 </Project>

@@ -53,6 +53,20 @@ public class UserService : IUserService {
         await database.Load<User>(DB.Count()).Where(u => u.Id == userId && u.Enabled).ExecuteScalarAsync<long>(transaction) == 1;
 
     /// <inheritdoc />
+    public async Task<bool> HoldsAdminPermission(long userId, Transaction transaction = null) {
+        User user = await database.Load<User>(u => u.Permissions).Where(u => u.Id == userId).ExecuteEntityAsync(transaction);
+        if (GrantsAdmin(user?.Permissions))
+            return true;
+        await foreach (ApiKey key in database.Load<ApiKey>(k => k.Permissions).Where(k => k.UserId == userId && k.Enabled).ExecuteEntitiesAsync(transaction))
+            if (GrantsAdmin(key.Permissions))
+                return true;
+        return false;
+    }
+
+    static bool GrantsAdmin(string permissions) =>
+        !string.IsNullOrEmpty(permissions) && (Json.Read<string[]>(permissions) ?? []).Contains("admin");
+
+    /// <inheritdoc />
     public async Task<UserDetails> GetUserById(long userId) {
         UserMapper mapper = new();
         UserDetails user = await mapper.EntityFromOperation(mapper.CreateOperation(database).Where(u => u.Id == userId));

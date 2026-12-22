@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Backend.tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.2" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="9.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.7" />
+    <PackageReference Include="Moq" Version="4.20.72" />
+    <PackageReference Include="NUnit" Version="4.2.2" />
+    <PackageReference Include="NUnit.Analyzers" Version="4.4.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+    <PackageReference Include="Pooshit.Http" Version="0.8.0-preview" />
+    <PackageReference Include="Pooshit.Json" Version="0.3.40-preview" />
+    <PackageReference Include="Npgsql" Version="10.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Backend.Host\Backend.Host.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Backend.tests\Fixtures\NodeChangeTokenProvider.cs" Link="Fixtures\NodeChangeTokenProvider.cs" />
+    <Compile Include="..\Backend.tests\Fixtures\DatabaseFixture.cs" Link="Fixtures\DatabaseFixture.cs" />
+    <Compile Include="..\Backend.tests\Fixtures\LogCapture.cs" Link="Fixtures\LogCapture.cs" />
+    <Compile Include="..\Backend.tests\TestSetup.cs" Link="TestSetup.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="NUnit.Framework" />
+  </ItemGroup>
+
+</Project>

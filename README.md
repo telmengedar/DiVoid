@@ -34,6 +34,7 @@ A failing test or an empty unit selection fails the build. Run the same selectio
 ```sh
 dotnet test Backend.tests/Backend.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Teams.tests/Backend.Teams.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
+dotnet test Backend.Slack.tests/Backend.Slack.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Embeddings.PostgresFunction.tests/Backend.Embeddings.PostgresFunction.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Embeddings.Local.tests/Backend.Embeddings.Local.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 ```
@@ -189,3 +190,24 @@ refusal details. Registered download/staging was exercised offline on Windows 11
 64-bit local NTFS: 25 planned cases, 24 passed, no failures/errors, one file-symlink case unverified
 because creation privilege was unavailable. This qualifies the tested synthetic local-NTFS scope,
 not every filesystem, privileged file-link behavior, installed adoption or live Teams/provider delivery.
+
+### Optional Slack app
+
+Slack is an optional module (`Backend.Slack`) which the `Backend.Host` distribution composes with the core. It is active only when `Slack__Enabled=true`; a disabled instance registers no Slack service, route or table. Currently it receives messages only: people write to the app and each message arrives in a DiVoid inbox. Replying and sending are not available yet.
+
+Provide these settings through the deployment's secret provider or environment. A missing secret or token stops the start and names the key. `Auth__Enabled=true` is required.
+
+```
+Slack__Enabled=true
+Slack__SigningSecret=<signing-secret-of-the-app>
+Slack__BotToken=<bot-token-of-the-app>
+Slack__PartnerListOwnerId=<divoid-user-id, optional>
+```
+
+In the Slack app, point Event Subscriptions at `https://<host>/api/slack/events` and subscribe to the bot events `app_mention`, `message.channels`, `message.groups`, `message.im` and `message.mpim`. The bot token needs the scopes these events require plus `users:read` for the sender lookup and `channels:read`, `groups:read`, `im:read`, `mpim:read` for the channel check. The endpoint accepts only requests signed with the signing secret within five minutes.
+
+To route messages, an operator creates one protected graph node: type exactly `slack-app-binding`, name the Slack app ID, access `None` or `Read`, owner the authorized operator, and UTF-8 JSON content (at most 8 KiB) with `botId` (the app ID again), the receiving `userId`, the session `tag` and `proof`. The proof is `hmac-sha256-v1:` followed by the lowercase hex HMAC-SHA256, keyed with the signing secret, of `DiVoid/SlackAppBinding/v1\n{appId}\n{nodeId}\n{ownerId}\n` (LF newlines, including the final one). Without a valid binding Slack is answered 503 and sends again.
+
+Members of your own workspace can write wherever the app is. Messages from bots, workflows and Slackbot are never delivered. People from outside (shared channels and guests) reach the inbox only from a channel you opened: create a text node of type `slack-partner-channels`, owned by the user named in `Slack__PartnerListOwnerId`, which neither everyone nor the organization can write, with one channel ID per line and nothing else on that line. The bot must be a member of the channel, direct and group messages cannot be opened, and removing the line or the bot closes it at once. The list opens nothing when it is missing, ambiguous (a second protected list), larger than 8 KiB, or when the receiving user owns it or holds administrator permission.
+
+Messages arrive with author `0`, subject `[<tag>] Slack message` and an untrusted-input prefix. The recipient reads sender and origin with `GET /api/slack/inbox-messages?messageId=...` and the received content with `GET /api/messages/{messageId}/slack/activity` (MCP: `divoid_list_messages`, `divoid_slack_get_activity`), until 30 days after the inbox message is deleted.

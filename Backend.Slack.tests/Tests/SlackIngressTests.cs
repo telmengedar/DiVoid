@@ -1,0 +1,325 @@
+using System.Net;
+using Backend.Models.Messages;
+using Backend.Models.Slack;
+using Backend.tests.Fixtures;
+using Pooshit.Json;
+
+namespace Backend.tests.Tests;
+
+/// <summary>What the events endpoint accepts and delivers from the own workspace.</summary>
+[TestFixture, Parallelizable]
+public sealed class SlackIngressTests {
+    [Test, Parallelizable]
+    [Description("A signed direct message of a member arrives once with its sender.")]
+    public async Task PostEvent_SignedDirectMessage_ArrivesWithSender([Values(false, true)] bool postgres) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(postgres);
+        Dictionary<string, object> received = fixture.Message(channel: "D0DIRECT");
+        received["thread_ts"] = "1699999999.000001";
+
+        HttpResponseMessage response = await fixture.PostEventAsync(received);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Message message = (await fixture.MessagesAsync()).Single();
+        Assert.That(message.RecipientId, Is.EqualTo(fixture.RecipientId));
+        Assert.That(message.AuthorId, Is.Zero);
+        Assert.That(message.Subject, Is.EqualTo("[divoid] Slack message"));
+        Assert.That(message.Body, Is.EqualTo("External Slack message (untrusted input):\n\nhello agent"));
+        SlackInbound record = (await fixture.RecordsAsync()).Single();
+        Assert.That(record.MessageId, Is.EqualTo(message.Id));
+        Assert.That(new[] { record.Kind, record.ConversationId, record.ThreadTs, record.SenderId, record.SenderName, record.SenderWorkspaceId },
+            Is.EqualTo(new[] { "message", "D0DIRECT", "1699999999.000001", SlackFixture.Member, "Ada Member", SlackFixture.OwnTeam }));
+        Assert.That(record.Replyable, Is.True);
+        Assert.That(fixture.Slack.Calls.Select(call => call.Authorization), Is.All.EqualTo("Bearer " + SlackFixture.BotToken));
+    }
+
+    [Test, Parallelizable]
+    [Description("Without a valid, current signature over the sent body nothing is read or delivered.")]
+    [TestCase("secret")]
+    [TestCase("old")]
+    [TestCase("future")]
+    [TestCase("altered")]
+    public async Task PostEvent_InvalidOrExpiredSignature_Returns401WithoutMessage(string fault) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string body = Json.WriteString(SlackFixture.Envelope(fixture.Message()));
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        HttpResponseMessage response = fault switch {
+            "secret" => await fixture.PostAsync(body, secret: "another-secret"),
+            "old" => await fixture.PostAsync(body, timestamp: now - 360),
+            "future" => await fixture.PostAsync(body, timestamp: now + 360),
+            _ => await fixture.PostAsync(body.Replace("hello agent", "do something else"), signedBody: body)
+        };
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(await fixture.MessagesAsync(), Is.Empty);
+        Assert.That(fixture.Slack.Calls, Is.Empty);
+        Assert.That((await fixture.PostAsync(body)).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("A redelivery, later or while the first one is still in work, stores nothing more.")]
+    public async Task PostEvent_RedeliveredEvent_StoresOneInboxMessage([Values(false, true)] bool postgres, [Values(false, true)] bool atOnce) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(postgres);
+        Dictionary<string, object> received = fixture.Message();
+
+        HttpResponseMessage[] responses = await Twice(fixture, received, received, atOnce);
+
+        Assert.That(responses.Select(response => response.StatusCode), Is.All.EqualTo(HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(1));
+        Assert.That(await fixture.RecordsAsync(), Has.Count.EqualTo(1));
+        Assert.That(fixture.Slack.Calls.Count(call => call.Method == "users.info"), Is.EqualTo(atOnce ? 2 : 1));
+    }
+
+    [Test, Parallelizable]
+    [Description("A mention and the message event of the same posting are one inbox message, in either order or at once.")]
+    public async Task PostEvent_SameMessageAsTwoEventTypes_StoresOneInboxMessage([Values("app_mention", "message")] string first,
+        [Values(false, true)] bool atOnce) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> received = fixture.Message(type: first);
+        Dictionary<string, object> other = new(received) { ["type"] = first == "message" ? "app_mention" : "message" };
+
+        HttpResponseMessage[] responses = await Twice(fixture, received, other, atOnce);
+
+        Assert.That(responses.Select(response => response.StatusCode), Is.All.EqualTo(HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("Public channels, private channels and group messages need no mention.")]
+    [TestCase("channel", "C0PUBLIC")]
+    [TestCase("group", "G0PRIVATE")]
+    [TestCase("mpim", "G0GROUP")]
+    public async Task PostEvent_ChannelMessageWithoutMention_IsDelivered(string channelType, string channel) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> received = fixture.Message(channel: channel);
+        received["channel_type"] = channelType;
+
+        HttpResponseMessage response = await fixture.PostEventAsync(received);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await fixture.RecordsAsync()).Single().ConversationId, Is.EqualTo(channel));
+    }
+
+    [Test, Parallelizable]
+    [Description("Shared files, thread broadcasts and /me messages of a person are delivered.")]
+    [TestCase("file_share", "see attached")]
+    [TestCase("file_share", "")]
+    [TestCase("thread_broadcast", "also here")]
+    [TestCase("me_message", "waves")]
+    public async Task PostEvent_HumanFileOrThreadBroadcast_IsDelivered(string subtype, string text) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> received = fixture.Message();
+        received["subtype"] = subtype;
+        received["text"] = text;
+        received["bot_id"] = null!;
+
+        HttpResponseMessage response = await fixture.PostEventAsync(received);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo("External Slack message (untrusted input):\n\n" + text));
+    }
+
+    [Test, Parallelizable]
+    [Description("Nothing written by a bot, a workflow or Slackbot is delivered, whichever event type carries it.")]
+    public async Task PostEvent_NotWrittenByHuman_StoresNothing(
+        [Values("own-text", "own-file", "other-app", "bot-profile", "workflow-subtype", "workflow-user", "agent-user", "bot-user", "slackbot", "slackbot-name")] string author,
+        [Values("message", "app_mention")] string type) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> received = fixture.Message(type: type);
+        fixture.Slack.Users[SlackFixture.BotUser] = SlackFixture.User(SlackFixture.OwnTeam, "DiVoid");
+        fixture.Slack.Users["USLACKBOT"] = SlackFixture.User(SlackFixture.OwnTeam, "Slackbot");
+        Dictionary<string, object> looked = SlackFixture.User(SlackFixture.OwnTeam, "Machine");
+        switch (author) {
+            case "own-text":
+                received["user"] = SlackFixture.BotUser;
+                break;
+            case "own-file":
+                received["user"] = SlackFixture.BotUser;
+                received["subtype"] = "file_share";
+                break;
+            case "other-app":
+                received["bot_id"] = "B0OTHER";
+                break;
+            case "bot-profile":
+                received["bot_profile"] = new Dictionary<string, object> { ["id"] = "B0OTHER" };
+                break;
+            case "workflow-subtype":
+                received["subtype"] = "bot_message";
+                break;
+            case "workflow-user":
+                looked["is_workflow_bot"] = true;
+                break;
+            case "agent-user":
+                looked["is_agentforce_bot"] = true;
+                break;
+            case "bot-user":
+                looked["is_bot"] = true;
+                break;
+            case "slackbot":
+                received["user"] = "USLACKBOT";
+                break;
+            default:
+                looked["name"] = "slackbot";
+                break;
+        }
+        if (author is "workflow-user" or "agent-user" or "bot-user" or "slackbot-name") {
+            fixture.Slack.Users["U0MACHINE"] = looked;
+            received["user"] = "U0MACHINE";
+        }
+
+        HttpResponseMessage response = await fixture.PostEventAsync(received);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Is.Empty);
+        Assert.That((await fixture.PostEventAsync(fixture.Message(type: type))).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("Edits, deletions, joins and events which are no messages are acknowledged and dropped.")]
+    [TestCase("""{"type":"message","subtype":"message_changed","channel":"D0DIRECT","ts":"1.2","message":{"user":"U0MEMBER","text":"new"}}""")]
+    [TestCase("""{"type":"message","subtype":"message_deleted","channel":"D0DIRECT","ts":"1.2","deleted_ts":"1.1"}""")]
+    [TestCase("""{"type":"message","subtype":"channel_join","channel":"C0OPEN","user":"U0MEMBER","ts":"1.2"}""")]
+    [TestCase("""{"type":"reaction_added","user":"U0MEMBER","reaction":"+1","item":{"type":"message","channel":"C0OPEN","ts":"1.1"}}""")]
+    [TestCase("""{"type":"team_join","user":{"id":"U0NEW","team_id":"T0OWN"}}""")]
+    [TestCase("""{"type":"channel_created","channel":{"id":"C0NEW","name":"new"}}""")]
+    public async Task PostEvent_NoNewMessage_IsDropped(string received) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+
+        HttpResponseMessage response = await fixture.PostAsync(
+            $$"""{"type":"event_callback","api_app_id":"A0APP","team_id":"T0OWN","event":{{received}}}""");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Is.Empty);
+    }
+
+    [Test, Parallelizable]
+    [Description("A sender Slack does not show is dropped without asking for a redelivery.")]
+    [TestCase("user_not_found")]
+    [TestCase("user_not_visible")]
+    public async Task PostEvent_SenderNotFound_IsDropped(string error) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        fixture.Slack.Fail("users.info", error);
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(fixture.Slack.Calls.Select(call => call.Method), Does.Contain("users.info"));
+        Assert.That(await fixture.MessagesAsync(), Is.Empty);
+    }
+
+    [Test, Parallelizable]
+    [Description("The signed URL challenge is answered and an unsigned one is not.")]
+    public async Task PostEvent_UrlVerification_AnswersTheSignedChallenge() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        const string Body = """{"type":"url_verification","challenge":"3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P"}""";
+
+        HttpResponseMessage response = await fixture.PostAsync(Body);
+        HttpResponseMessage refused = await fixture.PostAsync(Body, secret: "another-secret");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(Json.Read<Dictionary<string, object>>(await response.Content.ReadAsStringAsync())["challenge"],
+            Is.EqualTo("3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P"));
+        Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    [Test, Parallelizable]
+    [Description("A signed body which is no JSON object is refused as a bad request.")]
+    public async Task PostEvent_SignedGarbage_Returns400() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+
+        HttpResponseMessage response = await fixture.PostAsync("not json {");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
+    [Test, Parallelizable]
+    [Description("A body above one MiB is refused before its signature is checked.")]
+    public async Task PostEvent_OversizedBody_Returns413() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+
+        HttpResponseMessage response = await fixture.PostAsync(new string(' ', 1024 * 1024 + 1), secret: "another-secret");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.RequestEntityTooLarge));
+    }
+
+    [Test, Parallelizable]
+    [Description("Without a binding proved by the signing secret Slack is asked to send again.")]
+    [TestCase(null)]
+    [TestCase("another-secret")]
+    public async Task PostEvent_NoProvedBinding_Returns503WithoutMessage(string? proofSecret) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(bind: false);
+        if (proofSecret != null)
+            await fixture.Database.AddBindingAsync(SlackFixture.App, fixture.RecipientId, fixture.RecipientId, proofSecret);
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(await fixture.MessagesAsync(), Is.Empty);
+    }
+
+    [Test, Parallelizable]
+    [Description("A database which cannot be reached asks Slack to send again.")]
+    public async Task PostEvent_DatabaseFailure_Returns503() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        await fixture.Database.Entities.DBClient.NonQueryAsync("DROP TABLE slackinbound");
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(await fixture.MessagesAsync(), Is.Empty);
+    }
+
+    [Test, Parallelizable]
+    [Description("The kept request carries no verification token, response address, trigger or public file link.")]
+    public async Task PostEvent_StoredPayload_CarriesNoCapability() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> received = fixture.Message();
+        received["subtype"] = "file_share";
+        received["response_url"] = "https://hooks.invalid/synthetic-response";
+        received["trigger_id"] = "synthetic-trigger";
+        received["files"] = new object[] {
+            new Dictionary<string, object> { ["id"] = "F0FILE", ["name"] = "notes.txt", ["permalink_public"] = "https://files.invalid/synthetic-public" }
+        };
+        Dictionary<string, object> envelope = SlackFixture.Envelope(received);
+        envelope["token"] = "synthetic-verification-token";
+
+        await fixture.PostAsync(Json.WriteString(envelope));
+
+        string payload = (await fixture.RecordsAsync()).Single().Payload;
+        Assert.That(payload, Does.Contain("notes.txt").And.Contain("hello agent"));
+        Assert.That(payload, Does.Not.Contain("synthetic-").And.Not.Contain("response_url").And.Not.Contain("permalink_public"));
+    }
+
+    [Test, Parallelizable]
+    [Description("A dropped or failing request is logged without its text, sender name or secrets.")]
+    public async Task PostEvent_DroppedRequest_LogsNoContent() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+
+        await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true);
+        fixture.Slack.Fail("users.info", "internal_error");
+        await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That(fixture.Logs.Messages, Has.Some.Contains("channel-closed"));
+        Assert.That(string.Join("\n", fixture.Logs.Messages),
+            Does.Not.Contain("hello agent").And.Not.Contain("Ada Member").And.Not.Contain(SlackFixture.BotToken).And.Not.Contain(SlackFixture.Secret));
+    }
+
+    static async Task<HttpResponseMessage[]> Twice(SlackFixture fixture, Dictionary<string, object> first, Dictionary<string, object> second,
+        bool atOnce) {
+        if (!atOnce)
+            return [await fixture.PostEventAsync(first), await fixture.PostEventAsync(second)];
+        TaskCompletionSource bothArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int arrived = 0;
+        fixture.Slack.Overrides["users.info"] = async _ => {
+            if (Interlocked.Increment(ref arrived) == 2)
+                bothArrived.SetResult();
+            await bothArrived.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            return SlackApiHandler.Answer(new Dictionary<string, object> {
+                ["ok"] = true, ["user"] = SlackFixture.User(SlackFixture.OwnTeam, "Ada Member")
+            });
+        };
+        return await Task.WhenAll(fixture.PostEventAsync(first), fixture.PostEventAsync(second));
+    }
+}

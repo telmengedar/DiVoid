@@ -1,0 +1,221 @@
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using Backend.Models.Messages;
+using Backend.Models.Nodes;
+using Backend.Models.Slack;
+using Backend.Services.Messages;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Logging;
+using Pooshit.Http;
+using Pooshit.Http.Paths;
+using Pooshit.Json;
+using Pooshit.Ocelot.Entities;
+
+namespace Backend.tests.Fixtures;
+
+/// <summary>A Slack-enabled host over an isolated database with a stand-in for Slack.</summary>
+public sealed class SlackFixture : IDisposable {
+    /// <summary>The synthetic signing secret.</summary>
+    public const string Secret = "synthetic-signing-secret";
+
+    /// <summary>The synthetic bot token.</summary>
+    public const string BotToken = "xoxb-synthetic-token";
+
+    /// <summary>The server pepper of the API keys.</summary>
+    public const string Pepper = "slack-test-pepper-0000000000000000000000000";
+
+    /// <summary>The Slack app.</summary>
+    public const string App = "A0APP";
+
+    /// <summary>The own workspace.</summary>
+    public const string OwnTeam = "T0OWN";
+
+    /// <summary>A partner workspace.</summary>
+    public const string PartnerTeam = "T0PARTNER";
+
+    /// <summary>The bot's own user.</summary>
+    public const string BotUser = "U0BOT";
+
+    /// <summary>A member of the own workspace.</summary>
+    public const string Member = "U0MEMBER";
+
+    /// <summary>A member of the partner workspace.</summary>
+    public const string Partner = "U0PARTNER";
+
+    /// <summary>A channel the bot is a member of.</summary>
+    public const string Channel = "C0OPEN";
+
+    readonly WebApplicationFactory<Backend.Host.Program> factory;
+    readonly IHttpService http;
+    int sequence;
+
+    SlackFixture(SlackDatabase database, long recipientId, long listOwnerId, Dictionary<string, string?> overrides) {
+        Database = database;
+        RecipientId = recipientId;
+        ListOwnerId = listOwnerId;
+        Dictionary<string, string?> configuration = new() {
+            ["Slack:Enabled"] = "true",
+            ["Slack:SigningSecret"] = Secret,
+            ["Slack:BotToken"] = BotToken,
+            ["Slack:PartnerListOwnerId"] = listOwnerId.ToString(),
+            ["Auth:Enabled"] = "true",
+            ["Keycloak:Audience"] = "divoid-tests",
+            ["DIVOID_KEY_PEPPER"] = Pepper
+        };
+        foreach (KeyValuePair<string, string?> item in overrides)
+            configuration[item.Key] = item.Value;
+        factory = TestSetup.CreateTestFactory<Backend.Host.Program>(databasePath: ":memory:", configuration: configuration,
+            configureServices: services => {
+                services.RemoveAll<IHostedService>();
+                services.RemoveAll<IEntityManager>();
+                services.AddSingleton(database.Entities);
+                services.RemoveAll<IMessageService>();
+                services.AddTransient<IMessageService>(provider => provider.GetRequiredService<MessageService>());
+                services.AddSingleton<ILoggerProvider>(Logs);
+                services.ConfigureAll<HttpClientFactoryOptions>(options =>
+                    options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = Slack));
+            });
+        http = new HttpService(factory.Server.CreateHandler());
+    }
+
+    /// <summary>The isolated persistence.</summary>
+    public SlackDatabase Database { get; }
+
+    /// <summary>The stand-in for Slack.</summary>
+    public SlackApiHandler Slack { get; } = new();
+
+    /// <summary>The captured log.</summary>
+    public LogCapture Logs { get; } = new();
+
+    /// <summary>The application services.</summary>
+    public IServiceProvider Services => factory.Services;
+
+    /// <summary>The bound recipient.</summary>
+    public long RecipientId { get; }
+
+    /// <summary>The configured owner of the partner list.</summary>
+    public long ListOwnerId { get; }
+
+    /// <summary>Creates a bound recipient, a member, a partner and an open-capable channel without any partner list.</summary>
+    /// <param name="postgres">Whether to run on PostgreSQL.</param>
+    /// <param name="overrides">Configuration which replaces the defaults.</param>
+    /// <param name="bind">Whether the app is bound to the recipient.</param>
+    /// <param name="recipientPermissions">The account permissions of the recipient.</param>
+    /// <returns>The running fixture.</returns>
+    public static async Task<SlackFixture> CreateAsync(bool postgres = false, Dictionary<string, string?>? overrides = null,
+        bool bind = true, string[]? recipientPermissions = null) {
+        SlackDatabase database = await SlackDatabase.CreateAsync(postgres);
+        long recipient = await database.AddUserAsync(recipientPermissions ?? ["read", "write"]);
+        long listOwner = await database.AddUserAsync("read", "write");
+        if (bind)
+            await database.AddBindingAsync(App, recipient, recipient, Secret);
+        SlackFixture fixture = new(database, recipient, listOwner, overrides ?? new Dictionary<string, string?>());
+        fixture.Slack.Users[Member] = User(OwnTeam, "Ada Member");
+        fixture.Slack.Users[Partner] = User(PartnerTeam, "Pat Partner");
+        fixture.Slack.Channels[Channel] = new Dictionary<string, object> { ["is_member"] = true };
+        return fixture;
+    }
+
+    /// <summary>Builds the lookup answer of a human user.</summary>
+    /// <param name="team">The workspace of the user.</param>
+    /// <param name="displayName">The shown name.</param>
+    /// <returns>The user fields.</returns>
+    public static Dictionary<string, object> User(string team, string displayName) => new() {
+        ["team_id"] = team, ["name"] = "account", ["is_bot"] = false,
+        ["profile"] = new Dictionary<string, object> { ["display_name"] = displayName }
+    };
+
+    /// <summary>Adds the trusted partner list.</summary>
+    /// <param name="content">The lines of the list.</param>
+    /// <returns>The node identifier.</returns>
+    public Task<long> AddPartnerListAsync(string content) =>
+        Database.AddNodeAsync("slack-partner-channels", "partners", ListOwnerId, NodeAccess.Read, content);
+
+    /// <summary>Builds the event of a human message with a fresh timestamp.</summary>
+    /// <param name="user">The writing user.</param>
+    /// <param name="channel">The conversation.</param>
+    /// <param name="type">The event type.</param>
+    /// <returns>The event fields.</returns>
+    public Dictionary<string, object> Message(string user = Member, string channel = Channel, string type = "message") => new() {
+        ["type"] = type, ["user"] = user, ["channel"] = channel, ["text"] = "hello agent",
+        ["ts"] = "1700000000." + Interlocked.Increment(ref sequence).ToString("D6")
+    };
+
+    /// <summary>Wraps an event into the body Slack posts.</summary>
+    /// <param name="received">The event fields.</param>
+    /// <param name="shared">The shared mark, absent when <c>null</c>.</param>
+    /// <returns>The request fields.</returns>
+    public static Dictionary<string, object> Envelope(Dictionary<string, object> received, bool? shared = false) {
+        Dictionary<string, object> envelope = new() {
+            ["type"] = "event_callback", ["api_app_id"] = App, ["team_id"] = OwnTeam, ["event"] = received
+        };
+        if (shared != null)
+            envelope["is_ext_shared_channel"] = shared.Value;
+        return envelope;
+    }
+
+    /// <summary>Posts an event the way Slack signs it.</summary>
+    /// <param name="received">The event fields.</param>
+    /// <param name="shared">The shared mark, absent when <c>null</c>.</param>
+    /// <returns>The response.</returns>
+    public Task<HttpResponseMessage> PostEventAsync(Dictionary<string, object> received, bool? shared = false) =>
+        PostAsync(Json.WriteString(Envelope(received, shared)));
+
+    /// <summary>Posts a raw body with a signature.</summary>
+    /// <param name="body">The request body.</param>
+    /// <param name="timestamp">The signed time, now when absent.</param>
+    /// <param name="secret">The signing secret.</param>
+    /// <param name="signedBody">The body the signature covers when it differs from the sent one.</param>
+    /// <returns>The response.</returns>
+    public async Task<HttpResponseMessage> PostAsync(string body, long? timestamp = null, string secret = Secret, string? signedBody = null) {
+        string sent = (timestamp ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()).ToString();
+        string signature = "v0=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret),
+            Encoding.UTF8.GetBytes($"v0:{sent}:{signedBody ?? body}")));
+        using HttpRequestMessage request = new(HttpMethod.Post, Rest.Path(TestSetup.BaseUrl, "api/slack/events"));
+        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        request.Headers.Add("X-Slack-Request-Timestamp", sent);
+        request.Headers.Add("X-Slack-Signature", signature);
+        return await http.Send<HttpResponseMessage>(request, null);
+    }
+
+    /// <summary>Reads an address of the API with a bearer credential.</summary>
+    /// <param name="address">The absolute address.</param>
+    /// <param name="key">The API key, anonymous when absent.</param>
+    /// <returns>The response.</returns>
+    public async Task<HttpResponseMessage> GetAsync(string address, string? key = null) {
+        using HttpRequestMessage request = new(HttpMethod.Get, address);
+        if (key != null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        return await http.Send<HttpResponseMessage>(request, null);
+    }
+
+    /// <summary>The inbox messages of the recipient.</summary>
+    /// <returns>The messages in insertion order.</returns>
+    public async Task<List<Message>> MessagesAsync() {
+        List<Message> messages = new();
+        await foreach (Message message in Database.Entities.Load<Message>().OrderBy(message => message.Id).ExecuteEntitiesAsync())
+            messages.Add(message);
+        return messages;
+    }
+
+    /// <summary>The Slack records.</summary>
+    /// <returns>The records in insertion order.</returns>
+    public async Task<List<SlackInbound>> RecordsAsync() {
+        List<SlackInbound> records = new();
+        await foreach (SlackInbound record in Database.Entities.Load<SlackInbound>().OrderBy(row => row.MessageId).ExecuteEntitiesAsync())
+            records.Add(record);
+        return records;
+    }
+
+    /// <inheritdoc />
+    public void Dispose() {
+        factory.Dispose();
+        Slack.Dispose();
+        Database.Dispose();
+    }
+}
