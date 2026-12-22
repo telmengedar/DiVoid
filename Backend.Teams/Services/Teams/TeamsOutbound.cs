@@ -67,14 +67,14 @@ static class TeamsOutbound {
     /// <param name="botId">The sending bot account.</param>
     /// <returns>The native activity.</returns>
     internal static MessageActivityInput ContentPayload(string format, string text, Dictionary<string, object> suppliedCard,
-        TeamsSendMention[] mentions, string botId) {
+        MessageMention[] mentions, string botId) {
         Dictionary<string, object> card = suppliedCard == null ? null : (Dictionary<string, object>)Canonical(suppliedCard);
-        TeamsSendMention[] supplied = mentions ?? [];
+        MessageMention[] supplied = mentions ?? [];
         if (supplied.Any(mention => mention == null || string.IsNullOrWhiteSpace(mention.Id) || string.IsNullOrWhiteSpace(mention.Name)) ||
             supplied.GroupBy(mention => mention.Name, StringComparer.Ordinal).Any(group => group.Select(mention => mention.Id).Distinct().Count() > 1) ||
             supplied.GroupBy(mention => mention.Id, StringComparer.Ordinal).Any(group => group.Select(mention => mention.Name).Distinct().Count() > 1))
             throw SendError(HttpStatusCode.BadRequest, "mention-mismatch", "Mention labels and identities must match the supplied tags.");
-        Dictionary<string, TeamsSendMention> names = supplied.DistinctBy(mention => mention.Name).ToDictionary(mention => mention.Name, StringComparer.Ordinal);
+        Dictionary<string, MessageMention> names = supplied.DistinctBy(mention => mention.Name).ToDictionary(mention => mention.Name, StringComparer.Ordinal);
         HashSet<string> used = new(StringComparer.Ordinal);
         List<MentionEntity> entities = new();
         foreach (string contentText in format == "markdown" ? new[] { text } : CardText(card)) {
@@ -84,7 +84,7 @@ static class TeamsOutbound {
                 throw SendError(HttpStatusCode.BadRequest, "mention-mismatch", "Mention tags are malformed.");
             foreach (Match match in matches) {
                 string name = match.Groups[1].Value;
-                if (!names.TryGetValue(name, out TeamsSendMention mention))
+                if (!names.TryGetValue(name, out MessageMention mention))
                     throw SendError(HttpStatusCode.BadRequest, "mention-mismatch", "Every mention tag must have a matching entry.");
                 used.Add(name);
                 entities.Add(new MentionEntity(new ChannelAccount { Id = mention.Id, Name = mention.Name }, match.Value));
@@ -150,7 +150,7 @@ static class TeamsOutbound {
     /// <param name="observation">The native error observation, for coded refusals.</param>
     /// <returns>The confirmed activity identifier.</returns>
     internal static async Task<string> SendNativeAsync(ILogger logger, Func<CancellationToken, Task<SendActivityResponse>> send,
-        Func<TeamsReplyState, string, string, Task<long>> persist, CancellationToken cancellationToken,
+        Func<DeliveryState, string, string, Task<long>> persist, CancellationToken cancellationToken,
         long messageId, string replyId, TeamsSendObservation observation = null) {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -162,14 +162,14 @@ static class TeamsOutbound {
             bool definitive = exception is ArgumentException ||
                 exception is HttpRequestException { StatusCode: >= HttpStatusCode.BadRequest and < HttpStatusCode.InternalServerError };
             try {
-                await persist(definitive ? TeamsReplyState.Failed : TeamsReplyState.Unknown,
+                await persist(definitive ? DeliveryState.Failed : DeliveryState.Unknown,
                     definitive ? "connector_rejected" : "outcome_unknown", null);
             } catch (Exception persistenceFailure) when (observation != null) {
                 LogFailure(logger, messageId, "receipt_persist", persistenceFailure, replyId);
                 throw SendError(HttpStatusCode.BadGateway, "send-outcome-unknown", "The send receipt could not be saved. Reconcile the saved send ID; do not resend.");
             }
             if (observation != null)
-                throw new MessageReplyException(HttpStatusCode.BadGateway,
+                throw new TeamsSendException(HttpStatusCode.BadGateway,
                     observation.Status.HasValue ? "teams-rejected" : "send-outcome-unknown",
                     "The Teams send did not produce a confirmed receipt. Inspect its saved state before any explicit retry.") {
                     TeamsStatus = observation.Status,
@@ -181,11 +181,11 @@ static class TeamsOutbound {
                     "The external reply outcome is unknown. Inspect reply status and reconcile externally; do not resend.");
         }
         if (string.IsNullOrWhiteSpace(sent?.Id)) {
-            await persist(TeamsReplyState.Unknown, "outcome_unknown", null);
+            await persist(DeliveryState.Unknown, "outcome_unknown", null);
             throw new MessageReplyException(HttpStatusCode.BadGateway, observation == null ? "reply_outcome_unknown" : "send-outcome-unknown", "Connector confirmation is incomplete; do not resend.");
         }
         try {
-            if (await persist(TeamsReplyState.Sent, null, sent.Id) != 1)
+            if (await persist(DeliveryState.Sent, null, sent.Id) != 1)
                 throw new InvalidOperationException("The retained reply claim is no longer available.");
         } catch (Exception exception) {
             LogFailure(logger, messageId, "receipt_persist", exception, replyId);

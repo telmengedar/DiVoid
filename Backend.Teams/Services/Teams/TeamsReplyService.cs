@@ -82,23 +82,23 @@ public sealed class TeamsReplyService : ITeamsReplyService {
         TeamsMessageOrigin origin = await AuthorizedOrigin(callerId, messageId);
         if (reply?.Format == "file") throw TeamsOutbound.SendError(HttpStatusCode.BadRequest, "invalid-body", "Files require an explicit reply UUID.");
         string hash = ReplyHash(reply);
-        if (origin.ReplyState == TeamsReplyState.Sent) {
+        if (origin.ReplyState == DeliveryState.Sent) {
             if (origin.ReplyBodyHash != hash)
                 throw new MessageReplyException(HttpStatusCode.Conflict, "reply_conflict", "A different final reply has already been accepted.");
             return Receipt(origin);
         }
-        if (origin.ReplyState is TeamsReplyState.Sending or TeamsReplyState.Unknown)
+        if (origin.ReplyState is DeliveryState.Sending or DeliveryState.Unknown)
             throw new MessageReplyException(HttpStatusCode.Conflict, "reply_outcome_unknown",
                 "A reply is in progress or its external outcome is unknown. Inspect reply status; do not resend.");
         MessageActivityInput payload = ReplyPayload(origin, reply);
         cancellationToken.ThrowIfCancellationRequested();
         long? started = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        TeamsReplyState sending = TeamsReplyState.Sending;
+        DeliveryState sending = DeliveryState.Sending;
         long claimed = await database.Update<TeamsMessageOrigin>()
             .Set(route => route.ReplyState == sending, route => route.ReplyBodyHash == hash,
                 route => route.ReplyAttemptStartedAt == started, route => route.ErrorCategory == null)
             .Where(route => route.MessageId == messageId && route.RecipientId == callerId &&
-                (route.ReplyState == TeamsReplyState.Pending || route.ReplyState == TeamsReplyState.Failed)).ExecuteAsync();
+                (route.ReplyState == DeliveryState.Pending || route.ReplyState == DeliveryState.Failed)).ExecuteAsync();
         if (claimed == 0)
             throw new MessageReplyException(HttpStatusCode.Conflict, "reply_in_progress", "Another reply attempt owns this message. Inspect reply status.");
         string outbound = await SendReplyAsync(origin, payload, FormattedReply(reply), cancellationToken, (state, category, activityId) =>
@@ -106,7 +106,7 @@ public sealed class TeamsReplyService : ITeamsReplyService {
                 .Set(route => route.ReplyState == state, route => route.ErrorCategory == category,
                     route => route.OutboundActivityId == activityId)
                 .Where(route => route.MessageId == messageId).ExecuteAsync());
-        origin.ReplyState = TeamsReplyState.Sent;
+        origin.ReplyState = DeliveryState.Sent;
         origin.OutboundActivityId = outbound;
         return Receipt(origin);
     }
@@ -137,7 +137,7 @@ public sealed class TeamsReplyService : ITeamsReplyService {
                 .Where(row => row.MessageId == messageId && row.ReplyId == key).ExecuteEntityAsync();
             if (saved != null && saved.BodyHash != hash)
                 throw new MessageReplyException(HttpStatusCode.Conflict, "reply_conflict", "This reply UUID already identifies a different payload.");
-            if (saved?.State == TeamsReplyState.Sent)
+            if (saved?.State == DeliveryState.Sent)
                 return Receipt(saved);
         }
         MessageActivityInput payload = formatted ? ReplyPayload(origin, reply) : null;
@@ -156,8 +156,8 @@ public sealed class TeamsReplyService : ITeamsReplyService {
             database.Update<TeamsMessageReply>()
                 .Set(row => row.State == state, row => row.ErrorCategory == category, row => row.OutboundActivityId == activityId)
                 .Where(row => row.MessageId == messageId && row.ReplyId == key && row.BodyHash == hash &&
-                    row.State == TeamsReplyState.Sending && row.AttemptStartedAt == started).ExecuteAsync(), key);
-        claim.reply.State = TeamsReplyState.Sent;
+                    row.State == DeliveryState.Sending && row.AttemptStartedAt == started).ExecuteAsync(), key);
+        claim.reply.State = DeliveryState.Sent;
         claim.reply.OutboundActivityId = outbound;
         return Receipt(claim.reply);
     }
@@ -168,6 +168,20 @@ public sealed class TeamsReplyService : ITeamsReplyService {
             throw new NotFoundException<Message>(messageId);
         if (transaction == null)
             await retention.CleanupAsync();
+        return await FindOrigin(callerId, messageId, transaction) ?? throw new NotFoundException<Message>(messageId);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> HoldsOriginAsync(long callerId, long messageId) {
+        if (!options.Enabled || callerId <= 0)
+            return false;
+        if (await FindOrigin(callerId, messageId) != null)
+            return true;
+        await retention.CleanupAsync();
+        return false;
+    }
+
+    async Task<TeamsMessageOrigin> FindOrigin(long callerId, long messageId, Transaction transaction = null) {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         TeamsMessageOrigin origin = await database.Load<TeamsMessageOrigin>()
             .Where(route => route.MessageId == messageId && route.RecipientId == callerId &&
@@ -181,17 +195,17 @@ public sealed class TeamsReplyService : ITeamsReplyService {
             string.IsNullOrWhiteSpace(origin.BotId) || string.IsNullOrWhiteSpace(origin.SenderId) ||
             !Uri.TryCreate(origin.ServiceUrl, UriKind.Absolute, out Uri url) || url.Scheme != Uri.UriSchemeHttps ||
             !string.IsNullOrEmpty(url.UserInfo) || !string.IsNullOrEmpty(url.Query) || !string.IsNullOrEmpty(url.Fragment))
-            throw new NotFoundException<Message>(messageId);
+            return null;
         return origin;
     }
 
     /// <inheritdoc />
     public Task<long> AddPendingReplyAsync(long messageId, string replyId, string hash, Transaction transaction) =>
         database.Insert<TeamsMessageReply>().Columns(x => x.MessageId, x => x.ReplyId, x => x.BodyHash, x => x.State)
-            .Values(messageId, replyId, hash, TeamsReplyState.Pending).ExecuteAsync(transaction);
+            .Values(messageId, replyId, hash, DeliveryState.Pending).ExecuteAsync(transaction);
 
     /// <inheritdoc />
-    public Task<long> SetFileOutcomeAsync(TeamsFileTransfer file, TeamsReplyState state, string activityId, string errorCode, long? started, Transaction transaction) =>
+    public Task<long> SetFileOutcomeAsync(TeamsFileTransfer file, DeliveryState state, string activityId, string errorCode, long? started, Transaction transaction) =>
         database.Update<TeamsMessageReply>().Set(x => x.State == state, x => x.OutboundActivityId == activityId, x => x.ErrorCategory == errorCode, x => x.AttemptStartedAt == started)
             .Where(x => x.MessageId == file.MessageId && x.ReplyId == file.OperationId && x.BodyHash == file.BodyHash).ExecuteAsync(transaction);
 
@@ -292,7 +306,7 @@ public sealed class TeamsReplyService : ITeamsReplyService {
                     MessageId = messageId,
                     ReplyId = key,
                     BodyHash = hash,
-                    State = TeamsReplyState.Sending,
+                    State = DeliveryState.Sending,
                     AttemptStartedAt = now
                 };
                 await database.Insert<TeamsMessageReply>()
@@ -302,25 +316,25 @@ public sealed class TeamsReplyService : ITeamsReplyService {
             }
             if (reply.BodyHash != hash)
                 throw new MessageReplyException(HttpStatusCode.Conflict, "reply_conflict", "This reply UUID already identifies different text.");
-            if (reply.State == TeamsReplyState.Sent)
+            if (reply.State == DeliveryState.Sent)
                 return (origin, reply, false);
-            if (reply.State != TeamsReplyState.Failed)
+            if (reply.State != DeliveryState.Failed)
                 throw new MessageReplyException(HttpStatusCode.Conflict, "reply_outcome_unknown", "This reply is in progress or uncertain. Inspect its receipt; do not resend.");
             long? previous = reply.AttemptStartedAt;
             long? started = now;
             long claimed = await database.Update<TeamsMessageReply>()
-                .Set(row => row.State == TeamsReplyState.Sending, row => row.AttemptStartedAt == started, row => row.ErrorCategory == null)
+                .Set(row => row.State == DeliveryState.Sending, row => row.AttemptStartedAt == started, row => row.ErrorCategory == null)
                 .Where(row => row.MessageId == messageId && row.ReplyId == key && row.BodyHash == hash &&
-                    row.State == TeamsReplyState.Failed && row.AttemptStartedAt == previous).ExecuteAsync(transaction);
+                    row.State == DeliveryState.Failed && row.AttemptStartedAt == previous).ExecuteAsync(transaction);
             if (claimed != 1)
                 throw new MessageReplyException(HttpStatusCode.Conflict, "reply_in_progress", "Another attempt owns this logical reply. Inspect its receipt.");
-            reply.State = TeamsReplyState.Sending;
+            reply.State = DeliveryState.Sending;
             reply.AttemptStartedAt = started;
             return (origin, reply, true);
         });
 
     Task<string> SendReplyAsync(TeamsMessageOrigin origin, MessageActivityInput reply, bool formatted, CancellationToken cancellationToken,
-        Func<TeamsReplyState, string, string, Task<long>> persist, string replyId = null) {
+        Func<DeliveryState, string, string, Task<long>> persist, string replyId = null) {
         Func<CancellationToken, Task<SendActivityResponse>> send = token => connector.SendActivityAsync(origin.ConversationId, reply, new Uri(origin.ServiceUrl),
             requestContext: new BotRequestContext { BotAppId = options.BotAppId }, cancellationToken: token);
         return formatted ? SendFormattedReplyAsync(send, persist, cancellationToken, origin.MessageId, replyId) :
@@ -328,7 +342,7 @@ public sealed class TeamsReplyService : ITeamsReplyService {
     }
 
     async Task<string> SendFormattedReplyAsync(Func<CancellationToken, Task<SendActivityResponse>> send,
-        Func<TeamsReplyState, string, string, Task<long>> persist, CancellationToken cancellationToken, long messageId, string replyId) {
+        Func<DeliveryState, string, string, Task<long>> persist, CancellationToken cancellationToken, long messageId, string replyId) {
         TeamsSendObservation observation = new();
         TeamsSendObservation.Current.Value = observation;
         try {
@@ -342,7 +356,7 @@ public sealed class TeamsReplyService : ITeamsReplyService {
         MessageId = reply.MessageId,
         ReplyId = Guid.Parse(reply.ReplyId),
         Transport = "teams",
-        State = reply.State == TeamsReplyState.Sending && reply.AttemptStartedAt <= DateTimeOffset.UtcNow.AddSeconds(-15).ToUnixTimeSeconds()
+        State = reply.State == DeliveryState.Sending && reply.AttemptStartedAt <= DateTimeOffset.UtcNow.AddSeconds(-15).ToUnixTimeSeconds()
             ? "unknown" : reply.State.ToString().ToLowerInvariant(),
         OutboundActivityId = reply.OutboundActivityId
     };
@@ -350,7 +364,7 @@ public sealed class TeamsReplyService : ITeamsReplyService {
     static MessageReplyReceipt Receipt(TeamsMessageOrigin origin) => new() {
         MessageId = origin.MessageId,
         Transport = "teams",
-        State = origin.ReplyState == TeamsReplyState.Sending && origin.ReplyAttemptStartedAt <= DateTimeOffset.UtcNow.AddSeconds(-15).ToUnixTimeSeconds()
+        State = origin.ReplyState == DeliveryState.Sending && origin.ReplyAttemptStartedAt <= DateTimeOffset.UtcNow.AddSeconds(-15).ToUnixTimeSeconds()
             ? "unknown" : origin.ReplyState.ToString().ToLowerInvariant(),
         OutboundActivityId = origin.OutboundActivityId
     };

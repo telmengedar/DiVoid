@@ -1,9 +1,8 @@
 using Backend.Extensions.Startup;
-using Backend.Errors;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
+using Backend.Services.ReplyChannels;
 using Backend.Services.Teams;
-using Pooshit.AspNetCore.Services.Errors.Handlers;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Schemas;
 
@@ -28,7 +27,7 @@ public sealed class TeamsModule : IServerModule {
         services.AddTransient<ITeamsDirectoryService, TeamsDirectoryService>();
         services.AddTransient<ITeamsApprovalService, TeamsApprovalService>();
         services.AddTransient<ITeamsRetentionService, TeamsRetentionService>();
-        services.AddTransient<IErrorHandler, MessageReplyExceptionHandler>();
+        services.AddTransient<IMessageReplyChannel, TeamsReplyChannel>();
         services.AddTeamsWebhook(configuration);
         services.AddHostedService<TeamsAttachmentCaptureWorker>();
         services.AddMvcCore().AddApplicationPart(typeof(TeamsModule).Assembly);

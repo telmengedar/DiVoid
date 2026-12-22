@@ -33,7 +33,7 @@ public class TeamsReplyBoundaryTests {
         Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(accepted ? 1 : 0));
         TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>()
             .Where(route => route.MessageId == message.Id).ExecuteEntityAsync();
-        Assert.That(origin.ReplyState, Is.EqualTo(accepted ? TeamsReplyState.Sent : TeamsReplyState.Pending));
+        Assert.That(origin.ReplyState, Is.EqualTo(accepted ? DeliveryState.Sent : DeliveryState.Pending));
         if (accepted) {
             Dictionary<string, object> sent = Json.Read<Dictionary<string, object>>(fixture.Host.Connector.Bodies.Single());
             Assert.That(sent["text"], Is.EqualTo(body));
@@ -93,6 +93,6 @@ public class TeamsReplyBoundaryTests {
         Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
         TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>()
             .Where(route => route.MessageId == message.Id).ExecuteEntityAsync();
-        Assert.That(origin.ReplyState, Is.EqualTo(TeamsReplyState.Sent));
+        Assert.That(origin.ReplyState, Is.EqualTo(DeliveryState.Sent));
     }
 }

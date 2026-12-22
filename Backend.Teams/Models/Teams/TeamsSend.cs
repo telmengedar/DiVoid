@@ -30,7 +30,7 @@ public sealed class TeamsSend {
 
     /// <summary>The durable attempt state.</summary>
     [DefaultValue(0)]
-    public TeamsReplyState State { get; set; }
+    public DeliveryState State { get; set; }
 
     /// <summary>The accepted send time in UTC Unix seconds.</summary>
     [DefaultValue(0)]

@@ -207,7 +207,7 @@ public class TeamsFreeSendTests {
                 try {
                     string sendId = Guid.Parse(request.SendId).ToString("D");
                     long caller = database.RecipientId;
-                    List<TeamsReplyState> states = new();
+                    List<DeliveryState> states = new();
                     using CancellationTokenSource diagnosticTimeout = new(TimeSpan.FromSeconds(2));
                     await foreach (TeamsSend saved in database.Entities.Load<TeamsSend>(row => row.State)
                         .Where(row => row.SendId == sendId && row.CallerId == caller).ExecuteEntitiesAsync().WithCancellation(diagnosticTimeout.Token))
@@ -494,7 +494,7 @@ public class TeamsFreeSendTests {
                 setup.Host.Connector.ResponseBody = "{\"error\":{\"code\":\"BotNotInConversationRoster\"}}";
                 await Error(await Post(setup, payload), HttpStatusCode.BadGateway, "teams-rejected");
                 Assert.That(setup.Host.Connector.Methods, Has.Count.EqualTo(1));
-                Assert.That((await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(TeamsReplyState.Failed));
+                Assert.That((await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(DeliveryState.Failed));
             }
         }
         HttpContextAccessor contexts = new();
@@ -517,11 +517,11 @@ public class TeamsFreeSendTests {
                 await gate.AllArrived.WaitAsync(TimeSpan.FromSeconds(6));
                 Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(retryFailed ? 1 : 0), gate.Evidence);
                 if (retryFailed)
-                    Assert.That((await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(TeamsReplyState.Failed), gate.Evidence);
+                    Assert.That((await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(DeliveryState.Failed), gate.Evidence);
                 Assert.That(fixture.Host.Connector.Methods, Is.Empty, gate.Evidence);
                 gate.Release();
                 await fixture.Host.Connector.Started.Task.WaitAsync(TimeSpan.FromSeconds(6));
-                Assert.That((await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(TeamsReplyState.Sending), gate.Evidence);
+                Assert.That((await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(DeliveryState.Sending), gate.Evidence);
                 if (retryFailed)
                     responseRelease.TrySetResult();
                 List<Task<(int Id, HttpStatusCode Status, string? Code)>> pending = requests.ToList();
@@ -590,7 +590,7 @@ public class TeamsFreeSendTests {
         fixture.Host.Connector.ResponseBody = "{\"error\":{\"code\":\"BotNotInConversationRoster\"}}";
         await Error(await Post(fixture, request), HttpStatusCode.BadGateway, "teams-rejected");
         TeamsSend failed = await database.Entities.Load<TeamsSend>().ExecuteEntityAsync();
-        Assert.That(failed.State, Is.EqualTo(TeamsReplyState.Failed));
+        Assert.That(failed.State, Is.EqualTo(DeliveryState.Failed));
         Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));
         if (removed)
             await database.Entities.Update<TeamsTarget>().Set(row => row.Installed == false).Where(row => row.Key == failed.TargetKey).ExecuteAsync();
@@ -600,7 +600,7 @@ public class TeamsFreeSendTests {
         fixture.Host.Connector.ResponseBody = "{\"id\":\"must-not-send\"}";
         await Error(await Post(fixture, request), HttpStatusCode.Conflict, removed ? "bot-not-installed" : "target-unavailable");
         TeamsSend retained = await database.Entities.Load<TeamsSend>().ExecuteEntityAsync();
-        Assert.That(retained.State, Is.EqualTo(TeamsReplyState.Failed));
+        Assert.That(retained.State, Is.EqualTo(DeliveryState.Failed));
         Assert.That(retained.BodyHash, Is.EqualTo(failed.BodyHash));
         Assert.That(retained.AttemptStartedAt, Is.EqualTo(failed.AttemptStartedAt));
         Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(1));

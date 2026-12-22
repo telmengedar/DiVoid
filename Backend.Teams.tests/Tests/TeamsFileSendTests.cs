@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
+using Backend.Models.Users;
 using Backend.Services.Teams;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,7 +26,7 @@ public sealed class TeamsFileSendTests {
 
     const string UploadUrl = "https://tenant.sharepoint.com/a%2Fb?tempauth=exact%2B%2F%3D&x=%2520";
 
-    static TeamsFileDescriptor Descriptor(byte[]? bytes = null) => new() { Name = "report.pdf", ContentType = "application/pdf", Size = (bytes ?? Bytes).Length,
+    static MessageFileDescriptor Descriptor(byte[]? bytes = null) => new() { Name = "report.pdf", ContentType = "application/pdf", Size = (bytes ?? Bytes).Length,
         Sha256 = Convert.ToHexString(SHA256.HashData(bytes ?? Bytes)).ToLowerInvariant() };
 
     static TeamsRoutingFixture Fixture(TeamsRoutingDatabase db, TeamsAttachmentSourceHandler? source = null) => new(db,
@@ -43,7 +44,7 @@ public sealed class TeamsFileSendTests {
     }
 
     static Task<HttpResponseMessage> Stage(TeamsRoutingFixture fixture, Guid id, long message = 0, byte[]? bytes = null,
-        TeamsFileDescriptor? descriptor = null, long? caller = null, bool extra = false) {
+        MessageFileDescriptor? descriptor = null, long? caller = null, bool extra = false) {
         MultipartFormDataContent form = new();
         form.Add(new StringContent(Json.WriteString(descriptor ?? Descriptor()), Encoding.UTF8, "application/json"), "metadata");
         form.Add(new ByteArrayContent(bytes ?? Bytes), "file", "ignored-native-name");
@@ -378,13 +379,27 @@ public sealed class TeamsFileSendTests {
         Assert.That(await db.Entities.Load<TeamsFileChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
     }
 
+    /// <summary>An allowed sender without write permission cannot stage a free-send file.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task Stage_AllowedSenderWithoutWritePermission_Returns403() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        await Ok(await Stage(fixture, Guid.NewGuid()));
+        string read = Json.WriteString(new[] { "read" });
+        await db.Entities.Update<User>().Set(user => user.Permissions == read).Where(user => user.Id == db.RecipientId).ExecuteAsync();
+
+        using HttpResponseMessage denied = await Stage(fixture, Guid.NewGuid());
+
+        Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden), await denied.Content.ReadAsStringAsync());
+    }
+
     /// <summary>Only verified bytes publish; changed metadata, bytes, multipart count and UUID formats are rejected.</summary>
     /// <param name="defect">The synthetic case variant.</param>
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase("hash"), TestCase("length"), TestCase("extra"), TestCase("name"), TestCase("limit")]
     public async Task InvalidStageNeverPublishes(string defect) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
-        TeamsFileDescriptor descriptor = Descriptor();
+        MessageFileDescriptor descriptor = Descriptor();
         if (defect == "hash") descriptor.Sha256 = new string('0',64);
         if (defect == "length") descriptor.Size++;
         if (defect == "name") descriptor.Name = "../report.pdf";
@@ -402,7 +417,7 @@ public sealed class TeamsFileSendTests {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
         Guid id = Guid.NewGuid(); await Seed(fixture); await Ok(await Stage(fixture, id)); await Ok(await Stage(fixture, id));
         using HttpResponseMessage other = await Stage(fixture, id, caller: db.OtherId); Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
-        TeamsFileDescriptor changed = Descriptor(); changed.Name = "other.pdf";
+        MessageFileDescriptor changed = Descriptor(); changed.Name = "other.pdf";
         using HttpResponseMessage conflict = await Stage(fixture, id, descriptor: changed); Assert.That(conflict.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
         TeamsSendRequest text = Request(id); text.Format = "markdown"; text.File = null;
         using HttpResponseMessage kind = await Send(fixture, text); Assert.That(kind.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
@@ -470,7 +485,7 @@ public sealed class TeamsFileSendTests {
         using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "replies"), fixture.UserToken(db.RecipientId), new StringContent(Json.WriteString(request),Encoding.UTF8,"application/json"));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
         await Service(fixture).ProcessFileTransferAsync(default);
-        Assert.That((await fixture.Host.Services.GetRequiredService<ITeamsReplyService>().GetReplyAsync(db.RecipientId,message,id)).File.Stage, Is.EqualTo("awaiting-consent"));
+        Assert.That(((TeamsFileReceipt)(await fixture.Host.Services.GetRequiredService<ITeamsReplyService>().GetReplyAsync(db.RecipientId,message,id)).File).Stage, Is.EqualTo("awaiting-consent"));
         using HttpResponseMessage singular = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "reply"), fixture.UserToken(db.RecipientId), new StringContent(Json.WriteString(request),Encoding.UTF8,"application/json"));
         Assert.That(singular.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         using HttpResponseMessage other = await Stage(fixture, Guid.NewGuid(), message, caller: db.OtherId); Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
@@ -500,7 +515,7 @@ public sealed class TeamsFileSendTests {
         await Service(fixture).ProcessFileTransferAsync(default);
         Assert.That(fixture.Host.Connector.HasBearerAuthorization, Is.True);
         Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
-        Assert.That((await fixture.Host.Services.GetRequiredService<ITeamsReplyService>().GetReplyAsync(db.RecipientId, message, id)).File.Stage, Is.EqualTo("awaiting-consent"));
+        Assert.That(((TeamsFileReceipt)(await fixture.Host.Services.GetRequiredService<ITeamsReplyService>().GetReplyAsync(db.RecipientId, message, id)).File).Stage, Is.EqualTo("awaiting-consent"));
         provider.VerifyAll();
     }
 
@@ -549,7 +564,7 @@ public sealed class TeamsFileSendTests {
         if (uninstall) await db.Entities.Update<TeamsTarget>().Set(x => x.Installed == false).ExecuteAsync();
         else await db.Entities.Update<Backend.Models.Users.User>().Set(x => x.Enabled == false).Where(x => x.Id == db.RecipientId).ExecuteAsync();
         await Service(fixture).ProcessFileTransferAsync(default);
-        Assert.That((await db.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(TeamsReplyState.Failed));
+        Assert.That((await db.Entities.Load<TeamsSend>().ExecuteEntityAsync()).State, Is.EqualTo(DeliveryState.Failed));
         Assert.That(provider.Requests, Is.Empty); Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
     }
 
@@ -582,7 +597,7 @@ public sealed class TeamsFileSendTests {
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] piece = Enumerable.Repeat((byte)0x5a,65536).ToArray();
         for (long remaining = size; remaining > 0; remaining -= Math.Min(remaining,piece.Length)) hash.AppendData(piece,0,(int)Math.Min(remaining,piece.Length));
-        TeamsFileDescriptor descriptor = new() { Name = "report.md", ContentType = "text/markdown", Size = size, Sha256 = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant() };
+        MessageFileDescriptor descriptor = new() { Name = "report.md", ContentType = "text/markdown", Size = size, Sha256 = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant() };
         using TeamsGeneratedStream source = new(size, interrupted ? 1_500_000 : long.MaxValue);
         if (interrupted) {
             Assert.ThrowsAsync<Backend.Errors.Exceptions.MessageReplyException>(async () => await Service(fixture).StageFileAsync(db.RecipientId,0,Guid.NewGuid(),descriptor,source,default));
@@ -675,7 +690,7 @@ public sealed class TeamsFileSendTests {
         byte[] markdown = Encoding.UTF8.GetBytes("# supplied Markdown\nü\0 literal bytes"); byte[]? uploaded = null;
         using TeamsAttachmentSourceHandler provider = new() { Respond = async (request, ct) => { uploaded = await request.Content!.ReadAsByteArrayAsync(ct); return new(HttpStatusCode.OK); } };
         using TeamsRoutingFixture fixture = Fixture(db,provider); await Seed(fixture); Guid id = Guid.NewGuid();
-        TeamsFileDescriptor descriptor = Descriptor(markdown); descriptor.Name = "report.md"; descriptor.ContentType = "text/markdown";
+        MessageFileDescriptor descriptor = Descriptor(markdown); descriptor.Name = "report.md"; descriptor.ContentType = "text/markdown";
         await Ok(await Stage(fixture,id,bytes:markdown,descriptor:descriptor));
         TeamsSendRequest request = Request(id); request.File = descriptor; await Ok(await Send(fixture,request));
         await Service(fixture).ProcessFileTransferAsync(default);

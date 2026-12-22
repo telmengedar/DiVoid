@@ -49,7 +49,7 @@ public class TeamsMultipleReplyTests {
         Assert.That(receipt.Keys, Is.EquivalentTo(new[] { "messageId", "replyId", "transport", "state", "outboundActivityId" }));
         Assert.That(Json.Read<MessageReplyDetails>(publicJson).ReplyId, Is.EqualTo(answer));
         Assert.That(await Count<TeamsMessageReply>(database), Is.EqualTo(2));
-        Assert.That((await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync()).ReplyState, Is.EqualTo(TeamsReplyState.Pending));
+        Assert.That((await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync()).ReplyState, Is.EqualTo(DeliveryState.Pending));
     }
 
     /// <summary>Checks consumed origins and current graph rebinding do not alter original ownership or expiry.</summary>
@@ -119,8 +119,8 @@ public class TeamsMultipleReplyTests {
     /// <summary>Checks body identity is immutable in all stored states and UUIDs are origin-scoped.</summary>
     /// <param name="state">The stored lifecycle state.</param>
     /// <returns>The asynchronous test operation.</returns>
-    [TestCase(TeamsReplyState.Pending), TestCase(TeamsReplyState.Failed), TestCase(TeamsReplyState.Sending), TestCase(TeamsReplyState.Unknown), TestCase(TeamsReplyState.Sent), Parallelizable]
-    public async Task ReplyKey_DifferentBodyConflicts_InEveryPersistedState(TeamsReplyState state) {
+    [TestCase(DeliveryState.Pending), TestCase(DeliveryState.Failed), TestCase(DeliveryState.Sending), TestCase(DeliveryState.Unknown), TestCase(DeliveryState.Sent), Parallelizable]
+    public async Task ReplyKey_DifferentBodyConflicts_InEveryPersistedState(DeliveryState state) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         long id = await Receive(fixture);
@@ -152,7 +152,7 @@ public class TeamsMultipleReplyTests {
         fixture.Host.Connector.Status = HttpStatusCode.BadRequest;
         using HttpResponseMessage failed = await fixture.CreateReply(id, key);
         Assert.That(failed.StatusCode, Is.EqualTo(HttpStatusCode.BadGateway));
-        Assert.That((await Stored(database, key)).State, Is.EqualTo(TeamsReplyState.Failed));
+        Assert.That((await Stored(database, key)).State, Is.EqualTo(DeliveryState.Failed));
         fixture.Host.Connector.Status = HttpStatusCode.OK;
         using HttpResponseMessage altered = await fixture.CreateReply(id, key, "a changed retry");
         Assert.That(altered.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
@@ -180,7 +180,7 @@ public class TeamsMultipleReplyTests {
         if (scenario is "stale" or "receipt") {
             long? ago = DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds();
             string saved = key.ToString("D");
-            await database.Entities.Update<TeamsMessageReply>().Set(row => row.State == TeamsReplyState.Sending, row => row.AttemptStartedAt == ago)
+            await database.Entities.Update<TeamsMessageReply>().Set(row => row.State == DeliveryState.Sending, row => row.AttemptStartedAt == ago)
                 .Where(row => row.ReplyId == saved).ExecuteAsync();
         }
         using HttpResponseMessage status = await fixture.ReplyStatus(id, key);
@@ -228,16 +228,16 @@ public class TeamsMultipleReplyTests {
     /// <summary>Checks legacy slots and historical ambiguity survive additive schema and plural sends.</summary>
     /// <param name="state">The legacy receipt state.</param>
     /// <returns>The asynchronous test operation.</returns>
-    [TestCase(TeamsReplyState.Pending), TestCase(TeamsReplyState.Sent), TestCase(TeamsReplyState.Unknown), TestCase(TeamsReplyState.Failed), Parallelizable]
-    public async Task LegacyReply_AfterPluralSends_PreservesOriginalReceiptAndConflict(TeamsReplyState state) {
+    [TestCase(DeliveryState.Pending), TestCase(DeliveryState.Sent), TestCase(DeliveryState.Unknown), TestCase(DeliveryState.Failed), Parallelizable]
+    public async Task LegacyReply_AfterPluralSends_PreservesOriginalReceiptAndConflict(DeliveryState state) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         long id = await Receive(fixture);
-        if (state is TeamsReplyState.Sent or TeamsReplyState.Failed) {
-            fixture.Host.Connector.Status = state == TeamsReplyState.Failed ? HttpStatusCode.BadRequest : HttpStatusCode.OK;
+        if (state is DeliveryState.Sent or DeliveryState.Failed) {
+            fixture.Host.Connector.Status = state == DeliveryState.Failed ? HttpStatusCode.BadRequest : HttpStatusCode.OK;
             using HttpResponseMessage legacy = await fixture.Reply(id);
             fixture.Host.Connector.Status = HttpStatusCode.OK;
-        } else if (state == TeamsReplyState.Unknown)
+        } else if (state == DeliveryState.Unknown)
             await database.Entities.Update<TeamsMessageOrigin>().Set(origin => origin.ReplyState == state).ExecuteAsync();
         TeamsMessageOrigin before = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
         await new SchemaService(database.Entities.DBClient).CreateOrUpdateSchema<TeamsMessageReply>();
@@ -247,8 +247,8 @@ public class TeamsMultipleReplyTests {
         using HttpResponseMessage status = await fixture.Status(id);
         Assert.That(Json.Read<MessageReplyReceipt>(await status.Content.ReadAsStringAsync()).State, Is.EqualTo(state.ToString().ToLowerInvariant()));
         using HttpResponseMessage legacyAgain = await fixture.Reply(id);
-        Assert.That(legacyAgain.StatusCode, Is.EqualTo(state == TeamsReplyState.Unknown ? HttpStatusCode.Conflict : HttpStatusCode.OK));
-        if (state == TeamsReplyState.Sent) {
+        Assert.That(legacyAgain.StatusCode, Is.EqualTo(state == DeliveryState.Unknown ? HttpStatusCode.Conflict : HttpStatusCode.OK));
+        if (state == DeliveryState.Sent) {
             using HttpResponseMessage altered = await fixture.Reply(id, "altered final");
             Assert.That(altered.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
         }
@@ -399,7 +399,7 @@ public class TeamsMultipleReplyTests {
         Assert.ThrowsAsync<MessageReplyException>(async () => await attempt);
         using HttpResponseMessage again = await fixture.CreateReply(id, key);
         Assert.That(again.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
-        Assert.That((await Stored(database, key)).State, Is.EqualTo(TeamsReplyState.Unknown));
+        Assert.That((await Stored(database, key)).State, Is.EqualTo(DeliveryState.Unknown));
         Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
     }
 
