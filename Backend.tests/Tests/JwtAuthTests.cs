@@ -368,7 +368,7 @@ file sealed class JwtAuthWithCapturingLoggerFixture : IDisposable
 
         string jwks          = BuildJwks();
         string discoveryJson = BuildDiscoveryDocument();
-        string dbPath        = $"/tmp/divoid_lognoise_{Guid.NewGuid():N}.db3";
+        string dbPath        = TestRunDirectory.DatabasePath($"divoid_lognoise_{Guid.NewGuid():N}");
 
         factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
             builder.ConfigureAppConfiguration((_, config) => {

@@ -34,7 +34,7 @@ public class AuthStartupGuardTests {
     /// </summary>
     [Test]
     public void Startup_With_AuthEnabled_And_NoAudience_Throws_MissingAudienceException() {
-        string dbPath = $"/tmp/divoid_audience_guard_test_{Guid.NewGuid():N}.db3";
+        string dbPath = TestRunDirectory.DatabasePath($"divoid_audience_guard_test_{Guid.NewGuid():N}");
 
         WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder => {

@@ -31,6 +31,7 @@
   <ItemGroup>
     <Compile Include="..\Backend.tests\Fixtures\ExpressionPreparer.cs" Link="Fixtures\ExpressionPreparer.cs" />
     <Compile Include="..\Backend.tests\Fixtures\StubFunctionEmbeddingProducer.cs" Link="Fixtures\StubFunctionEmbeddingProducer.cs" />
+    <Compile Include="..\Backend.tests\TestRunDirectory.cs" Link="TestRunDirectory.cs" />
     <Compile Include="..\Backend.tests\TestSetup.cs" Link="TestSetup.cs" />
   </ItemGroup>
 

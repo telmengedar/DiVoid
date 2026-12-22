@@ -42,7 +42,7 @@ public class CorsEmptyOriginsTests {
 
     [OneTimeSetUp]
     public void Setup() {
-        string dbPath = $"/tmp/divoid_cors_empty_origins_test_{Guid.NewGuid():N}.db3";
+        string dbPath = TestRunDirectory.DatabasePath($"divoid_cors_empty_origins_test_{Guid.NewGuid():N}");
 
         // Clear ALL default config sources (including appsettings.json which ships with
         // two canonical origins) and supply only the minimal keys needed for the test host
