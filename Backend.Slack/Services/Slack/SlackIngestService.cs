@@ -104,7 +104,7 @@ public sealed class SlackIngestService : ISlackIngestService {
             ThreadTs = click.Message?.ThreadTs,
             SenderId = user,
             SenderWorkspaceId = click.User.TeamId
-        }, content, cancellationToken);
+        }, content, false, cancellationToken);
     }
 
     Task<bool> ReceiveChangeAsync(SlackEnvelope envelope, Dictionary<string, object> request, bool deleted, CancellationToken cancellationToken) {
