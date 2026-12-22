@@ -1,7 +1,7 @@
 using System.Net;
 using Backend.Hosting;
 using Backend.tests.Fixtures;
-using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -20,18 +20,19 @@ public class ServiceHostTests {
     [Test, Parallelizable]
     public async Task UseDiVoid_SelfAuthenticatingEndpoint_SkipsDefaultAuthentication() {
         LogCapture capture = new();
-        using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory<Program>(
-            configureServices: services => {
+        using IHost host = TestSetup.CreateTestHost(
+            [new SelfAuthenticatingModule()],
+            services => {
                 services.RemoveAll<IHostedService>();
                 services.AddSingleton<ILoggerProvider>(capture);
             },
-            configuration: new Dictionary<string, string?> {
+            new Dictionary<string, string?> {
                 ["Auth:Enabled"] = "true",
                 ["Keycloak:Audience"] = "service-host-tests",
                 ["DIVOID_KEY_PEPPER"] = "service-host-test-pepper-0000000000000000000"
-            },
-            modules: [new SelfAuthenticatingModule()]);
-        IHttpService http = TestSetup.HttpServiceFor(factory);
+            });
+        await host.StartAsync();
+        IHttpService http = new HttpService(host.GetTestServer().CreateHandler());
         HttpOptions malformed = new() { TokenProvider = new NodeChangeTokenProvider("malformed-key") };
 
         using HttpResponseMessage control = await http.Get<HttpResponseMessage>(Rest.Path(TestSetup.BaseUrl, "module", "defaultauth"), malformed);
