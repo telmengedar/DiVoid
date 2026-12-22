@@ -12,6 +12,6 @@ public interface ISlackPartnerChannels {
     /// <summary>Determines whether a recipient may change the list, which empties it for them.</summary>
     /// <param name="recipientId">The receiving user.</param>
     /// <param name="transaction">The inbox insertion transaction.</param>
-    /// <returns>Whether the recipient owns the list or holds administrator permission.</returns>
+    /// <returns>Whether the recipient holds administrator permission.</returns>
     Task<bool> MayBeChangedByAsync(long recipientId, Transaction transaction);
 }
