@@ -283,7 +283,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             switch (p.Key)
             {
                 case "id":
-                    long[] ids = Array.ConvertAll(p.Values, v => long.Parse(v));
+                    long[] ids = Array.ConvertAll(p.Values, v => long.TryParse(v, out long id) ? id : throw InvalidHopValue(v, p.Key));
                     predicate &= n => n.Id.In(ids);
                     break;
 
@@ -323,7 +323,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
                 case "severity":
                 {
-                    int[] severityValues = Array.ConvertAll(p.Values, v => int.Parse(v));
+                    int[] severityValues = Array.ConvertAll(p.Values, v => int.TryParse(v, out int severity) ? severity : throw InvalidHopValue(v, p.Key));
                     predicate &= n => n.Severity.In(severityValues);
                     break;
                 }
@@ -345,6 +345,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
         return predicate?.Content;
     }
+
+    static ArgumentException InvalidHopValue(string value, string key) => new($"'{value}' is not a valid value for {key}");
 
     /// <summary>
     /// original single-filter method — builds predicate from filter fields and applies visibility gate.
