@@ -93,6 +93,10 @@ async def _execute(
             for name in ("retryAfter", "teamsStatus") if formatted else ("retryAfter",):
                 if isinstance(fields.get(name), int) and not isinstance(fields[name], bool):
                     selected[name] = fields[name]
+            refused = fields.get("refusedText")
+            if isinstance(refused, str) and 0 < len(refused) <= 64:
+                selected["refusedText"] = refused
+                message += f" Refused part of the text: {refused} Rewrite it and send again."
             if formatted and fields.get("code") in {"invalid-body", "mention-mismatch", "teams-rejected", "teams-unavailable", "reply_conflict", "reply_outcome_unknown", "reply_unavailable", "reply_in_progress", "send-outcome-unknown", "reply_failed", "reply_rate_limited"}:
                 code = fields["code"]
         except (ValueError, TypeError, AttributeError):

@@ -284,6 +284,21 @@ async def test_slack_failure_hands_on_code_and_waiting_time(server, extra, statu
         assert code in str(result["content"])
 
 
+@pytest.mark.parametrize("extra", [{}, {"format": "markdown"}])
+@respx.mock
+async def test_refused_slack_text_names_the_part_to_rewrite(server, extra):
+    respx.post("http://divoid.test/messages/7/replies").mock(return_value=httpx.Response(400, json={
+        "code": "mention-mismatch", "text": "Nothing was sent.", "refusedText": "<!DOCTYPE",
+    }))
+
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "body": "<!DOCTYPE html>", "reply_id": _REPLY_ID, **extra,
+    })
+
+    assert result["refusedText"] == "<!DOCTYPE"
+    assert "Refused part of the text: <!DOCTYPE Rewrite it" in str(result["content"])
+
+
 async def test_production_schema_keeps_reply_selectors_and_adds_teams_readers():
     from divoid_mcp.server import _create_server
     production = _create_server(DivoidConfig(base_url="http://divoid.test", api_key="dummy", source="env"))

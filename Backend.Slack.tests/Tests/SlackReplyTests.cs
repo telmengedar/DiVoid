@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 using Backend.Models.Messages;
@@ -120,9 +121,6 @@ public sealed class SlackReplyTests {
         int lookups = fixture.Slack.Calls.Length;
         HttpResponseMessage repeated = await Send(fixture, messageId, key);
         HttpResponseMessage otherText = await Send(fixture, messageId, key, Payload("another answer"));
-        Dictionary<string, object> mentioning = Payload("<at>Ada</at>");
-        mentioning["mentions"] = Mentions((SlackFixture.Member, "Ada"));
-        HttpResponseMessage otherMention = await Send(fixture, messageId, key, mentioning);
         HttpResponseMessage status = await fixture.GetAsync(ReplyOf(messageId), key);
         HttpResponseMessage unknown = await fixture.GetAsync(ReplyOf(messageId, Guid.NewGuid().ToString("D")), key);
 
@@ -130,7 +128,7 @@ public sealed class SlackReplyTests {
             Is.EqualTo(new object[] { "slack", "sent", Reply, SlackApiHandler.PostedTs, messageId }));
         Assert.That(await Read(repeated), Is.EqualTo(first));
         Assert.That(await Read(status), Is.EqualTo(first));
-        Assert.That(new[] { otherText.StatusCode, otherMention.StatusCode }, Is.All.EqualTo(HttpStatusCode.Conflict));
+        Assert.That(otherText.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
         Assert.That((await Read(otherText))["code"], Is.EqualTo("reply_conflict"));
         Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(fixture.Slack.Posts, Has.Length.EqualTo(1));
@@ -159,8 +157,27 @@ public sealed class SlackReplyTests {
 
         HttpResponseMessage[] responses = await Task.WhenAll(Send(fixture, messageId, key), Send(fixture, messageId, key));
 
-        Assert.That(responses.Select(response => response.StatusCode), Has.Some.EqualTo(HttpStatusCode.OK));
-        Assert.That(responses.Select(response => response.StatusCode), Is.SubsetOf(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
+        Assert.That(fixture.Slack.Posts, Has.Length.EqualTo(1));
+        HttpStatusCode[] statuses = responses.Select(response => response.StatusCode).ToArray();
+        Assert.That(statuses, Has.Some.EqualTo(HttpStatusCode.OK));
+        Assert.That(statuses, Has.All.EqualTo(HttpStatusCode.OK).Or.EqualTo(HttpStatusCode.Conflict));
+    }
+
+    [Test, Parallelizable]
+    [Description("The same text under a used UUID which notifies another user is another payload and is refused.")]
+    public async Task PostReply_ChangedMentionUnderUsedId_IsRefused() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        long messageId = await fixture.DeliverAsync(fixture.Message());
+        string key = await Key(fixture);
+        Dictionary<string, object> payload = Payload("<at>Ada</at>");
+        payload["mentions"] = Mentions((SlackFixture.Member, "Ada"));
+        Assert.That((await Send(fixture, messageId, key, payload)).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        payload["mentions"] = Mentions((SlackFixture.Partner, "Ada"));
+        HttpResponseMessage response = await Send(fixture, messageId, key, payload);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict), await response.Content.ReadAsStringAsync());
+        Assert.That((await Read(response))["code"], Is.EqualTo("reply_conflict"));
         Assert.That(fixture.Slack.Posts, Has.Length.EqualTo(1));
     }
 
@@ -360,6 +377,13 @@ public sealed class SlackReplyTests {
     [TestCase("<at>Bob</at>", "U0MEMBER", "Ada")]
     [TestCase("no tag", "U0MEMBER", "Ada")]
     [TestCase("<at>Ada", "U0MEMBER", "Ada")]
+    [TestCase("_@channel_", null, null)]
+    [TestCase("__@here__", null, null)]
+    [TestCase("@channel_", null, null)]
+    [TestCase("_@everyone", null, null)]
+    [TestCase("._@here_", null, null)]
+    [TestCase("<at id=\"1\">Ada</at>", null, null)]
+    [TestCase("<at/>", null, null)]
     public async Task PostReply_UndeclaredNotification_IsRejected(string text, string? id, string? name) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
         long messageId = await fixture.DeliverAsync(fixture.Message());
@@ -373,6 +397,64 @@ public sealed class SlackReplyTests {
         Assert.That((await Read(response))["code"], Is.EqualTo("mention-mismatch"));
         Assert.That(fixture.Slack.Posts, Is.Empty);
         Assert.That(await fixture.DeliveriesAsync(), Is.Empty);
+    }
+
+    [Test, Parallelizable]
+    [Description("Text which is neither a mention tag nor Slack notation is posted as written.")]
+    [TestCase("<attribute name=\"a\"/>")]
+    [TestCase("an <attachment> and </attachment>")]
+    [TestCase("<atom:link/>")]
+    [TestCase("set @channel_layer and snake_@here")]
+    public async Task PostReply_OrdinaryText_IsPostedUnchanged(string text) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        long messageId = await fixture.DeliverAsync(fixture.Message());
+
+        HttpResponseMessage response = await Send(fixture, messageId, await Key(fixture), Payload(text));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        Assert.That(Posted(fixture)["text"], Is.EqualTo(text));
+    }
+
+    [Test, Parallelizable]
+    [Description("A refusal names the part of the text to rewrite to the caller and not to the log.")]
+    [TestCase("see <!DOCTYPE html>", "<!DOCTYPE")]
+    [TestCase("List<@NonNull String>", "<@NonNull")]
+    [TestCase("<!-- note -->", "<!--")]
+    [TestCase("hi <!subteam^S0GROUP> there", "<!subteam^S0GROUP>")]
+    [TestCase("ping @Here now", "@Here")]
+    public async Task PostReply_RefusedText_NamesThePartToRewrite(string text, string refused) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        long messageId = await fixture.DeliverAsync(fixture.Message());
+        string key = await Key(fixture);
+
+        HttpResponseMessage response = await Send(fixture, messageId, key, Payload(text));
+        Dictionary<string, object> error = await Read(response);
+        HttpResponseMessage rewritten = await Send(fixture, messageId, key, Payload("rewritten"));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(error["refusedText"], Is.EqualTo(refused));
+        Assert.That((string)error["text"], Does.Contain("Rewrite").And.EndsWith("Refused: " + refused));
+        Assert.That(fixture.Logs.Messages.Where(line => line.Contains(refused)), Is.Empty);
+        Assert.That(rewritten.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [Test, Parallelizable]
+    [Description("A text far too long to be sent is refused quickly, whatever it consists of.")]
+    [TestCase("<at>")]
+    [TestCase("<@")]
+    [TestCase("_@here")]
+    public async Task PostReply_OverlongText_IsRefusedQuickly(string repeated) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        long messageId = await fixture.DeliverAsync(fixture.Message());
+        string key = await Key(fixture);
+        Dictionary<string, object> payload = Payload(string.Concat(Enumerable.Repeat(repeated, 160000 / repeated.Length)));
+        Stopwatch elapsed = Stopwatch.StartNew();
+
+        HttpResponseMessage response = await Send(fixture, messageId, key, payload);
+
+        Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(10)));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(fixture.Slack.Posts, Is.Empty);
     }
 
     [Test, Parallelizable]

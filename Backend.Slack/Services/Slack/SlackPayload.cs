@@ -11,7 +11,9 @@ namespace Backend.Services.Slack;
 /// <summary>Builds the finished markdown message of a send and refuses every undeclared notification.</summary>
 static class SlackPayload {
     const int MaximumTextLength = 12000;
-    const string Tag = "<at>(.*?)</at>";
+    const string Tag = "<at>((?>(?:(?!</?at>).)*))</at>";
+    const string TagRemnant = @"</?at(?![\w:.-])";
+    const string BroadcastWord = @"@(?<![\w-[_]]_*@|\.@)(here|channel|everyone)(?!_*[\w-[_]])";
 
     /// <summary>Renders the mention tags and checks the finished text.</summary>
     /// <param name="reply">The requested payload.</param>
@@ -29,7 +31,7 @@ static class SlackPayload {
         Dictionary<string, string> ids = mentions.DistinctBy(mention => mention.Name)
             .ToDictionary(mention => mention.Name, mention => mention.Id, StringComparer.Ordinal);
         string remainder = Regex.Replace(reply.Body, Tag, "", RegexOptions.Singleline);
-        if (remainder.Contains("<at", StringComparison.Ordinal) || remainder.Contains("</at", StringComparison.Ordinal))
+        if (Regex.IsMatch(remainder, TagRemnant))
             throw Refused("mention-mismatch", "Mention tags are malformed.");
         HashSet<string> used = new(StringComparer.Ordinal);
         string text = Regex.Replace(reply.Body, Tag, match => {
@@ -41,9 +43,9 @@ static class SlackPayload {
         }, RegexOptions.Singleline);
         if (used.Count != ids.Count)
             throw Refused("mention-mismatch", "Every supplied mention must appear in the text.");
-        CheckNotifications(text, ids.Values);
         if (text.Length > MaximumTextLength)
             throw Refused("invalid-body", "Slack takes at most 12000 characters.");
+        CheckNotifications(text, ids.Values);
         return text;
     }
 
@@ -76,11 +78,14 @@ static class SlackPayload {
 
     static void CheckNotifications(string text, IEnumerable<string> declared) {
         HashSet<string> users = declared.ToHashSet(StringComparer.Ordinal);
-        if (Regex.IsMatch(text, @"<!(?!date\^)") ||
-            Regex.IsMatch(text, @"(?<![\w.])@(here|channel|everyone)(?!\w)", RegexOptions.IgnoreCase) ||
-            Regex.Matches(text, "<@([^>|]*)").Any(match => !users.Contains(match.Groups[1].Value)))
-            throw Refused("mention-mismatch",
-                "Only declared users can be notified; channel-wide, group and undeclared notifications are refused.");
+        Match notation = Regex.Match(text, @"<!(?!date\^)");
+        if (!notation.Success)
+            notation = Regex.Matches(text, "<@([^>|]*)").FirstOrDefault(match => !users.Contains(match.Groups[1].Value)) ?? Match.Empty;
+        if (notation.Success)
+            throw new SlackRefusalException(Regex.Match(text[notation.Index..], @"\A<[!@][\w^|.\-\[]{0,30}>?").Value);
+        Match word = Regex.Match(text, BroadcastWord, RegexOptions.IgnoreCase);
+        if (word.Success)
+            throw new SlackRefusalException(word.Value);
     }
 
     static MessageReplyException Refused(string code, string text) => new(HttpStatusCode.BadRequest, code, text);
