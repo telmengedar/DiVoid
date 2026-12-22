@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 using Backend.Errors.Exceptions;
 using Backend.Models.Slack;
+using Backend.Services.OperatorLists;
 using Backend.Services.Users;
 using Pooshit.Json;
 using Pooshit.Ocelot.Clients;
@@ -14,7 +16,7 @@ public sealed class SlackSendService : ISlackSendService {
     readonly IUserService users;
     readonly ISlackDeliveryService delivery;
     readonly ISlackWebApi api;
-    readonly SlackOptions options;
+    readonly IOperatorListReader lists;
     readonly TimeProvider clock;
     readonly ILogger<SlackSendService> logger;
 
@@ -22,22 +24,23 @@ public sealed class SlackSendService : ISlackSendService {
     /// <param name="users">The core user checks.</param>
     /// <param name="delivery">The sending to Slack.</param>
     /// <param name="api">The opening of direct conversations.</param>
-    /// <param name="options">The allowed senders.</param>
+    /// <param name="lists">The trusted operator lists.</param>
     /// <param name="clock">The source of the opening time limit.</param>
     /// <param name="logger">The failure logger.</param>
-    public SlackSendService(IUserService users, ISlackDeliveryService delivery, ISlackWebApi api, SlackOptions options,
+    public SlackSendService(IUserService users, ISlackDeliveryService delivery, ISlackWebApi api, IOperatorListReader lists,
         TimeProvider clock, ILogger<SlackSendService> logger) {
         this.users = users;
         this.delivery = delivery;
         this.api = api;
-        this.options = options;
+        this.lists = lists;
         this.clock = clock;
         this.logger = logger;
     }
 
     /// <inheritdoc />
     public async Task AuthorizeAsync(long callerId, Transaction transaction = null) {
-        if (!options.AllowedSenderIds.Contains(callerId) || !await users.IsEnabled(callerId, transaction))
+        string[] senders = (await lists.ReadAsync("slack-allowed-senders", transaction)).Lines;
+        if (!senders.Contains(callerId.ToString(CultureInfo.InvariantCulture)) || !await users.IsEnabled(callerId, transaction))
             throw new MessageReplyException(HttpStatusCode.Forbidden, "send_forbidden", "This caller is not allowed to send freely to Slack.");
     }
 

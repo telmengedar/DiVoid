@@ -42,6 +42,13 @@ public interface IUserService {
     Task<bool> HoldsAdminPermission(long userId, Transaction transaction = null);
 
     /// <summary>
+    /// lists the enabled users whose account holds administrator permission; api keys are not considered
+    /// </summary>
+    /// <param name="transaction">transaction to read in, if any</param>
+    /// <returns>ids of the administrator accounts</returns>
+    Task<long[]> ListAdminAccounts(Transaction transaction = null);
+
+    /// <summary>
     /// lists existing users
     /// </summary>
     /// <param name="filter">filter to apply</param>

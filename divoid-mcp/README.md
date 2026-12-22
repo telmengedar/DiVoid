@@ -114,7 +114,7 @@ host adoption. Tool names, arguments, reply destinations and receipt semantics s
 
 ## Slack free sends and lists (0.27.0)
 
-`divoid_slack_send` writes to a Slack person (`target={"userId": ...}`) or conversation (`target={"conversationId": ...}`) without a message to answer; Teams targets are written to with `divoid_teams_send` instead. `divoid_slack_people` and `divoid_slack_targets` find the ids; pass `continue` back as `continue_cursor`. The server allows only the senders in `Slack__AllowedSenderIds`. Save a nonzero UUID `send_id` and the exact request before the first attempt: the same pair returns the stored receipt (`divoid_get_slack_send`), a changed text or target is refused, `send_unavailable` means nothing was sent, and `unknown` is never sent again. Text rules are those of Slack replies.
+`divoid_slack_send` writes to a Slack person (`target={"userId": ...}`) or conversation (`target={"conversationId": ...}`) without a message to answer; Teams targets are written to with `divoid_teams_send` instead. `divoid_slack_people` and `divoid_slack_targets` find the ids; pass `continue` back as `continue_cursor`. The server allows only the senders on the `slack-allowed-senders` list in DiVoid. Save a nonzero UUID `send_id` and the exact request before the first attempt: the same pair returns the stored receipt (`divoid_get_slack_send`), a changed text or target is refused, `send_unavailable` means nothing was sent, and `unknown` is never sent again. Text rules are those of Slack replies.
 
 ## Slack Block Kit and answers (0.28.0)
 
