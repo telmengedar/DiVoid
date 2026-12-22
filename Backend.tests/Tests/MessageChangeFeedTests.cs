@@ -189,12 +189,14 @@ public class MessageChangeFeedTests {
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task InboxChanges_CapacityAndCancellation_ReleasesSlot() {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
+        NodeChangeDisconnectSignal disconnected = new();
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true, configureServices: services => services.AddSingleton<IStartupFilter>(disconnected));
         await using NodeChangeFeedConnection first = await Open(fixture);
         NodeChangeFeedConnection second = await Open(fixture);
         using HttpResponseMessage denied = await fixture.HttpService().Get<HttpResponseMessage>(Path(), fixture.Options());
         Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
         await second.DisposeAsync();
+        await disconnected.Completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await using NodeChangeFeedConnection replacement = await Open(fixture);
         await fixture.Host.Services.GetRequiredService<MessageService>().Create(fixture.OwnerId, new MessageDetails { RecipientId = fixture.OwnerId, Subject = "new slot", Body = "private" });
         Assert.That(await replacement.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
@@ -231,7 +233,8 @@ public class MessageChangeFeedTests {
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task InboxChanges_GlobalCapacity_UsesAtMostEightSessions() {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
+        NodeChangeDisconnectSignal disconnected = new();
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true, configureServices: services => services.AddSingleton<IStartupFilter>(disconnected));
         List<NodeChangeFeedConnection> streams = [];
         try {
             for (int index = 0; index < 4; ++index) {
@@ -247,6 +250,7 @@ public class MessageChangeFeedTests {
             foreach (NodeChangeFeedConnection stream in streams)
                 await stream.DisposeAsync();
         }
+        await disconnected.Completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await using NodeChangeFeedConnection replacement = await Open(fixture);
     }
 
