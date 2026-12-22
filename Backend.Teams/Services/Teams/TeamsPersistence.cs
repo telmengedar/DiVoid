@@ -1,8 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using Backend.Services.Transactions;
-using Microsoft.Data.Sqlite;
-using Npgsql;
 using Pooshit.Ocelot.Clients;
 
 namespace Backend.Services.Teams;
@@ -18,17 +16,6 @@ static class TeamsPersistence {
             foreach (string value in values)
                 writer.Write(value);
         return Convert.ToHexString(SHA256.HashData(bytes.ToArray()));
-    }
-
-    /// <summary>Identifies a unique-key conflict of either database.</summary>
-    /// <param name="exception">The observed failure.</param>
-    /// <returns>Whether a unique key was violated.</returns>
-    internal static bool IsUniqueViolation(Exception exception) {
-        for (Exception current = exception; current != null; current = current.InnerException)
-            if (current is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } ||
-                current is SqliteException { SqliteExtendedErrorCode: 2067 or 1555 })
-                return true;
-        return false;
     }
 
     /// <summary>Derives the key of one caller-owned send.</summary>
@@ -56,7 +43,7 @@ static class TeamsPersistence {
                 TeamsAttachmentCaptureWorker.Wake();
                 return result;
             } catch (Exception exception) when (attempt < 3 &&
-                (exception is System.Data.DBConcurrencyException || IsUniqueViolation(exception))) {
+                (exception is System.Data.DBConcurrencyException || UnitOfWorkRunner.IsUniqueViolation(exception))) {
             }
         }
     }

@@ -145,7 +145,7 @@ public sealed class TeamsReplyService : ITeamsReplyService {
         (TeamsMessageOrigin origin, TeamsMessageReply reply, bool send) claim;
         try {
             claim = await ClaimReplyAsync(callerId, messageId, key, hash, true);
-        } catch (Exception exception) when (TeamsPersistence.IsUniqueViolation(exception)) {
+        } catch (Exception exception) when (UnitOfWorkRunner.IsUniqueViolation(exception)) {
             claim = await ClaimReplyAsync(callerId, messageId, key, hash, false);
         }
         if (!claim.send)

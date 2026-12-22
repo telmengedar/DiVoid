@@ -1,4 +1,5 @@
 using Backend.Services.NodeChanges;
+using Microsoft.Data.Sqlite;
 using Npgsql;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
@@ -37,6 +38,17 @@ public sealed class UnitOfWorkRunner {
             await action(work);
             return true;
         }, serializable, true, ct);
+
+    /// <summary>Identifies a unique-key conflict of either database.</summary>
+    /// <param name="exception">The observed failure.</param>
+    /// <returns>Whether a unique key was violated.</returns>
+    public static bool IsUniqueViolation(Exception exception) {
+        for (Exception current = exception; current != null; current = current.InnerException)
+            if (current is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } ||
+                current is SqliteException { SqliteExtendedErrorCode: 2067 or 1555 })
+                return true;
+        return false;
+    }
 
     internal static bool SerializationFailure(Exception exception) {
         for (Exception current = exception; current != null; current = current.InnerException)
