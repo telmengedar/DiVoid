@@ -1,3 +1,4 @@
+using Backend.Init;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.Services.NodeChanges;
@@ -5,9 +6,13 @@ using Backend.Services.OperatorLists;
 using Backend.Services.Transactions;
 using Backend.Services.Users;
 using Backend.tests.Fixtures;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
+using Pooshit.Ocelot.Info;
 
 namespace Backend.tests.Tests;
 
@@ -64,12 +69,18 @@ public class OperatorListReaderTests {
     [Test, Parallelizable]
     [Description("A list the caller has not committed yet is read through the transaction of the caller.")]
     public async Task ReadAsync_InCallersTransaction_SeesUncommittedList() {
-        using DatabaseFixture fixture = new();
-        long administrator = await AddAdministrator(fixture.EntityManager);
-        using Transaction transaction = fixture.EntityManager.Transaction();
-        await AddList(fixture.EntityManager, "a-list", administrator, "entry"u8.ToArray(), transaction: transaction);
+        string connection = new SqliteConnectionStringBuilder {
+            DataSource = TestRunDirectory.DatabasePath("operator-list-" + Guid.NewGuid().ToString("N"))
+        }.ConnectionString;
+        IEntityManager database = new EntityManager(ClientFactory.Create(() => new SqliteConnection(connection), new SQLiteInfo(), false, true));
+        await new DatabaseModelService(database, NullLogger<DatabaseModelService>.Instance, [], new ConfigurationBuilder().Build())
+            .StartAsync(CancellationToken.None);
+        using Transaction transaction = database.Transaction();
+        long administrator = await AddAdministrator(database, transaction);
+        await AddList(database, "a-list", administrator, "entry"u8.ToArray(), transaction: transaction);
+        Assert.That((await Reader(database).ReadAsync("a-list")).State, Is.EqualTo(OperatorListState.Absent));
 
-        (OperatorListState State, string[] Lines) list = await Reader(fixture.EntityManager).ReadAsync("a-list", transaction);
+        (OperatorListState State, string[] Lines) list = await Reader(database).ReadAsync("a-list", transaction);
 
         Assert.That(list.Lines, Is.EqualTo(new[] { "entry" }));
     }
@@ -77,9 +88,9 @@ public class OperatorListReaderTests {
     static IOperatorListReader Reader(IEntityManager database) =>
         new OperatorListReader(database, new UserService(database, new UnitOfWorkRunner(database, new NodeChangeFeed(), [])));
 
-    static Task<long> AddAdministrator(IEntityManager database) => database.Insert<User>()
+    static Task<long> AddAdministrator(IEntityManager database, Transaction? transaction = null) => database.Insert<User>()
         .Columns(u => u.Name, u => u.Enabled, u => u.Permissions, u => u.CreatedAt)
-        .Values("operator", true, "[\"admin\"]", DateTime.UtcNow).ReturnID().ExecuteAsync();
+        .Values("operator", true, "[\"admin\"]", DateTime.UtcNow).ReturnID().ExecuteAsync(transaction);
 
     static async Task AddList(IEntityManager database, string type, long ownerId, byte[]? content, string contentType = "text/markdown",
         Transaction? transaction = null) {
