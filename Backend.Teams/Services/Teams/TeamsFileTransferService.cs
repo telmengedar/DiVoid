@@ -101,7 +101,7 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
             await database.Insert<TeamsFileTransfer>().Columns(x => x.Key, x => x.CallerId, x => x.MessageId, x => x.OperationId,
                 x => x.Stage, x => x.AttemptId, x => x.LeaseUntil, x => x.ExpiresAt, x => x.Data)
                 .Values(row.Key, callerId, messageId, row.OperationId, row.Stage, row.AttemptId, row.LeaseUntil, row.ExpiresAt, row.Data).ExecuteAsync();
-        } catch (Exception exception) when (TeamsPersistence.IsUniqueViolation(exception)) {
+        } catch (Exception exception) when (UnitOfWorkRunner.IsUniqueViolation(exception)) {
             throw TeamsOutbound.SendError(HttpStatusCode.Conflict, "file-staging", "Another staging attempt owns this UUID.");
         }
         try {
@@ -156,7 +156,7 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
                 await MoveFile(file, data, route.NativeConversationId == null ? "personal-pending" : "consent-pending", "ready", transaction);
                 return true;
             });
-        } catch (Exception exception) when (TeamsPersistence.IsUniqueViolation(exception)) {
+        } catch (Exception exception) when (UnitOfWorkRunner.IsUniqueViolation(exception)) {
             throw TeamsOutbound.SendError(HttpStatusCode.Conflict, "send-conflict", "The UUID already identifies an operation. Inspect its receipt.");
         }
         TeamsAttachmentCaptureWorker.Wake();
@@ -199,7 +199,7 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
                 await MoveFile(file, data, "consent-pending", "ready", transaction);
                 return true;
             });
-        } catch (Exception exception) when (TeamsPersistence.IsUniqueViolation(exception)) {
+        } catch (Exception exception) when (UnitOfWorkRunner.IsUniqueViolation(exception)) {
             throw TeamsOutbound.SendError(HttpStatusCode.Conflict, "reply_conflict", "The UUID already identifies an operation. Inspect its receipt.");
         }
         TeamsAttachmentCaptureWorker.Wake();

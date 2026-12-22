@@ -1,8 +1,10 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
+using Backend.Services.ChannelBindings;
 using Backend.Services.Nodes;
 using Backend.Services.Teams;
 using Backend.tests.Fixtures;
@@ -29,6 +31,80 @@ public class TeamsGraphBindingTests {
             .ResolveAsync(null, CancellationToken.None);
         Assert.That(recipient, Is.EqualTo(database.RecipientId));
         Assert.That(tag, Is.EqualTo("divoid"));
+    }
+
+    /// <summary>Checks a proof written in the recorded format still authorizes its binding.</summary>
+    /// <returns>The asynchronous test operation.</returns>
+    [Test, Parallelizable, Description("Pins the proof format of binding nodes which exist already (#33346).")]
+    public async Task ResolveAsync_ExistingTeamsProof_ResolvesRecipient() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database);
+        byte[] message = Encoding.UTF8.GetBytes(
+            $"DiVoid/TeamsGraphBinding/v1\n{TeamsWebhookFixture.ClientId}\n{database.BindingId}\n{database.RecipientId}\n");
+        string proof = "hmac-sha256-v1:" + Convert.ToHexString(HMACSHA256.HashData("synthetic-fixture-secret"u8.ToArray(), message)).ToLowerInvariant();
+        await WriteContent(database, database.BindingId, Encoding.UTF8.GetBytes(Json.WriteString(new Dictionary<string, object> {
+            ["botId"] = TeamsWebhookFixture.ClientId, ["userId"] = database.OtherId, ["tag"] = "existing", ["proof"] = proof
+        })));
+
+        (long recipient, string tag) = await fixture.Host.Services.GetRequiredService<ITeamsGraphBindingService>()
+            .ResolveAsync(null, CancellationToken.None);
+
+        Assert.That(recipient, Is.EqualTo(database.OtherId));
+        Assert.That(tag, Is.EqualTo("existing"));
+    }
+
+    /// <summary>Checks the purpose line separates the proofs of two channels which share identity and secret.</summary>
+    /// <returns>The asynchronous test operation.</returns>
+    [Test, Parallelizable]
+    public async Task ResolveAsync_ProofOfOtherChannel_IsUnavailable() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database);
+        IChannelRecipientBinding binding = fixture.Host.Services.GetRequiredService<IChannelRecipientBinding>();
+
+        (long RecipientId, string Tag)? own = await binding.ResolveAsync("teams-bot-binding", TeamsWebhookFixture.ClientId,
+            "DiVoid/TeamsGraphBinding/v1", "synthetic-fixture-secret", null, CancellationToken.None);
+        (long RecipientId, string Tag)? other = await binding.ResolveAsync("teams-bot-binding", TeamsWebhookFixture.ClientId,
+            "DiVoid/OtherChannelBinding/v1", "synthetic-fixture-secret", null, CancellationToken.None);
+
+        Assert.That(own?.RecipientId, Is.EqualTo(database.RecipientId));
+        Assert.That(other, Is.Null);
+    }
+
+    /// <summary>Checks the caller's node type selects the binding, although the proof does not cover the type.</summary>
+    /// <returns>The asynchronous test operation.</returns>
+    [Test, Parallelizable]
+    public async Task ResolveAsync_NodeOfOtherType_IsUnavailable() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database);
+        IChannelRecipientBinding binding = fixture.Host.Services.GetRequiredService<IChannelRecipientBinding>();
+        long otherType = await database.Entities.Insert<NodeType>().Columns(type => type.Type).Values("other-channel-binding").ReturnID().ExecuteAsync();
+        await database.Entities.Update<Node>().Set(node => node.TypeId == otherType).Where(node => node.Id == database.BindingId).ExecuteAsync();
+
+        (long RecipientId, string Tag)? own = await binding.ResolveAsync("other-channel-binding", TeamsWebhookFixture.ClientId,
+            "DiVoid/TeamsGraphBinding/v1", "synthetic-fixture-secret", null, CancellationToken.None);
+        (long RecipientId, string Tag)? other = await binding.ResolveAsync("teams-bot-binding", TeamsWebhookFixture.ClientId,
+            "DiVoid/TeamsGraphBinding/v1", "synthetic-fixture-secret", null, CancellationToken.None);
+
+        Assert.That(own?.RecipientId, Is.EqualTo(database.RecipientId));
+        Assert.That(other, Is.Null);
+    }
+
+    /// <summary>Checks a proof keyed with an empty secret authorizes nothing.</summary>
+    /// <returns>The asynchronous test operation.</returns>
+    [Test, Parallelizable]
+    public async Task ResolveAsync_EmptySecret_IsUnavailable() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database);
+        IChannelRecipientBinding binding = fixture.Host.Services.GetRequiredService<IChannelRecipientBinding>();
+        (long RecipientId, string Tag)? keyed = await binding.ResolveAsync("teams-bot-binding", TeamsWebhookFixture.ClientId,
+            "DiVoid/TeamsGraphBinding/v1", "synthetic-fixture-secret", null, CancellationToken.None);
+        await database.SetBindingAsync(database.BindingId, database.RecipientId, database.RecipientId, "divoid", "");
+
+        (long RecipientId, string Tag)? unkeyed = await binding.ResolveAsync("teams-bot-binding", TeamsWebhookFixture.ClientId,
+            "DiVoid/TeamsGraphBinding/v1", "", null, CancellationToken.None);
+
+        Assert.That(keyed?.RecipientId, Is.EqualTo(database.RecipientId));
+        Assert.That(unkeyed, Is.Null);
     }
 
     /// <summary>Checks the inclusive receiving-tag limit on both providers.</summary>

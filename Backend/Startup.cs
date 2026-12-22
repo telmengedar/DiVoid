@@ -9,6 +9,7 @@ using Backend.Formatters;
 using Backend.Init;
 using Backend.Modules;
 using Backend.Services.Auth;
+using Backend.Services.ChannelBindings;
 using Backend.Services.Embeddings;
 using Backend.Services.Messages;
 using Backend.Services.MessageChanges;
@@ -112,6 +113,7 @@ public class Startup
         services.AddHostedService(provider => provider.GetRequiredService<NodeChangeFeed>());
         services.AddTransient<INodeChangeObserver, NodeHookNotifier>();
         services.AddTransient<UnitOfWorkRunner>();
+        services.AddTransient<IChannelRecipientBinding, ChannelRecipientBinding>();
         services.AddTransient<INodeService, NodeService>();
         services.AddTransient<IKeyGenerator, KeyGenerator>();
         services.AddTransient<IUserService, UserService>();

@@ -90,7 +90,7 @@ public sealed class TeamsSendService : ITeamsSendService {
         ct.ThrowIfCancellationRequested();
         try {
             await ClaimSend(row, hash);
-        } catch (Exception exception) when (TeamsPersistence.IsUniqueViolation(exception)) {
+        } catch (Exception exception) when (UnitOfWorkRunner.IsUniqueViolation(exception)) {
             TeamsSend original = await database.Load<TeamsSend>().Where(saved => saved.Key == key && saved.CallerId == callerId).ExecuteEntityAsync();
             if (original == null)
                 throw;
