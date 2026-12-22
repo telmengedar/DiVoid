@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Backend.Errors.Exceptions;
 using Backend.Models.Messages;
+using Backend.Models.Slack;
 using Pooshit.Json;
 
 namespace Backend.Services.Slack;
@@ -21,7 +22,7 @@ static class SlackPayload {
     internal static string Render(MessageReplyBody reply) {
         ArgumentNullException.ThrowIfNull(reply);
         if (reply.Format is not (null or "markdown") || reply.Card != null || reply.File != null || string.IsNullOrWhiteSpace(reply.Body))
-            throw Refused("invalid-body", "Slack replies take nonblank markdown text only.");
+            throw Refused("invalid-body", "Slack takes nonblank markdown text only.");
         new UTF8Encoding(false, true).GetByteCount(reply.Body);
         MessageMention[] mentions = reply.Mentions ?? [];
         if (mentions.Any(mention => mention == null || string.IsNullOrWhiteSpace(mention.Name) ||
@@ -51,12 +52,17 @@ static class SlackPayload {
 
     /// <summary>Identifies the payload of one send UUID.</summary>
     /// <param name="reply">The requested payload.</param>
-    /// <returns>The digest of the payload.</returns>
-    internal static string Fingerprint(MessageReplyBody reply) {
+    /// <param name="target">The requested destination of a free send, absent for a reply.</param>
+    /// <returns>The digest of the payload and, for a free send, its destination.</returns>
+    internal static string Fingerprint(MessageReplyBody reply, SlackSendTarget target = null) {
         Dictionary<string, object> fields = new() {
             ["body"] = reply.Body,
             ["mentions"] = (reply.Mentions ?? []).Select(mention => new[] { mention.Id, mention.Name }).ToArray()
         };
+        if (target != null) {
+            fields["conversationId"] = target.ConversationId;
+            fields["userId"] = target.UserId;
+        }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Json.WriteString(fields))));
     }
 

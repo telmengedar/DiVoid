@@ -64,12 +64,16 @@ public sealed class SlackFixture : IDisposable {
             ["Slack:SigningSecret"] = Secret,
             ["Slack:BotToken"] = BotToken,
             ["Slack:PartnerListOwnerId"] = listOwnerId.ToString(),
+            ["Slack:AllowedSenderIds:0"] = recipientId.ToString(),
             ["Auth:Enabled"] = "true",
             ["Keycloak:Audience"] = "divoid-tests",
             ["DIVOID_KEY_PEPPER"] = Pepper
         };
         foreach (KeyValuePair<string, string?> item in overrides)
-            configuration[item.Key] = item.Value;
+            if (item.Value == null)
+                configuration.Remove(item.Key);
+            else
+                configuration[item.Key] = item.Value;
         factory = TestSetup.CreateTestFactory<Backend.Host.Program>(databasePath: ":memory:", configuration: configuration,
             configureServices: services => {
                 services.RemoveAll<IHostedService>();

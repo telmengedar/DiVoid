@@ -2,7 +2,7 @@ using Backend.Extensions.Startup;
 
 namespace Backend.Services.Slack;
 
-/// <summary>The server-controlled Slack app credentials and partner list owner.</summary>
+/// <summary>The server-controlled Slack app credentials, allowed senders and partner list owner.</summary>
 public sealed class SlackOptions {
     /// <summary>Validates the settings of an enabled Slack module.</summary>
     /// <param name="configuration">The application configuration.</param>
@@ -11,6 +11,7 @@ public sealed class SlackOptions {
             throw new InvalidOperationException("Slack:Enabled requires Auth:Enabled=true to preserve graph write authority.");
         SigningSecret = Required(configuration, "Slack:SigningSecret");
         BotToken = Required(configuration, "Slack:BotToken");
+        AllowedSenderIds = Senders(configuration.GetSection("Slack:AllowedSenderIds"));
         string owner = configuration["Slack:PartnerListOwnerId"];
         if (string.IsNullOrWhiteSpace(owner))
             return;
@@ -27,6 +28,17 @@ public sealed class SlackOptions {
 
     /// <summary>The user whose node opens channels for partners, absent when no channel can be opened.</summary>
     public long? PartnerListOwnerId { get; }
+
+    /// <summary>The users who may send freely and list people and conversations, nobody when empty.</summary>
+    public IReadOnlySet<long> AllowedSenderIds { get; }
+
+    static HashSet<long> Senders(IConfigurationSection section) {
+        HashSet<long> senders = new();
+        if (!string.IsNullOrEmpty(section.Value) ||
+            section.GetChildren().Any(sender => !long.TryParse(sender.Value, out long id) || id <= 0 || !senders.Add(id)))
+            throw new InvalidOperationException("Slack:AllowedSenderIds must be an array of positive unique user IDs.");
+        return senders;
+    }
 
     static string Required(IConfiguration configuration, string key) =>
         string.IsNullOrWhiteSpace(configuration[key])

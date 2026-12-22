@@ -7,7 +7,7 @@ namespace Backend.Services.Slack;
 public interface ISlackDeliveryService {
     /// <summary>Reads the record of one send.</summary>
     /// <param name="callerId">The sending user.</param>
-    /// <param name="messageId">The answered inbox message.</param>
+    /// <param name="messageId">The answered inbox message, 0 for a free send.</param>
     /// <param name="sendId">The canonical send UUID.</param>
     /// <returns>The record, or <c>null</c> when the UUID was never claimed.</returns>
     Task<SlackDelivery> FindAsync(long callerId, long messageId, string sendId);
@@ -17,11 +17,11 @@ public interface ISlackDeliveryService {
     /// <param name="text">The rendered text.</param>
     /// <param name="authorize">Refuses inside the claim transaction when the sender may no longer send.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
-    /// <returns>The receipt of the confirmed send.</returns>
-    Task<SlackReplyDetails> SendAsync(SlackDelivery send, string text, Func<Transaction, Task> authorize, CancellationToken cancellationToken);
+    /// <returns>The record of the confirmed send.</returns>
+    Task<SlackDelivery> SendAsync(SlackDelivery send, string text, Func<Transaction, Task> authorize, CancellationToken cancellationToken);
 
-    /// <summary>Builds the public receipt of a record.</summary>
+    /// <summary>Names the public state of a record; an attempt past its time limit is unknown.</summary>
     /// <param name="delivery">The record.</param>
-    /// <returns>The receipt without private destination fields.</returns>
-    SlackReplyDetails Receipt(SlackDelivery delivery);
+    /// <returns>The state of a receipt.</returns>
+    string StateOf(SlackDelivery delivery);
 }

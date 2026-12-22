@@ -3,7 +3,7 @@ using Pooshit.Reflection;
 
 namespace Backend.Models.Slack;
 
-/// <summary>The body of a send Slack did not confirm.</summary>
+/// <summary>The body of a send or list Slack did not confirm.</summary>
 /// <param name="code">The stable error category.</param>
 /// <param name="text">The fixed description.</param>
 [ReflectType]

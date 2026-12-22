@@ -17,6 +17,11 @@ public sealed class SlackApiHandler : HttpMessageHandler {
     /// <summary>The bodies of the posted messages in the order they arrived.</summary>
     public string[] Posts => posts.ToArray();
 
+    readonly ConcurrentQueue<string> openings = new();
+
+    /// <summary>The bodies of the requests to open a direct conversation in the order they arrived.</summary>
+    public string[] Openings => openings.ToArray();
+
     /// <summary>The calls in the order they arrived.</summary>
     public (string Method, string Query, string Authorization)[] Calls => calls.ToArray();
 
@@ -49,6 +54,8 @@ public sealed class SlackApiHandler : HttpMessageHandler {
         calls.Enqueue((method, query, request.Headers.Authorization?.ToString() ?? ""));
         if (method == "chat.postMessage")
             posts.Enqueue(await request.Content!.ReadAsStringAsync(cancellationToken));
+        if (method == "conversations.open")
+            openings.Enqueue(await request.Content!.ReadAsStringAsync(cancellationToken));
         if (Overrides.TryGetValue(method, out Func<CancellationToken, Task<HttpResponseMessage>>? replaced))
             return await replaced(cancellationToken);
         string argument = query.Split('=')[^1];
@@ -57,9 +64,16 @@ public sealed class SlackApiHandler : HttpMessageHandler {
             "users.info" => Found("user", Users, argument, "user_not_found"),
             "conversations.info" => Found("channel", Channels, argument, "channel_not_found"),
             "chat.postMessage" => Answer(new Dictionary<string, object> { ["ok"] = true, ["ts"] = PostedTs }),
+            "conversations.open" => Answer(new Dictionary<string, object> {
+                ["ok"] = true, ["channel"] = new Dictionary<string, object> { ["id"] = DirectConversation(openings.Last()) }
+            }),
+            "users.conversations" => Answer(new Dictionary<string, object> { ["ok"] = true, ["channels"] = Array.Empty<object>() }),
+            "users.list" => Answer(new Dictionary<string, object> { ["ok"] = true, ["members"] = Array.Empty<object>() }),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound)
         };
     }
+
+    static string DirectConversation(string opening) => "D" + Json.Read<Dictionary<string, object>>(opening)["users"];
 
     static HttpResponseMessage Found(string field, ConcurrentDictionary<string, Dictionary<string, object>> known, string id, string error) =>
         known.TryGetValue(id, out Dictionary<string, object>? value)

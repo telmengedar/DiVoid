@@ -28,7 +28,7 @@ public sealed class SlackReplyChannel(IEntityManager database, IUserService user
     public async Task<MessageReplyDetails> GetReplyAsync(long callerId, long messageId, Guid replyId) {
         await AuthorizedOrigin(callerId, messageId);
         SlackDelivery saved = await delivery.FindAsync(callerId, messageId, replyId.ToString("D"));
-        return saved == null ? throw new NotFoundException<Message>(messageId) : delivery.Receipt(saved);
+        return saved == null ? throw new NotFoundException<Message>(messageId) : Receipt(saved);
     }
 
     /// <inheritdoc />
@@ -45,7 +45,7 @@ public sealed class SlackReplyChannel(IEntityManager database, IUserService user
         };
         if (await delivery.FindAsync(callerId, messageId, send.SendId) == null)
             send.ThreadTs = await ThreadOf(origin, cancellationToken);
-        return await delivery.SendAsync(send, text, transaction => LockOrigin(callerId, messageId, transaction), cancellationToken);
+        return Receipt(await delivery.SendAsync(send, text, transaction => LockOrigin(callerId, messageId, transaction), cancellationToken));
     }
 
     /// <inheritdoc />
@@ -54,6 +54,15 @@ public sealed class SlackReplyChannel(IEntityManager database, IUserService user
         await AuthorizedOrigin(callerId, messageId);
         throw new MessageReplyException(HttpStatusCode.BadRequest, "invalid-file", "Slack replies do not take files.");
     }
+
+    SlackReplyDetails Receipt(SlackDelivery send) => new() {
+        MessageId = send.MessageId,
+        ReplyId = Guid.Parse(send.SendId),
+        Transport = "slack",
+        State = delivery.StateOf(send),
+        OutboundActivityId = send.SlackTs,
+        SlackCode = send.ErrorCode
+    };
 
     async Task<SlackInbound> FindOrigin(long callerId, long messageId, Transaction transaction = null) {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

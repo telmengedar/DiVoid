@@ -6,6 +6,12 @@ namespace Backend.Models.Slack;
 /// <summary>The fields of a Slack user which DiVoid reads.</summary>
 [ReflectType]
 public sealed class SlackUser {
+    /// <summary>The user identifier.</summary>
+    public string Id { get; set; }
+
+    /// <summary>Whether the account was deactivated.</summary>
+    public bool? Deleted { get; set; }
+
     /// <summary>The workspace of the user.</summary>
     [DataMember(Name = "team_id")]
     public string TeamId { get; set; }

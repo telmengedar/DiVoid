@@ -47,7 +47,7 @@ public sealed class SlackDeliveryService : ISlackDeliveryService {
     public Task<SlackDelivery> FindAsync(long callerId, long messageId, string sendId) => Load(callerId, messageId, sendId, null);
 
     /// <inheritdoc />
-    public async Task<SlackReplyDetails> SendAsync(SlackDelivery send, string text, Func<Transaction, Task> authorize,
+    public async Task<SlackDelivery> SendAsync(SlackDelivery send, string text, Func<Transaction, Task> authorize,
         CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         (SlackDelivery delivery, bool claimed) claim;
@@ -57,22 +57,18 @@ public sealed class SlackDeliveryService : ISlackDeliveryService {
             claim = await ClaimAsync(send, authorize, false);
         }
         if (!claim.claimed)
-            return Receipt(claim.delivery);
+            return claim.delivery;
         return await AttemptAsync(claim.delivery, text, cancellationToken);
     }
 
     /// <inheritdoc />
-    public SlackReplyDetails Receipt(SlackDelivery delivery) => new() {
-        MessageId = delivery.MessageId,
-        ReplyId = Guid.Parse(delivery.SendId),
-        Transport = "slack",
-        State = delivery.State == DeliveryState.Sending && delivery.AttemptStartedAt <= Now() - (long)SendLimit.TotalSeconds
-            ? "unknown" : delivery.State.ToString().ToLowerInvariant(),
-        OutboundActivityId = delivery.SlackTs,
-        SlackCode = delivery.ErrorCode
-    };
+    public string StateOf(SlackDelivery delivery) =>
+        delivery.State == DeliveryState.Sending && delivery.AttemptStartedAt <= Now() - (long)SendLimit.TotalSeconds
+            ? "unknown" : delivery.State.ToString().ToLowerInvariant();
 
     long Now() => clock.GetUtcNow().ToUnixTimeSeconds();
+
+    static string Noun(SlackDelivery delivery) => delivery.MessageId == 0 ? "send" : "reply";
 
     Task<SlackDelivery> Load(long callerId, long messageId, string sendId, Transaction transaction) =>
         database.Load<SlackDelivery>()
@@ -86,7 +82,7 @@ public sealed class SlackDeliveryService : ISlackDeliveryService {
             SlackDelivery delivery = await Load(send.CallerId, send.MessageId, send.SendId, transaction);
             if (delivery == null) {
                 if (!allowInsert)
-                    throw InProgress();
+                    throw InProgress(send);
                 await database.Insert<SlackDelivery>()
                     .Columns(row => row.MessageId, row => row.CallerId, row => row.SendId, row => row.ConversationId,
                         row => row.ThreadTs, row => row.BodyHash, row => row.State, row => row.AttemptStartedAt)
@@ -98,25 +94,26 @@ public sealed class SlackDeliveryService : ISlackDeliveryService {
                 return (send, true);
             }
             if (delivery.BodyHash != send.BodyHash)
-                throw new MessageReplyException(HttpStatusCode.Conflict, "reply_conflict", "This reply UUID already identifies a different payload.");
+                throw new MessageReplyException(HttpStatusCode.Conflict, $"{Noun(send)}_conflict",
+                    $"This {Noun(send)} UUID already identifies a different payload.");
             if (delivery.State == DeliveryState.Sent)
                 return (delivery, false);
             if (delivery.State != DeliveryState.Failed)
-                throw new MessageReplyException(HttpStatusCode.Conflict, "reply_outcome_unknown",
-                    "This reply is in progress or its outcome is unknown. Inspect its receipt; do not resend.");
+                throw new MessageReplyException(HttpStatusCode.Conflict, $"{Noun(send)}_outcome_unknown",
+                    $"This {Noun(send)} is in progress or its outcome is unknown. Inspect its receipt; do not resend.");
             long claimed = await database.Update<SlackDelivery>()
                 .Set(row => row.State == DeliveryState.Sending, row => row.AttemptStartedAt == started, row => row.ErrorCode == null)
                 .Where(row => row.CallerId == send.CallerId && row.MessageId == send.MessageId && row.SendId == send.SendId &&
                     row.State == DeliveryState.Failed)
                 .ExecuteAsync(transaction);
             if (claimed != 1)
-                throw InProgress();
+                throw InProgress(send);
             delivery.State = DeliveryState.Sending;
             delivery.AttemptStartedAt = started;
             return (delivery, true);
         });
 
-    async Task<SlackReplyDetails> AttemptAsync(SlackDelivery delivery, string text, CancellationToken cancellationToken) {
+    async Task<SlackDelivery> AttemptAsync(SlackDelivery delivery, string text, CancellationToken cancellationToken) {
         DeliveryState state = DeliveryState.Unknown;
         string code = null;
         string timestamp = null;
@@ -154,27 +151,27 @@ public sealed class SlackDeliveryService : ISlackDeliveryService {
                 .ExecuteAsync();
         } catch (Exception exception) {
             logger.LogError(exception, "event=slack.send.receipt.failed messageId={MessageId} state={State}", delivery.MessageId, state);
-            throw new SlackSendException(HttpStatusCode.BadGateway, "reply_outcome_unknown",
-                "The receipt of this reply could not be saved. Inspect Slack; do not resend.");
+            throw new SlackSendException(HttpStatusCode.BadGateway, $"{Noun(delivery)}_outcome_unknown",
+                $"The receipt of this {Noun(delivery)} could not be saved. Inspect Slack; do not resend.");
         }
 
         if (state == DeliveryState.Sent) {
             delivery.State = state;
             delivery.SlackTs = timestamp;
             delivery.ErrorCode = null;
-            return Receipt(delivery);
+            return delivery;
         }
         logger.LogWarning("event=slack.send.unconfirmed messageId={MessageId} state={State} error={Error}", delivery.MessageId, state, code);
         if (limited)
-            throw new SlackSendException(HttpStatusCode.TooManyRequests, "reply_rate_limited",
+            throw new SlackSendException(HttpStatusCode.TooManyRequests, $"{Noun(delivery)}_rate_limited",
                 "Slack is rate limiting; nothing was posted. An explicit retry is permitted later.") { SlackCode = code, RetryAfter = retryAfter };
         if (state == DeliveryState.Failed)
-            throw new SlackSendException(HttpStatusCode.BadGateway, "reply_failed",
-                "Slack rejected the reply; an explicit retry is permitted.") { SlackCode = code };
-        throw new SlackSendException(HttpStatusCode.BadGateway, "reply_outcome_unknown",
-            "Slack did not confirm the reply and it may have been posted. Inspect Slack; do not resend.") { SlackCode = code };
+            throw new SlackSendException(HttpStatusCode.BadGateway, $"{Noun(delivery)}_failed",
+                $"Slack rejected the {Noun(delivery)}; an explicit retry is permitted.") { SlackCode = code };
+        throw new SlackSendException(HttpStatusCode.BadGateway, $"{Noun(delivery)}_outcome_unknown",
+            $"Slack did not confirm the {Noun(delivery)} and it may have been posted. Inspect Slack; do not resend.") { SlackCode = code };
     }
 
-    static MessageReplyException InProgress() =>
-        new(HttpStatusCode.Conflict, "reply_in_progress", "Another attempt owns this reply. Inspect its receipt.");
+    static MessageReplyException InProgress(SlackDelivery delivery) => new(HttpStatusCode.Conflict, $"{Noun(delivery)}_in_progress",
+        $"Another attempt owns this {Noun(delivery)}. Inspect its receipt.");
 }
