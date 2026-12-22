@@ -1,10 +1,12 @@
 using System.Collections.Generic;
 using Backend.Hosting;
 using Backend.Modules;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Pooshit.Http;
 
 namespace Backend.tests;
@@ -40,9 +42,8 @@ public static class TestSetup
     /// <param name="databasePath">optional database file, overriding the path derived from <paramref name="dbSuffix"/></param>
     /// <param name="configureServices">optional replacement of registrations after the application registered its own</param>
     /// <param name="configuration">optional settings applied after the defaults, overriding them</param>
-    /// <param name="modules">optional modules composed into the application in place of those of the entry point</param>
     /// <returns>configured factory ready for <see cref="HttpServiceFor{TProgram}"/></returns>
-    public static WebApplicationFactory<TProgram> CreateTestFactory<TProgram>(string? dbSuffix = null, string? databasePath = null, Action<IServiceCollection>? configureServices = null, IReadOnlyDictionary<string, string?>? configuration = null, IServerModule[]? modules = null)
+    public static WebApplicationFactory<TProgram> CreateTestFactory<TProgram>(string? dbSuffix = null, string? databasePath = null, Action<IServiceCollection>? configureServices = null, IReadOnlyDictionary<string, string?>? configuration = null)
         where TProgram : class
     {
         string dbName = databasePath ?? $"/tmp/divoid_http_test_{dbSuffix ?? Guid.NewGuid().ToString("N")}.db3";
@@ -56,12 +57,31 @@ public static class TestSetup
                 if (configuration != null)
                     config.AddInMemoryCollection(configuration);
             });
-            if (modules != null)
-                builder.UseDiVoid(modules);
             if (configureServices != null)
                 builder.ConfigureTestServices(configureServices);
         });
     }
+
+    /// <summary>
+    /// creates a test server host which composes the given modules and no entry point:
+    /// in-memory SQLite database, no external dependencies
+    /// </summary>
+    /// <param name="modules">modules composed into the application</param>
+    /// <param name="configureServices">replacement of registrations after the application registered its own</param>
+    /// <param name="configuration">settings applied after the defaults, overriding them</param>
+    /// <returns>host which the caller starts and disposes</returns>
+    public static IHost CreateTestHost(IServerModule[] modules, Action<IServiceCollection> configureServices, IReadOnlyDictionary<string, string?> configuration)
+        => new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureAppConfiguration((_, config) => {
+                config.AddInMemoryCollection(new Dictionary<string, string?> {
+                    ["Database:Type"] = "Sqlite",
+                    ["Database:Source"] = ":memory:"
+                });
+                config.AddInMemoryCollection(configuration);
+            })
+            .UseDiVoid(modules)
+            .ConfigureTestServices(configureServices)).Build();
 
     /// <summary>
     /// wraps the test server's <see cref="System.Net.Http.HttpMessageHandler"/> in an
