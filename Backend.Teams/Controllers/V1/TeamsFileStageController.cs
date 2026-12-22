@@ -24,7 +24,6 @@ public sealed class TeamsFileStageController(ITeamsFileTransferService files) : 
     [ProducesResponseType(409, Type = typeof(ErrorResponse))]
     [ProducesResponseType(413, Type = typeof(ErrorResponse))]
     [ProducesResponseType(500, Type = typeof(ErrorResponse))]
-    [ProducesResponseType(503, Type = typeof(ErrorResponse))]
     public async Task<TeamsFileReceipt> Send(Guid sendId, CancellationToken ct) {
         long caller = User.GetDivoidUserId();
         await files.AuthorizeFileStageAsync(caller, 0, sendId);
