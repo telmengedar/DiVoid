@@ -18,7 +18,7 @@ public class TeamsMessageReply {
 
     /// <summary>The durable claim and external outcome.</summary>
     [DefaultValue(0)]
-    public TeamsReplyState State { get; set; }
+    public DeliveryState State { get; set; }
 
     /// <summary>The active attempt's UTC Unix seconds.</summary>
     public long? AttemptStartedAt { get; set; }

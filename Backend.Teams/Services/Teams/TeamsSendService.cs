@@ -75,7 +75,7 @@ public sealed class TeamsSendService : ITeamsSendService {
         TeamsSend row = await database.Load<TeamsSend>().Where(row => row.Key == key && row.CallerId == callerId).ExecuteEntityAsync();
         if (row != null) {
             CheckSend(row, hash);
-            if (row.State == TeamsReplyState.Sent)
+            if (row.State == DeliveryState.Sent)
                 return SendReceipt(row);
             await ValidateFrozenTarget(row);
         } else {
@@ -95,7 +95,7 @@ public sealed class TeamsSendService : ITeamsSendService {
             if (original == null)
                 throw;
             CheckSend(original, hash);
-            if (original.State == TeamsReplyState.Sent)
+            if (original.State == DeliveryState.Sent)
                 return SendReceipt(original);
             throw TeamsOutbound.SendError(HttpStatusCode.Conflict, "send-outcome-unknown", "Another attempt owns this send. Inspect its receipt.");
         }
@@ -122,7 +122,7 @@ public sealed class TeamsSendService : ITeamsSendService {
                         requestContext: new BotRequestContext { BotAppId = options.BotAppId }, cancellationToken: token);
 #pragma warning restore ExperimentalTeamsThreading
             }, (state, category, activityId) => PersistSend(row, state, activityId, observation), ct, 0, row.SendId, observation);
-            row.State = TeamsReplyState.Sent;
+            row.State = DeliveryState.Sent;
             row.OutboundActivityId = outbound;
             return SendReceipt(row);
         } finally {
@@ -174,7 +174,7 @@ public sealed class TeamsSendService : ITeamsSendService {
             NativeConversationId = native,
             ResolvedConversationId = native,
             ThreadRootActivityId = request.ThreadRootActivityId,
-            State = TeamsReplyState.Pending
+            State = DeliveryState.Pending
         };
     }
 
@@ -192,23 +192,23 @@ public sealed class TeamsSendService : ITeamsSendService {
     /// <inheritdoc />
     public async Task<bool> ClaimSend(TeamsSend row, string hash, Transaction transaction) {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (row.State == TeamsReplyState.Pending) {
+        if (row.State == DeliveryState.Pending) {
             await database.Insert<TeamsSend>().Columns(saved => saved.Key, saved => saved.CallerId, saved => saved.SendId,
                 saved => saved.ConversationId, saved => saved.UserId, saved => saved.Format, saved => saved.BodyHash, saved => saved.State,
                 saved => saved.CreatedAt, saved => saved.TargetKey, saved => saved.BotAppId, saved => saved.TenantId, saved => saved.ServiceUrl,
                 saved => saved.BotId, saved => saved.NativeConversationId, saved => saved.ResolvedConversationId, saved => saved.ThreadRootActivityId)
-                .Values(row.Key, row.CallerId, row.SendId, row.ConversationId, row.UserId, row.Format, hash, TeamsReplyState.Pending,
+                .Values(row.Key, row.CallerId, row.SendId, row.ConversationId, row.UserId, row.Format, hash, DeliveryState.Pending,
                     row.CreatedAt, row.TargetKey, row.BotAppId, row.TenantId, row.ServiceUrl, row.BotId, row.NativeConversationId,
                     row.ResolvedConversationId, row.ThreadRootActivityId).ExecuteAsync(transaction);
         }
-        TeamsReplyState previous = row.State;
+        DeliveryState previous = row.State;
         long? started = now;
-        long changed = await database.Update<TeamsSend>().Set(saved => saved.State == TeamsReplyState.Sending,
+        long changed = await database.Update<TeamsSend>().Set(saved => saved.State == DeliveryState.Sending,
             saved => saved.AttemptStartedAt == started, saved => saved.TeamsStatus == null, saved => saved.TeamsCode == null)
             .Where(saved => saved.Key == row.Key && saved.CallerId == row.CallerId && saved.BodyHash == hash && saved.State == previous).ExecuteAsync(transaction);
         if (changed != 1)
             throw TeamsOutbound.SendError(HttpStatusCode.Conflict, "send-outcome-unknown", "Another attempt owns this send. Inspect its receipt.");
-        row.State = TeamsReplyState.Sending;
+        row.State = DeliveryState.Sending;
         row.AttemptStartedAt = started;
         row.TeamsStatus = null;
         row.TeamsCode = null;
@@ -218,7 +218,7 @@ public sealed class TeamsSendService : ITeamsSendService {
     /// <inheritdoc />
     public async Task ClaimFileSendAsync(TeamsSend route, string hash, Transaction transaction) {
         await ClaimSend(route, hash, transaction);
-        await database.Update<TeamsSend>().Set(x => x.State == TeamsReplyState.Pending).Where(x => x.Key == route.Key && x.BodyHash == hash).ExecuteAsync(transaction);
+        await database.Update<TeamsSend>().Set(x => x.State == DeliveryState.Pending).Where(x => x.Key == route.Key && x.BodyHash == hash).ExecuteAsync(transaction);
     }
 
     /// <inheritdoc />
@@ -226,7 +226,7 @@ public sealed class TeamsSendService : ITeamsSendService {
         string key = await directory.SavePersonalTargetAsync(row, conversationId, transaction);
         long changed = await database.Update<TeamsSend>().Set(saved => saved.NativeConversationId == conversationId,
             saved => saved.ResolvedConversationId == conversationId, saved => saved.TargetKey == key)
-            .Where(saved => saved.Key == row.Key && saved.State == TeamsReplyState.Sending && saved.AttemptStartedAt == row.AttemptStartedAt).ExecuteAsync(transaction);
+            .Where(saved => saved.Key == row.Key && saved.State == DeliveryState.Sending && saved.AttemptStartedAt == row.AttemptStartedAt).ExecuteAsync(transaction);
         if (changed != 1)
             throw new InvalidOperationException("The confirmed personal route could not be saved.");
         row.NativeConversationId = conversationId;
@@ -236,22 +236,22 @@ public sealed class TeamsSendService : ITeamsSendService {
     });
 
     /// <inheritdoc />
-    public Task<long> SetFileOutcomeAsync(TeamsFileTransfer file, TeamsReplyState state, string activityId, long? started, Transaction transaction) {
+    public Task<long> SetFileOutcomeAsync(TeamsFileTransfer file, DeliveryState state, string activityId, long? started, Transaction transaction) {
         string key = TeamsPersistence.SendKey(file.CallerId, file.OperationId);
         return database.Update<TeamsSend>().Set(x => x.State == state, x => x.OutboundActivityId == activityId, x => x.AttemptStartedAt == started)
             .Where(x => x.Key == key && x.BodyHash == file.BodyHash).ExecuteAsync(transaction);
     }
 
     /// <inheritdoc />
-    public Task<long> SetApprovalOutcomeAsync(TeamsSend send, TeamsReplyState state, string activityId, int? status, string code, Transaction transaction) =>
+    public Task<long> SetApprovalOutcomeAsync(TeamsSend send, DeliveryState state, string activityId, int? status, string code, Transaction transaction) =>
         database.Update<TeamsSend>().Set(value => value.State == state, value => value.OutboundActivityId == activityId,
                 value => value.TeamsStatus == status, value => value.TeamsCode == code)
-            .Where(value => value.Key == send.Key && value.State == TeamsReplyState.Sending && value.AttemptStartedAt == send.AttemptStartedAt).ExecuteAsync(transaction);
+            .Where(value => value.Key == send.Key && value.State == DeliveryState.Sending && value.AttemptStartedAt == send.AttemptStartedAt).ExecuteAsync(transaction);
 
     static void CheckSend(TeamsSend row, string hash) {
         if (row.BodyHash != hash)
             throw TeamsOutbound.SendError(HttpStatusCode.Conflict, "send-conflict", "This send UUID identifies a different request.");
-        if (row.State is TeamsReplyState.Sending or TeamsReplyState.Unknown)
+        if (row.State is DeliveryState.Sending or DeliveryState.Unknown)
             throw TeamsOutbound.SendError(HttpStatusCode.Conflict, "send-outcome-unknown", "This send is in progress or uncertain. Inspect its receipt; do not resend.");
     }
 
@@ -290,12 +290,12 @@ public sealed class TeamsSendService : ITeamsSendService {
         return activity;
     }
 
-    Task<long> PersistSend(TeamsSend row, TeamsReplyState state, string activityId, TeamsSendObservation observation) {
-        row.TeamsStatus = state == TeamsReplyState.Sent ? null : observation.Status;
-        row.TeamsCode = state == TeamsReplyState.Sent ? null : observation.Code;
+    Task<long> PersistSend(TeamsSend row, DeliveryState state, string activityId, TeamsSendObservation observation) {
+        row.TeamsStatus = state == DeliveryState.Sent ? null : observation.Status;
+        row.TeamsCode = state == DeliveryState.Sent ? null : observation.Code;
         return database.Update<TeamsSend>().Set(saved => saved.State == state, saved => saved.OutboundActivityId == activityId,
             saved => saved.TeamsStatus == row.TeamsStatus, saved => saved.TeamsCode == row.TeamsCode)
-            .Where(saved => saved.Key == row.Key && saved.CallerId == row.CallerId && saved.State == TeamsReplyState.Sending && saved.AttemptStartedAt == row.AttemptStartedAt).ExecuteAsync();
+            .Where(saved => saved.Key == row.Key && saved.CallerId == row.CallerId && saved.State == DeliveryState.Sending && saved.AttemptStartedAt == row.AttemptStartedAt).ExecuteAsync();
     }
 
     static TeamsSendReceipt SendReceipt(TeamsSend row) => new() {
@@ -303,7 +303,7 @@ public sealed class TeamsSendService : ITeamsSendService {
         Transport = "teams",
         Target = new() { ConversationId = row.ConversationId, UserId = row.UserId },
         Format = row.Format,
-        State = row.State == TeamsReplyState.Sending && row.AttemptStartedAt <= DateTimeOffset.UtcNow.AddSeconds(-15).ToUnixTimeSeconds()
+        State = row.State == DeliveryState.Sending && row.AttemptStartedAt <= DateTimeOffset.UtcNow.AddSeconds(-15).ToUnixTimeSeconds()
             ? "unknown" : row.State.ToString().ToLowerInvariant(),
         OutboundActivityId = row.OutboundActivityId,
         ResolvedConversationId = row.ResolvedConversationId,

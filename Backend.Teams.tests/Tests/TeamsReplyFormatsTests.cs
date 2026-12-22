@@ -48,7 +48,7 @@ public class TeamsReplyFormatsTests {
         long id = await Receive(fixture);
         Guid key = Guid.NewGuid();
         MessageReplyBody request = new() { Body = "Hello <at>Toni</at>\n```csharp\nreturn 1;\n```", Format = "markdown",
-            Mentions = [new TeamsSendMention { Id = "supplied-user", Name = "Toni" }] };
+            Mentions = [new MessageMention { Id = "supplied-user", Name = "Toni" }] };
         using HttpResponseMessage denied = await Post(fixture, id, plural, request, key, database.OtherId);
         Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         using HttpResponseMessage first = await Post(fixture, id, plural, request, key);
@@ -78,7 +78,7 @@ public class TeamsReplyFormatsTests {
         long id = await Receive(fixture);
         Guid key = Guid.NewGuid();
         MessageReplyBody request = new() { Format = "adaptiveCard", Card = Card("Hi <at>Toni</at>"),
-            Mentions = [new TeamsSendMention { Id = "user-card", Name = "Toni" }] };
+            Mentions = [new MessageMention { Id = "user-card", Name = "Toni" }] };
         using HttpResponseMessage first = await Post(fixture, id, plural, request, key);
         Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.OK), await first.Content.ReadAsStringAsync());
         request.Card = request.Card.Reverse().ToDictionary(pair => pair.Key, pair => pair.Value);
@@ -97,8 +97,8 @@ public class TeamsReplyFormatsTests {
     /// <summary>Checks formatted payload changes cannot replace any UUID state.</summary>
     /// <param name="state">The stored lifecycle state.</param>
     /// <returns>The asynchronous test operation.</returns>
-    [TestCase(TeamsReplyState.Pending), TestCase(TeamsReplyState.Failed), TestCase(TeamsReplyState.Sending), TestCase(TeamsReplyState.Unknown), TestCase(TeamsReplyState.Sent), Parallelizable]
-    public async Task FormattedUuid_BindsPayloadInEveryState(TeamsReplyState state) {
+    [TestCase(DeliveryState.Pending), TestCase(DeliveryState.Failed), TestCase(DeliveryState.Sending), TestCase(DeliveryState.Unknown), TestCase(DeliveryState.Sent), Parallelizable]
+    public async Task FormattedUuid_BindsPayloadInEveryState(DeliveryState state) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         long id = await Receive(fixture); Guid key = Guid.NewGuid();
@@ -124,7 +124,7 @@ public class TeamsReplyFormatsTests {
         MessageReplyBody original = changedField switch {
             "card" => new() { Format = "adaptiveCard", Card = Card("original card") },
             "mention-id" => new() { Format = "markdown", Body = "Hello <at>Toni</at>",
-                Mentions = [new TeamsSendMention { Id = "29:one", Name = "Toni" }] },
+                Mentions = [new MessageMention { Id = "29:one", Name = "Toni" }] },
             _ => new() { Format = "markdown", Body = "original body" }
         };
         using HttpResponseMessage first = await Post(fixture, id, true, original, key);
@@ -133,7 +133,7 @@ public class TeamsReplyFormatsTests {
             Card = original.Card, Mentions = original.Mentions };
         if (changedField == "body") changed.Body = "changed body";
         if (changedField == "card") changed.Card = Card("changed card");
-        if (changedField == "mention-id") changed.Mentions = [new TeamsSendMention { Id = "29:two", Name = "Toni" }];
+        if (changedField == "mention-id") changed.Mentions = [new MessageMention { Id = "29:two", Name = "Toni" }];
         using HttpResponseMessage conflict = await Post(fixture, id, true, changed, key);
         Assert.That(conflict.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
         using HttpResponseMessage repeat = await Post(fixture, id, true, original, key);
@@ -199,7 +199,7 @@ public class TeamsReplyFormatsTests {
         Assert.That(rejected.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
         TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>().Where(row => row.MessageId == second).ExecuteEntityAsync();
-        Assert.That(origin.ReplyState, Is.EqualTo(TeamsReplyState.Pending));
+        Assert.That(origin.ReplyState, Is.EqualTo(DeliveryState.Pending));
         request.Body = new string('x', 80000 - overhead - ("size-boundary".Length - "activity-1".Length));
         using HttpResponseMessage accepted = await Post(fixture, second, plural, request, Guid.NewGuid());
         Assert.That(accepted.StatusCode, Is.EqualTo(HttpStatusCode.OK), await accepted.Content.ReadAsStringAsync());
@@ -225,7 +225,7 @@ public class TeamsReplyFormatsTests {
         Assert.That(rejected.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
         Assert.That(await database.Entities.Load<TeamsMessageReply>().ExecuteEntityAsync(), Is.Null);
-        Assert.That((await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync()).ReplyState, Is.EqualTo(TeamsReplyState.Pending));
+        Assert.That((await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync()).ReplyState, Is.EqualTo(DeliveryState.Pending));
     }
 
     /// <summary>Checks persisted pre-format receipts retain the exact historical body digest.</summary>
@@ -240,9 +240,9 @@ public class TeamsReplyFormatsTests {
         if (plural)
             await database.Entities.Insert<TeamsMessageReply>().Columns(row => row.MessageId, row => row.ReplyId,
                 row => row.BodyHash, row => row.State, row => row.OutboundActivityId)
-                .Values(id, key.ToString("D"), digest, TeamsReplyState.Sent, "pre-format-receipt").ExecuteAsync();
+                .Values(id, key.ToString("D"), digest, DeliveryState.Sent, "pre-format-receipt").ExecuteAsync();
         else
-            await database.Entities.Update<TeamsMessageOrigin>().Set(row => row.ReplyState == TeamsReplyState.Sent,
+            await database.Entities.Update<TeamsMessageOrigin>().Set(row => row.ReplyState == DeliveryState.Sent,
                 row => row.ReplyBodyHash == digest, row => row.OutboundActivityId == "pre-format-receipt").ExecuteAsync();
         using HttpResponseMessage same = await Post(fixture, id, plural, new() { Body = "legacy reply" }, key);
         Assert.That(same.StatusCode, Is.EqualTo(HttpStatusCode.OK));

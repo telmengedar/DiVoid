@@ -65,7 +65,7 @@ public sealed class TeamsStoredOutcomeTests {
         fixture.Host.Connector.Failure = new IOException("synthetic uncertainty");
         Guid replyId = Guid.NewGuid();
         byte[] bytes = Encoding.UTF8.GetBytes("report");
-        TeamsFileDescriptor file = new() {
+        MessageFileDescriptor file = new() {
             Name = "report.pdf", ContentType = "application/pdf", Size = bytes.Length,
             Sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
         };
@@ -79,10 +79,10 @@ public sealed class TeamsStoredOutcomeTests {
         await Ok(fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "replies"), fixture.UserToken(database.RecipientId),
             new StringContent(Json.WriteString(request), Encoding.UTF8, "application/json")));
 
-        await WaitFor(async () => (await database.Entities.Load<TeamsMessageReply>().ExecuteEntityAsync()).State == TeamsReplyState.Unknown);
+        await WaitFor(async () => (await database.Entities.Load<TeamsMessageReply>().ExecuteEntityAsync()).State == DeliveryState.Unknown);
 
         TeamsMessageReply reply = await database.Entities.Load<TeamsMessageReply>().ExecuteEntityAsync();
-        Assert.That(reply.State, Is.EqualTo(TeamsReplyState.Unknown));
+        Assert.That(reply.State, Is.EqualTo(DeliveryState.Unknown));
         Assert.That(reply.ErrorCategory, Is.EqualTo("write-outcome-unknown"));
     }
 
@@ -102,7 +102,7 @@ public sealed class TeamsStoredOutcomeTests {
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadGateway), await response.Content.ReadAsStringAsync());
         TeamsSend send = await fixture.Database.Entities.Load<TeamsSend>().ExecuteEntityAsync();
-        Assert.That(send.State, Is.EqualTo(TeamsReplyState.Failed));
+        Assert.That(send.State, Is.EqualTo(DeliveryState.Failed));
         Assert.That(send.TeamsStatus, Is.EqualTo(403));
     }
 }

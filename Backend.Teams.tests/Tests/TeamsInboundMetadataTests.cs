@@ -381,8 +381,8 @@ public class TeamsInboundMetadataTests {
         await Post(fixture, Channel());
         Message message = await database.Entities.Load<Message>().ExecuteEntityAsync();
         TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync();
-        await database.Entities.Update<TeamsMessageOrigin>().Set(row => row.ReplyState == TeamsReplyState.Unknown).ExecuteAsync();
-        origin.ReplyState = TeamsReplyState.Unknown;
+        await database.Entities.Update<TeamsMessageOrigin>().Set(row => row.ReplyState == DeliveryState.Unknown).ExecuteAsync();
+        origin.ReplyState = DeliveryState.Unknown;
         SchemaService schema = new(database.Entities.DBClient);
         for (int i = 0; i < 2; ++i) {
             using Transaction transaction = database.Entities.Transaction();

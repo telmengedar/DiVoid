@@ -43,7 +43,7 @@ public class TeamsMessageOrigin {
 
     /// <summary>The explicit reply receipt state.</summary>
     [DefaultValue(0)]
-    public TeamsReplyState ReplyState { get; set; }
+    public DeliveryState ReplyState { get; set; }
 
     /// <summary>The claimed final reply body digest.</summary>
     [Size(64)]

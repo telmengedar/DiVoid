@@ -1,9 +1,11 @@
+using Backend.Models.Messages;
+
 namespace Backend.Models.Teams;
 
 /// <summary>Private frozen file, route, consent and provider state for one outbound operation.</summary>
 internal sealed class TeamsFileData {
     /// <summary>The private file.</summary>
-    public TeamsFileDescriptor File { get; set; }
+    public MessageFileDescriptor File { get; set; }
 
     /// <summary>The private chunks.</summary>
     public int Chunks { get; set; }

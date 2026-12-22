@@ -1,7 +1,7 @@
-namespace Backend.Models.Teams;
+namespace Backend.Models.Messages;
 
 /// <summary>The immutable exact staged-file identity.</summary>
-public class TeamsFileDescriptor {
+public class MessageFileDescriptor {
     /// <summary>The requested basename.</summary>
     public string Name { get; set; }
 

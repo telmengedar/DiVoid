@@ -22,7 +22,7 @@ public interface ITeamsFileTransferService {
     /// <param name="bytes">The bounded binary part, never base64 JSON.</param>
     /// <param name="ct">Request cancellation.</param>
     /// <returns>The safe stage receipt without a native effect.</returns>
-    Task<TeamsFileReceipt> StageFileAsync(long callerId, long messageId, Guid operationId, TeamsFileDescriptor descriptor, Stream bytes, CancellationToken ct);
+    Task<TeamsFileReceipt> StageFileAsync(long callerId, long messageId, Guid operationId, MessageFileDescriptor descriptor, Stream bytes, CancellationToken ct);
 
     /// <summary>Claims a staged file for one known personal target.</summary>
     /// <param name="caller">The authenticated sender.</param>

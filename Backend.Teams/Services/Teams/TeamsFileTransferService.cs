@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
+using Backend.Services.ReplyChannels;
 using Backend.Services.Transactions;
 using Microsoft.Teams.Apps;
 using Microsoft.Teams.Apps.Schema;
@@ -20,7 +21,7 @@ namespace Backend.Services.Teams;
 /// <inheritdoc />
 public sealed class TeamsFileTransferService : ITeamsFileTransferService {
     /// <summary>Local single-PUT compatibility ceiling: 191 times 320 KiB, below 60 MiB.</summary>
-    public const long MaxFileSendBytes = 62_586_880;
+    public const long MaxFileSendBytes = FileStageEnvelope.MaxFileBytes;
 
     readonly IEntityManager database;
     readonly UnitOfWorkRunner units;
@@ -70,7 +71,7 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
 
     /// <inheritdoc />
     public async Task<TeamsFileReceipt> StageFileAsync(long callerId, long messageId, Guid operationId,
-        TeamsFileDescriptor descriptor, Stream bytes, CancellationToken ct) {
+        MessageFileDescriptor descriptor, Stream bytes, CancellationToken ct) {
         await AuthorizeFileStageAsync(callerId, messageId, operationId);
         ValidateFile(descriptor);
         TeamsFileTransfer row = await TeamsFileRows.LoadFile(database, callerId, messageId, operationId);
@@ -317,7 +318,7 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
 
     static long FileNow => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-    static void ValidateFile(TeamsFileDescriptor file) {
+    static void ValidateFile(MessageFileDescriptor file) {
         if (file == null || string.IsNullOrWhiteSpace(file.Name) || file.Name.Length > 200 || file.Name is "." or ".." ||
             file.Name.Any(c => char.IsControl(c) || c is '/' or '\\') ||
             !MediaTypeHeaderValue.TryParse(file.ContentType, out MediaTypeHeaderValue mime) || mime.MediaType.Contains('*') ||
@@ -327,10 +328,10 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
             throw TeamsOutbound.SendError(HttpStatusCode.RequestEntityTooLarge, "file-too-large", "The local single-PUT limit is 62586880 bytes.");
     }
 
-    static bool SameFile(TeamsFileDescriptor a, TeamsFileDescriptor b) => a != null && b != null && a.Name == b.Name &&
+    static bool SameFile(MessageFileDescriptor a, MessageFileDescriptor b) => a != null && b != null && a.Name == b.Name &&
         a.ContentType == b.ContentType && a.Size == b.Size && a.Sha256 == b.Sha256;
 
-    static async Task<int> VerifyFileStream(TeamsFileDescriptor file, Stream stream, Func<int, byte[], CancellationToken, Task> write, CancellationToken ct) {
+    static async Task<int> VerifyFileStream(MessageFileDescriptor file, Stream stream, Func<int, byte[], CancellationToken, Task> write, CancellationToken ct) {
         using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(100));
         return (await TeamsPrivateChunkWriter.CopyAsync(stream, MaxFileSendBytes, file.Size, file.Sha256, write, budget.Token)).chunks;
@@ -348,13 +349,13 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
         row.Stage = stage; row.Data = serialized;
     }
 
-    static void ValidateFileRequest(TeamsFileDescriptor file, string description, object card, object mentions, string thread = null) {
+    static void ValidateFileRequest(MessageFileDescriptor file, string description, object card, object mentions, string thread = null) {
         ValidateFile(file);
         if (card != null || mentions != null || thread != null || Encoding.UTF8.GetByteCount(description ?? "") > 16384)
             throw TeamsOutbound.SendError(HttpStatusCode.BadRequest, "invalid-body", "A file allows one staged descriptor and an optional plain description only.");
     }
 
-    async Task<TeamsFileTransfer> RequiredStagedFile(long caller, long message, Guid id, TeamsFileDescriptor descriptor, string hash) {
+    async Task<TeamsFileTransfer> RequiredStagedFile(long caller, long message, Guid id, MessageFileDescriptor descriptor, string hash) {
         TeamsFileTransfer row = await TeamsFileRows.LoadFile(database, caller, message, id);
         if (row == null) throw TeamsOutbound.SendError(HttpStatusCode.Conflict, "file-not-staged", "Stage exact file bytes under this UUID first.");
         if (!SameFile(TeamsFileRows.FileState(row).File, descriptor) || (row.BodyHash != null && row.BodyHash != hash))
@@ -400,21 +401,21 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
         }
     }
 
-    static TeamsReplyState FileLogicalState(string stage) => stage switch {
-        "completed" => TeamsReplyState.Sent,
-        "unknown" => TeamsReplyState.Unknown,
-        "failed" or "expired" or "declined" => TeamsReplyState.Failed,
-        "personal-sending" or "consent-sending" or "upload-sending" or "final-sending" => TeamsReplyState.Sending,
-        _ => TeamsReplyState.Pending
+    static DeliveryState FileLogicalState(string stage) => stage switch {
+        "completed" => DeliveryState.Sent,
+        "unknown" => DeliveryState.Unknown,
+        "failed" or "expired" or "declined" => DeliveryState.Failed,
+        "personal-sending" or "consent-sending" or "upload-sending" or "final-sending" => DeliveryState.Sending,
+        _ => DeliveryState.Pending
     };
 
     async Task SaveFileOutcome(TeamsFileTransfer row, TeamsFileData data, string stage, string previous) {
-        TeamsReplyState logical = FileLogicalState(stage);
-        long? started = logical == TeamsReplyState.Sending ? FileNow : data.Route?.AttemptStartedAt;
-        if (data.Route != null && logical == TeamsReplyState.Sending) data.Route.AttemptStartedAt = started;
+        DeliveryState logical = FileLogicalState(stage);
+        long? started = logical == DeliveryState.Sending ? FileNow : data.Route?.AttemptStartedAt;
+        if (data.Route != null && logical == DeliveryState.Sending) data.Route.AttemptStartedAt = started;
         await units.RunAsync(async transaction => {
             await MoveFile(row, data, stage, previous, transaction);
-            TeamsReplyState state = FileLogicalState(stage);
+            DeliveryState state = FileLogicalState(stage);
             if (row.MessageId == 0)
                 await sends.SetFileOutcomeAsync(row, state, data.FinalActivityId, started, transaction);
             else

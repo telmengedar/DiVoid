@@ -1,4 +1,5 @@
 using System.Net;
+using Pooshit.AspNetCore.Services.Errors;
 
 namespace Backend.Errors.Exceptions;
 
@@ -16,12 +17,10 @@ public class MessageReplyException : Exception {
     /// <summary>The public HTTP status.</summary>
     public HttpStatusCode Status { get; }
 
-    /// <summary>The selected upstream failure status.</summary>
-    public int? TeamsStatus { get; init; }
-
-    /// <summary>The selected upstream error code.</summary>
-    public string TeamsCode { get; init; }
-
     /// <summary>The stable public error category.</summary>
     public string Code { get; }
+
+    /// <summary>Builds the public error body.</summary>
+    /// <returns>The body of the failure response.</returns>
+    public virtual ErrorResponse ToResponse() => new(Code, Message);
 }

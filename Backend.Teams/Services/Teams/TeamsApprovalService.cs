@@ -89,7 +89,7 @@ public sealed class TeamsApprovalService : ITeamsApprovalService {
                 SendId = Guid.NewGuid().ToString("D"),
                 ExpiresAt = manifest.ExpiresAt,
                 RetainUntil = checked(manifest.ExpiresAt + 30 * 24 * 60 * 60),
-                State = TeamsReplyState.Pending
+                State = DeliveryState.Pending
             };
             await database.Insert<TeamsApprovalRequest>().Columns(row => row.ApprovalId, row => row.RegistrarUserId, row => row.RealmId,
                     row => row.RegistrationJson, row => row.RegistrationHash, row => row.BindingJson, row => row.BindingHash,
@@ -116,10 +116,10 @@ public sealed class TeamsApprovalService : ITeamsApprovalService {
     public async Task<Dictionary<string, object>> DispatchApproval(string id, CancellationToken ct) {
         TeamsApprovalRequest row = await ApprovalRow(id);
         await sends.AuthorizeSendAsync(approvalOptions.Binding.HandlerUserId);
-        if (row.State == TeamsReplyState.Sent)
+        if (row.State == DeliveryState.Sent)
             return await ApprovalStatus(id);
-        if (row.State != TeamsReplyState.Pending)
-            throw TeamsApprovalCodec.Error(HttpStatusCode.Conflict, row.State == TeamsReplyState.Sending && row.AttemptStartedAt > ApprovalNow - 15
+        if (row.State != DeliveryState.Pending)
+            throw TeamsApprovalCodec.Error(HttpStatusCode.Conflict, row.State == DeliveryState.Sending && row.AttemptStartedAt > ApprovalNow - 15
                 ? "send_in_progress" : "send_outcome_unknown");
         TeamsApprovalEligibility eligibility = await ApprovalEligibility(row);
         if (!eligibility.Valid)
@@ -147,15 +147,15 @@ public sealed class TeamsApprovalService : ITeamsApprovalService {
             BotId = snapshot.BotId,
             NativeConversationId = snapshot.ConversationId,
             ResolvedConversationId = snapshot.ConversationId,
-            State = TeamsReplyState.Pending
+            State = DeliveryState.Pending
         };
         await units.RunAsync(async transaction => {
             if (!(await ApprovalEligibility(row, transaction)).Valid)
                 throw TeamsApprovalCodec.Error(HttpStatusCode.Conflict, "approval_invalidated");
             long? started = ApprovalNow;
-            long changed = await database.Update<TeamsApprovalRequest>().Set(value => value.State == TeamsReplyState.Sending,
+            long changed = await database.Update<TeamsApprovalRequest>().Set(value => value.State == DeliveryState.Sending,
                     value => value.AttemptStartedAt == started)
-                .Where(value => value.ApprovalId == id && value.State == TeamsReplyState.Pending).ExecuteAsync(transaction);
+                .Where(value => value.ApprovalId == id && value.State == DeliveryState.Pending).ExecuteAsync(transaction);
             if (changed != 1)
                 throw TeamsApprovalCodec.Error(HttpStatusCode.Conflict, "send_in_progress");
             await sends.ClaimSend(send, send.BodyHash, transaction);
@@ -168,15 +168,15 @@ public sealed class TeamsApprovalService : ITeamsApprovalService {
             await TeamsOutbound.SendNativeAsync(logger, token => connector.SendActivityAsync(snapshot.ConversationId, payload, new Uri(snapshot.ServiceUrl),
                     requestContext: new BotRequestContext { BotAppId = snapshot.BotAppId }, cancellationToken: token),
                 (state, category, activity) => units.RunAsync(async transaction => {
-                    if (state == TeamsReplyState.Sent && await database.Load<TeamsSend>(DB.Count()).Where(value =>
+                    if (state == DeliveryState.Sent && await database.Load<TeamsSend>(DB.Count()).Where(value =>
                             value.BotAppId == snapshot.BotAppId && value.TenantId == snapshot.TenantId &&
                             value.NativeConversationId == snapshot.ConversationId && value.OutboundActivityId == activity &&
-                            value.State == TeamsReplyState.Sent).ExecuteScalarAsync<long>(transaction) != 0)
+                            value.State == DeliveryState.Sent).ExecuteScalarAsync<long>(transaction) != 0)
                         throw TeamsApprovalCodec.Error(HttpStatusCode.Conflict, "send_outcome_unknown");
-                    long? accepted = state == TeamsReplyState.Sent ? ApprovalNow : null;
+                    long? accepted = state == DeliveryState.Sent ? ApprovalNow : null;
                     long changed = await database.Update<TeamsApprovalRequest>().Set(value => value.State == state,
                             value => value.OutboundActivityId == activity, value => value.AcceptedAt == accepted)
-                        .Where(value => value.ApprovalId == id && value.State == TeamsReplyState.Sending &&
+                        .Where(value => value.ApprovalId == id && value.State == DeliveryState.Sending &&
                             value.AttemptStartedAt == row.AttemptStartedAt).ExecuteAsync(transaction);
                     if (changed != 1)
                         throw TeamsApprovalCodec.Error(HttpStatusCode.Conflict, "send_outcome_unknown");
@@ -199,7 +199,7 @@ public sealed class TeamsApprovalService : ITeamsApprovalService {
             return null;
         long now = ApprovalNow;
         TeamsApprovalRequest row = await database.Load<TeamsApprovalRequest>().Where(value => value.ApprovalId == id &&
-            value.State == TeamsReplyState.Sent && value.ExpiresAt > now).ExecuteEntityAsync(transaction);
+            value.State == DeliveryState.Sent && value.ExpiresAt > now).ExecuteEntityAsync(transaction);
         if (row == null || string.IsNullOrWhiteSpace(row.OutboundActivityId) || !(await ApprovalEligibility(row, transaction)).Valid)
             return null;
         TeamsApprovalBinding snapshot = Json.Read<TeamsApprovalBinding>(row.BindingJson);
@@ -210,7 +210,7 @@ public sealed class TeamsApprovalService : ITeamsApprovalService {
             return null;
         if (await database.Load<TeamsSend>(DB.Count()).Where(value => value.BotAppId == snapshot.BotAppId &&
                 value.TenantId == snapshot.TenantId && value.NativeConversationId == snapshot.ConversationId &&
-                value.OutboundActivityId == row.OutboundActivityId && value.State == TeamsReplyState.Sent).ExecuteScalarAsync<long>(transaction) != 1)
+                value.OutboundActivityId == row.OutboundActivityId && value.State == DeliveryState.Sent).ExecuteScalarAsync<long>(transaction) != 1)
             return null;
         if (row.DecisionRef != null) {
             TeamsApprovalDecision prior = Json.Read<TeamsApprovalDecision>(row.DecisionJson);
@@ -235,14 +235,14 @@ public sealed class TeamsApprovalService : ITeamsApprovalService {
         string json = Json.WriteString(decision);
         long changed = await database.Update<TeamsApprovalRequest>().Set(value => value.DecisionRef == decision.DecisionRef,
                 value => value.DecisionJson == json)
-            .Where(value => value.ApprovalId == id && value.State == TeamsReplyState.Sent && value.ExpiresAt > now && value.DecisionRef == null).ExecuteAsync(transaction);
+            .Where(value => value.ApprovalId == id && value.State == DeliveryState.Sent && value.ExpiresAt > now && value.DecisionRef == null).ExecuteAsync(transaction);
         return changed == 1 ? decision.DecisionRef : null;
     }
 
     /// <inheritdoc />
     public async Task<TeamsApprovalProof> ApprovalProof(string id, string decisionRef) {
         TeamsApprovalRequest row = await ApprovalRow(id);
-        if (row.DecisionRef == null || row.DecisionRef != decisionRef || row.State != TeamsReplyState.Sent)
+        if (row.DecisionRef == null || row.DecisionRef != decisionRef || row.State != DeliveryState.Sent)
             throw TeamsApprovalCodec.Error(HttpStatusCode.NotFound, "approval_not_found");
         TeamsApprovalRegistration r = Json.Read<TeamsApprovalRegistration>(row.RegistrationJson);
         TeamsApprovalBinding native = Json.Read<TeamsApprovalBinding>(row.BindingJson);
@@ -352,8 +352,8 @@ public sealed class TeamsApprovalService : ITeamsApprovalService {
     }
 
     TeamsApprovalSend ApprovalSend(TeamsApprovalRequest row) => new() {
-        State = row.State == TeamsReplyState.Pending ? "registered" :
-            row.State == TeamsReplyState.Sending && row.AttemptStartedAt <= ApprovalNow - 15 ? "unknown" : row.State.ToString().ToLowerInvariant(),
+        State = row.State == DeliveryState.Pending ? "registered" :
+            row.State == DeliveryState.Sending && row.AttemptStartedAt <= ApprovalNow - 15 ? "unknown" : row.State.ToString().ToLowerInvariant(),
         SendId = row.SendId,
         OutboundActivityId = row.OutboundActivityId,
         AcceptedAt = row.AcceptedAt
