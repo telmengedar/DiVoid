@@ -199,7 +199,7 @@ public sealed class SlackOriginTests {
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
         Assert.That(fixture.Slack.Calls.Select(call => call.Method), Does.Contain(method));
-        Assert.That(fixture.Logs.Messages.Where(message => message.StartsWith("event=slack.")), Has.Some.Contains(method));
+        Assert.That(fixture.Logs.Messages, Has.Some.EqualTo($"event=slack.origin.undetermined stage={method}"));
         Assert.That(await fixture.MessagesAsync(), Is.Empty);
     }
 

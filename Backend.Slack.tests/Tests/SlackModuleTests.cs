@@ -1,5 +1,6 @@
 using System.Net;
 using Backend.Modules;
+using Backend.Services.Slack;
 using Backend.tests.Fixtures;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
@@ -75,5 +76,21 @@ public sealed class SlackModuleTests {
             .ConfigureServices(new ServiceCollection(), new ConfigurationBuilder().AddInMemoryCollection(settings).Build()));
 
         Assert.That(refused!.Message, Does.Contain(key));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    [Description("The module brings everything its background worker needs, also without another module.")]
+    public void ConfigureServices_SlackOnly_BuildsTheRetentionWorker() {
+        ServiceCollection services = new();
+        services.AddLogging();
+        new SlackModule().ConfigureServices(services, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["Slack:Enabled"] = "true", ["Auth:Enabled"] = "true",
+            ["Slack:SigningSecret"] = SlackFixture.Secret, ["Slack:BotToken"] = SlackFixture.BotToken
+        }).Build());
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        using SlackRetentionWorker worker = ActivatorUtilities.CreateInstance<SlackRetentionWorker>(provider);
+
+        Assert.That(worker, Is.Not.Null);
     }
 }
