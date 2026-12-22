@@ -6,6 +6,8 @@ neither input, the no-orphan ordering guarantee, and containment refusals.
 
 from __future__ import annotations
 
+import os
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -13,7 +15,7 @@ import pytest
 import respx
 from mcp.server.fastmcp import FastMCP
 
-from divoid_mcp import http_client, paths
+from divoid_mcp import contained_files, http_client, paths
 from divoid_mcp.config import DivoidConfig
 from divoid_mcp.tools.create_task import register as register_create_task
 
@@ -303,3 +305,35 @@ async def test_sensitive_in_root_path_creates_no_node(server: FastMCP, tmp_path:
     assert result.get("isError") is True
     assert not node_posted
     assert _error_code(result) == "path_denied_sensitive"
+
+
+@pytest.mark.asyncio
+async def test_unsupported_platform_path_creates_no_node(
+    server: FastMCP, tmp_path: Any, monkeypatch: Any
+) -> None:
+    target = tmp_path / "scope.md"
+    target.write_bytes(b"content")
+    platform = SimpleNamespace(**vars(os))
+    del platform.O_NOFOLLOW
+    monkeypatch.setattr(contained_files, "os", platform)
+
+    node_posted = False
+
+    with respx.mock(assert_all_called=False) as mock:
+        def detect(req: httpx.Request) -> httpx.Response:
+            nonlocal node_posted
+            node_posted = True
+            return httpx.Response(200, json={"id": _NEW_NODE_ID})
+
+        mock.post(_NODES_URL).mock(side_effect=detect)
+
+        result = await _call(server, {
+            "name": "Task on unsupported platform",
+            "path": str(target),
+            "status": "open",
+            "tasks_group_id": _TASKS_GROUP_ID,
+        })
+
+    assert result.get("isError") is True
+    assert not node_posted
+    assert _error_code(result) == "file_platform_unsupported"

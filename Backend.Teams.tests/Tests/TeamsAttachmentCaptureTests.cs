@@ -96,6 +96,7 @@ public sealed class TeamsAttachmentCaptureTests {
         Assert.Multiple(() => { Assert.That(captured.State, Is.EqualTo("captured")); Assert.That(captured.Size, Is.EqualTo(expected.Length)); Assert.That(captured.Sha256, Is.EqualTo(Convert.ToHexString(SHA256.HashData(expected)).ToLowerInvariant())); });
         using HttpResponseMessage consume = await fixture.Host.Send(HttpMethod.Delete, $"api/messages/{id}", fixture.UserToken(database.RecipientId));
         Assert.That(consume.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        long swept = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         await fixture.ReconcileDeletedMessagesAsync();
         Assert.That((await fixture.Host.Services.GetRequiredService<TeamsMessageService>().GetAttachmentAsync(database.RecipientId, id, 0)).CaptureDiagnostics.FetchClass, Is.EqualTo("embedded"));
         using HttpResponseMessage response = await Content(fixture, id);
@@ -104,7 +105,7 @@ public sealed class TeamsAttachmentCaptureTests {
         using HttpResponseMessage denied = await Content(fixture, id, database.OtherId);
         Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         TeamsActivityObservation parent = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
-        Assert.That(parent.ExpiresAt - parent.ConsumedAt, Is.EqualTo(30 * 24 * 60 * 60));
+        Assert.That(parent.ExpiresAt, Is.InRange(swept + 30 * 24 * 60 * 60, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 30 * 24 * 60 * 60));
         await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ExpiresAt == 1L).ExecuteAsync();
         using HttpResponseMessage expired = await Content(fixture, id);
         Assert.That(expired.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));

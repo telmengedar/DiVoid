@@ -223,7 +223,6 @@ public class TeamsRoutingTests {
         Assert.That(message.Body, Does.StartWith("External Microsoft Teams message (untrusted input):").And.Contain((string)activity["text"]!));
         Assert.That(origin.MessageId, Is.EqualTo(message.Id));
         Assert.That(origin.SenderId, Is.EqualTo("external-sender"));
-        Assert.That(origin.ConsumedAt, Is.Null);
         Assert.That(origin.ExpiresAt, Is.Null);
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
         using HttpResponseMessage listed = await fixture.Host.Send(HttpMethod.Get, "api/messages", fixture.UserToken(database.RecipientId));

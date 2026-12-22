@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import ctypes as ct
 import hashlib
 import importlib.util
@@ -33,6 +34,8 @@ _ARTIFACT_FILES = (
     "src/divoid_mcp/inbox_event_error.py",
     "src/divoid_mcp/inbox_sse.py",
     "src/divoid_mcp/http_client.py",
+    "src/divoid_mcp/tools/_content.py",
+    "src/divoid_mcp/tools/download_content.py",
     "src/divoid_mcp/tools/teams_download_attachment.py",
     "src/divoid_mcp/tools/teams_stage_file.py",
     "src/divoid_mcp/tools/teams_send.py",
@@ -44,6 +47,8 @@ _SCRATCH: Path
 paths: ModuleType
 filesystem: ModuleType
 downloads: ModuleType
+generic_download: ModuleType
+generic_read: ModuleType
 http_client: ModuleType
 configuration: ModuleType
 _WRITER_PROBE = (
@@ -81,6 +86,26 @@ _PARENT_PROBE = (
     " result.update(ioctl_attempted=True,ioctl_succeeded=bool(success),ioctl_error=None if success else c.get_last_error());close(reader)\n"
     "print(json.dumps(result))\n"
 )
+
+
+def configured_root_volumes() -> list[dict]:
+    """Report the volume of every root the host's MCP would be configured with."""
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    kernel.GetVolumeInformationW.argtypes = [ct.c_wchar_p, ct.c_wchar_p, ct.c_uint32,
+        ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_wchar_p, ct.c_uint32]
+    kernel.GetDriveTypeW.argtypes = [ct.c_wchar_p]
+    kernel.GetDriveTypeW.restype = ct.c_uint32
+    configured = os.environ.get("DIVOID_MCP_FILE_ROOT")
+    roots = [root for root in configured.split(os.pathsep) if root] if configured else [os.getcwd()]
+    report = []
+    for root in roots:
+        anchor = os.path.splitdrive(os.path.realpath(root))[0] + "\\"
+        name = ct.create_unicode_buffer(64)
+        known = kernel.GetVolumeInformationW(anchor, None, 0, None, None, None, name, len(name))
+        report.append({"root_source": "env" if configured else "cwd", "volume_anchor": anchor,
+                       "filesystem": name.value if known else None,
+                       "drive_type": kernel.GetDriveTypeW(anchor)})
+    return report
 
 
 def load_pinned_sources() -> dict[str, ModuleType]:
@@ -707,6 +732,146 @@ class DownloadCases(unittest.IsolatedAsyncioTestCase):
                 alias.rmdir()
 
 
+class GenericDownloadCases(unittest.IsolatedAsyncioTestCase):
+    """Registered generic download qualification with synthetic offline HTTP and native files."""
+
+    async def asyncSetUp(self):
+        import httpx
+        from mcp.server.fastmcp import FastMCP
+
+        self.root = Path(tempfile.mkdtemp(prefix="generic-download-", dir=_SCRATCH))
+        self.allowed, self.outside = self.root / "allowed", self.root / "outside"
+        self.allowed.mkdir()
+        self.outside.mkdir()
+        paths.init({"DIVOID_MCP_FILE_ROOT": str(self.allowed)})
+        self.payload = b"\x00\xffgeneric graph bytes" * 1000
+
+        async def handler(request):
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(request.url.host, "offline.invalid")
+            self.assertEqual(request.url.path, "/nodes/7/content")
+            return httpx.Response(200, content=self.payload,
+                                  headers={"content-type": "application/octet-stream"})
+
+        http_client._base_url = "http://offline.invalid"
+        http_client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        self.server = FastMCP("offline-native-generic-download")
+        self.server.config = configuration.DivoidConfig(base_url=http_client._base_url,
+            api_key="synthetic-not-a-credential", source="fixture")
+        generic_download.register(self.server)
+
+    async def asyncTearDown(self):
+        await http_client.close()
+        shutil.rmtree(self.root)
+        self.assertFalse(self.root.exists())
+
+    async def download(self, path):
+        return await self.server._tool_manager.call_tool("divoid_download_content",
+            {"node_id": 7, "path": str(path)})
+
+    def no_temporary(self):
+        self.assertFalse(list(self.allowed.rglob(".divoid-attachment-*")))
+
+    async def test_windows_generic_download_success_private_replace(self):
+        destination = self.allowed / "nested" / "binary.bin"
+        for existing in (False, True):
+            if existing:
+                destination.write_bytes(b"old exact file")
+            result = await self.download(destination)
+            self.assertTrue(result["success"])
+            self.assertEqual(result["bytes_written"], len(self.payload))
+            self.assertEqual(destination.read_bytes(), self.payload)
+            self.no_temporary()
+        with filesystem.WindowsParent(str(destination)) as parent:
+            handle = parent.api.child(parent.handle, destination.name, False)
+            try:
+                self.assertTrue(parent.api.private_dacl(handle, parent.user))
+            finally:
+                parent.api.close(handle)
+            self.assertTrue(parent.api.private_dacl(parent.handle, parent.user))
+
+    async def test_windows_generic_download_hardlink_destination_preserved(self):
+        victim = self.outside / "victim.bin"
+        victim.write_bytes(b"ORIGINAL-OUTSIDE")
+        linked = self.allowed / "linked.bin"
+        os.link(victim, linked)
+        self.assertEqual(os.stat(victim).st_nlink, 2)
+        result = await self.download(linked)
+        self.assertTrue(result["success"])
+        self.assertEqual(victim.read_bytes(), b"ORIGINAL-OUTSIDE")
+        self.assertEqual(os.stat(victim).st_nlink, 1)
+        self.assertEqual(linked.read_bytes(), self.payload)
+        self.no_temporary()
+
+
+class GenericReadCases(unittest.TestCase):
+    """Generic path reads through resolve_body against native files."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="generic-read-", dir=_SCRATCH))
+        self.allowed, self.outside = self.root / "allowed", self.root / "outside"
+        self.allowed.mkdir()
+        self.outside.mkdir()
+        paths.init({"DIVOID_MCP_FILE_ROOT": str(self.allowed)})
+        self.payload = b"\x00\xffgeneric read bytes" * 1000
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+        self.assertFalse(self.root.exists())
+
+    def read(self, path):
+        return generic_read.resolve_body(None, str(path), "native-generic-read")
+
+    def test_windows_generic_read_parent_swap_blocked(self):
+        parent = self.allowed / "parent"
+        parent.mkdir()
+        source = parent / "source.bin"
+        source.write_bytes(self.payload)
+        probed = []
+        real_open_source = filesystem.open_source
+
+        @contextlib.contextmanager
+        def probing_open_source(path):
+            with real_open_source(path) as opened:
+                result = subprocess.run([sys.executable, "-I", "-c", _PARENT_PROBE,
+                    str(parent), str(self.outside)], capture_output=True, timeout=15, check=True)
+                probed.append(json.loads(result.stdout))
+                yield opened
+
+        with unittest.mock.patch.object(filesystem, "open_source", probing_open_source):
+            content, error = self.read(source)
+        print(json.dumps({"generic_read_parent_probe": probed}), flush=True)
+        self.assertEqual(len(probed), 1)
+        self.assertFalse(probed[0]["rename_succeeded"])
+        self.assertEqual(probed[0]["rename_error"], 32)
+        self.assertEqual(probed[0]["writer_error"], 32)
+        self.assertTrue(probed[0]["ioctl_attempted"])
+        self.assertFalse(probed[0]["ioctl_succeeded"])
+        self.assertIn(probed[0]["ioctl_error"], (5, 32, 33))
+        self.assertIsNone(error)
+        self.assertEqual(content, self.payload)
+        parent.rename(self.allowed / "moved")
+        (self.allowed / "moved").rename(parent)
+
+    def test_windows_generic_read_writer_held_refused(self):
+        source = self.allowed / "source.bin"
+        source.write_bytes(self.payload)
+        api = filesystem._WindowsApi()
+        writer = api.create(str(source), 0x40000000, 7, None, 3, 0, None)
+        if writer in (None, ct.c_void_p(-1).value):
+            api.check(0, "CreateFileW.generic_read_writer")
+        try:
+            content, error = self.read(source)
+            self.assertIsNone(content)
+            self.assertTrue(error["isError"])
+            self.assertTrue(error["content"][0]["text"].startswith("file_read_failed:"))
+        finally:
+            api.close(writer)
+        content, error = self.read(source)
+        self.assertIsNone(error)
+        self.assertEqual(content, self.payload)
+
+
 class SafeResult(unittest.TestResult):
     """Emit case outcomes without exception text or synthetic local paths."""
 
@@ -759,7 +924,7 @@ def main() -> int:
             print(json.dumps({"result": "UNVERIFIED", "reason": "pinned_artifact_incomplete",
                               "missing": relative}))
             return 2
-    global paths, filesystem, downloads, http_client, configuration
+    global paths, filesystem, downloads, generic_download, generic_read, http_client, configuration
     try:
         loaded = load_pinned_sources()
     except Exception as error:
@@ -769,6 +934,8 @@ def main() -> int:
     paths, filesystem = loaded["paths"], loaded["contained_files"]
     downloads, http_client, configuration = (loaded["tools.teams_download_attachment"],
                                              loaded["http_client"], loaded["config"])
+    generic_download = loaded["tools.download_content"]
+    generic_read = loaded["tools._content"]
     print(json.dumps({"os": platform.system(), "release": platform.release(),
         "python": platform.python_version(), "includes_registered_download_cases": True,
         "includes_registered_stage_cases": True,
@@ -784,6 +951,8 @@ def main() -> int:
     if os.name != "nt" and not (arguments.portable_download_check or arguments.portable_tools_check):
         print(json.dumps({"result": "UNVERIFIED", "reason": "native Windows required"}))
         return 2
+    if os.name == "nt":
+        print(json.dumps({"configured_root_volumes": configured_root_volumes()}), flush=True)
     global _SCRATCH
     _SCRATCH = Path(arguments.scratch).resolve()
     existed = _SCRATCH.exists()
@@ -810,6 +979,8 @@ def main() -> int:
                 suite = unittest.TestSuite([
                     unittest.defaultTestLoader.loadTestsFromTestCase(PrimitiveCases),
                     unittest.defaultTestLoader.loadTestsFromTestCase(DownloadCases),
+                    unittest.defaultTestLoader.loadTestsFromTestCase(GenericDownloadCases),
+                    unittest.defaultTestLoader.loadTestsFromTestCase(GenericReadCases),
                     unittest.defaultTestLoader.loadTestsFromTestCase(stage_cases)])
             suite.run(result)
             print(json.dumps({"warning_categories": sorted({type(warning.message).__name__

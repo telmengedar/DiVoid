@@ -1,7 +1,12 @@
 using System.Net;
 using System.Text;
 using Backend.Models.Messages;
+using Backend.Services.Teams;
 using Backend.tests.Fixtures;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Teams.Apps;
+using Microsoft.Teams.Apps.Schema;
+using Microsoft.Teams.Core.Schema;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
 using Pooshit.Ocelot.Tokens;
@@ -84,16 +89,58 @@ public class TeamsActivityContentTests {
         Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         using HttpResponseMessage deleted = await fixture.Host.Send(HttpMethod.Delete, Rest.Path("api/messages", inbox.Id), fixture.UserToken(database.RecipientId));
         Assert.That(deleted.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        long swept = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         await fixture.ReconcileDeletedMessagesAsync();
         Assert.That((await Read(fixture, inbox.Id)).Attachments.Single().ContentType, Is.EqualTo("image/*"));
         TeamsActivityObservation retained = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
-        Assert.That(retained.ExpiresAt - retained.ConsumedAt, Is.EqualTo(30 * 24 * 60 * 60));
+        Assert.That(retained.ExpiresAt, Is.InRange(swept + 30 * 24 * 60 * 60, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 30 * 24 * 60 * 60));
         await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ExpiresAt == 1L).Where(row => row.MessageId == inbox.Id).ExecuteAsync();
         await database.Entities.Update<TeamsMessageOrigin>().Set(row => row.ExpiresAt == 1L).Where(row => row.MessageId == inbox.Id).ExecuteAsync();
         using HttpResponseMessage expired = await Get(fixture, inbox.Id);
         Assert.That(expired.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(await database.Entities.Load<TeamsActivityObservation>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
         Assert.That(fixture.Host.Connector.Methods, Is.Empty);
+    }
+
+    /// <summary>Checks an exact replay resolves to the first message and leaves its observation as stored.</summary>
+    /// <returns>The asynchronous qualification.</returns>
+    [Test, Parallelizable]
+    public async Task ReceiveAsync_ReplayedActivity_ReturnsOriginalIdWithoutTelemetry() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database);
+        string wire = Json.WriteString(TeamsWebhookFixture.Activity());
+        MessageActivity activity = (MessageActivity)TeamsActivity.FromActivity(CoreActivity.FromJsonString(wire));
+        TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        long first = await messages.ReceiveAsync(activity, default, Encoding.UTF8.GetBytes(wire));
+        await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ObservedAt == 1L).ExecuteAsync();
+        string stored = Json.WriteString(await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync());
+
+        long replayed = await messages.ReceiveAsync(activity, default, Encoding.UTF8.GetBytes(wire));
+
+        Assert.That(first, Is.GreaterThan(0));
+        Assert.That(replayed, Is.EqualTo(first));
+        Assert.That(await database.Entities.Load<Message>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
+        Assert.That(Json.WriteString(await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync()), Is.EqualTo(stored));
+        using HttpResponseMessage response = await Get(fixture, first);
+        string details = await response.Content.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), details);
+        Assert.That(details, Does.Contain("\"observedAt\""));
+        Assert.That(details, Does.Not.Contain("\"receiptCount\"").And.Not.Contain("\"lastReceivedAt\""));
+    }
+
+    /// <summary>Checks the server receipt time is stored and returned unchanged by the details view.</summary>
+    /// <returns>The asynchronous qualification.</returns>
+    [Test, Parallelizable]
+    public async Task ReceiveAsync_FirstDelivery_RecordsReceiptTime() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database);
+        long before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        await Post(fixture, Json.WriteString(TeamsWebhookFixture.Activity()));
+
+        TeamsActivityObservation stored = await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync();
+        Assert.That(stored.ObservedAt, Is.InRange(before, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        Assert.That((await Read(fixture, stored.MessageId)).ObservedAt, Is.EqualTo(stored.ObservedAt));
     }
 
     /// <summary>Checks exact delivery dedup and distinct native update, delete, reaction and unknown observations.</summary>
@@ -109,20 +156,21 @@ public class TeamsActivityContentTests {
         Message original = await database.Entities.Load<Message>().ExecuteEntityAsync();
         await Post(fixture, firstWire);
         Assert.That(await database.Entities.Load<Message>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
-        Assert.That((await Read(fixture, original.Id)).ReceiptCount, Is.EqualTo(2));
+        Assert.That(await database.Entities.Load<TeamsActivityObservation>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
         activity["type"] = type;
         activity["text"] = "updated content";
         activity["reactionsAdded"] = new[] { new Dictionary<string, object> { ["type"] = "like" } };
         string eventWire = Json.WriteString(activity);
         await Post(fixture, eventWire);
         await Post(fixture, eventWire);
+        Assert.That(await database.Entities.Load<Message>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(2));
+        Assert.That(await database.Entities.Load<TeamsActivityObservation>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(2));
         Message eventInbox = await database.Entities.Load<Message>().Where(row => row.Id != original.Id).ExecuteEntityAsync();
         Assert.That(eventInbox.Body, Does.Contain(type));
         TeamsActivityDetails observation = await Read(fixture, eventInbox.Id);
         Assert.Multiple(() => {
             Assert.That(observation.ActivityType, Is.EqualTo(type));
             Assert.That(observation.Replyable, Is.False);
-            Assert.That(observation.ReceiptCount, Is.EqualTo(2));
             Assert.That(observation.Activity["text"], Is.EqualTo("updated content"));
         });
         Assert.That(await database.Entities.Load<TeamsMessageOrigin>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
@@ -198,12 +246,12 @@ public class TeamsActivityContentTests {
         TeamsActivityDetails read = await Read(fixture, inbox.Id);
         Assert.Multiple(() => {
             Assert.That(read.ExpiresAt, Is.EqualTo(before.ExpiresAt));
-            Assert.That(read.ReceiptCount, Is.EqualTo(2));
             Assert.That(read.NativeActivityId, Is.Null);
             Assert.That(read.Replyable, Is.False);
         });
         using HttpResponseMessage other = await Get(fixture, inbox.Id, database.OtherId);
         Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await database.Entities.Load<TeamsActivityObservation>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
         Assert.That(await database.Entities.Load<Message>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
         Assert.That(await database.Entities.Load<TeamsMessageOrigin>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
     }

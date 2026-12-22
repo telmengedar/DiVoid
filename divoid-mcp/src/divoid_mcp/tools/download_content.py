@@ -5,8 +5,8 @@ Wraps GET /api/nodes/{id}/content, writes result.body verbatim (no decoding,
 no transform) to the given path. Mimetype-agnostic: images, PDFs, binaries, and
 text all round-trip byte-identical.
 
-Parent directories are created automatically (os.makedirs exist_ok=True) so
-callers can specify a target path without pre-creating the directory tree.
+Parent directories are created automatically so callers can specify a target
+path without pre-creating the directory tree.
 
 `path` is validated against the frozen filesystem roots (paths.py) before
 any HTTP call or disk touch.
@@ -17,12 +17,11 @@ Architecture reference: DiVoid task #6597.
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any
 
 import mcp.server.fastmcp as fastmcp
 
-from .. import http_client, paths
+from .. import contained_files, http_client
 from ..config import DivoidConfig
 from ..errors import (
     InvariantViolation,
@@ -37,7 +36,14 @@ logger = logging.getLogger(__name__)
 _TOOL_DESCRIPTION = """\
 GET a node's content and write the raw bytes to a local file at `path`. \
 Mimetype-agnostic: images, PDFs, and binary blobs round-trip byte-identical. \
-Parent directories are created automatically. `path` must resolve inside the \
+Parent directories are created automatically. The file is published by \
+atomic replace of a private temporary file: an existing file is replaced (not \
+written in place, so hard links to it keep their old bytes), the published \
+file and any new directories are owner-only, a read-only existing file is \
+refused, and a failure leaves an existing file untouched. Requires secure \
+POSIX directory descriptors or a local Windows NTFS volume; otherwise it is \
+refused with file_platform_unsupported before any network call. \
+`path` must resolve inside the \
 server's configured workspace root(s); a path outside every root is rejected \
 with path_outside_root before any network or disk activity -- this is an \
 intentional containment boundary, not a tool fault, so do not retry or fall \
@@ -78,13 +84,58 @@ async def _execute(node_id: int, path: str, config: DivoidConfig) -> dict[str, A
     logger.info("divoid_download_content node_id=%d path=%r", node_id, path)
 
     try:
-        resolved_path = paths.gate(path)
+        target = contained_files.prepare_destination(path)
     except InvariantViolation as exc:
         logger.info(
             "divoid_download_content node_id=%d path=%r -> %s", node_id, path, exc.code
         )
         return {"isError": True, "content": make_error_content(exc.code, exc.message)}
+    except contained_files.UnsupportedFilesystem:
+        logger.info(
+            "divoid_download_content node_id=%d path=%r -> file_platform_unsupported",
+            node_id, path,
+        )
+        return {
+            "isError": True,
+            "content": make_error_content(
+                "file_platform_unsupported",
+                "This runtime or volume lacks the secure no-follow directory descriptors "
+                "or native local NTFS capabilities required for path downloads. No request "
+                "was sent and no file was changed.",
+            ),
+        }
+    except OSError as exc:
+        logger.warning("divoid_download_content node_id=%d prepare failed: %s", node_id, exc)
+        return {
+            "isError": True,
+            "content": make_error_content(
+                "write_failed",
+                f"Could not prepare {path!r} for writing: {exc}",
+            ),
+        }
+    except ValueError:
+        logger.info(
+            "divoid_download_content node_id=%d path=%r -> path_outside_root", node_id, path
+        )
+        return {
+            "isError": True,
+            "content": make_error_content(
+                "path_outside_root",
+                f"Path {path!r} was refused as a file target: it is a configured root "
+                "directory, or a link, an alias or an unsupported name form was met on the "
+                "way to it. This is an intentional containment boundary, not a tool "
+                "defect -- do not retry or fall back to raw REST.",
+            ),
+        }
 
+    with target:
+        return await _download(node_id, target, config)
+
+
+async def _download(
+    node_id: int, target: contained_files.WindowsParent | contained_files.PosixParent,
+    config: DivoidConfig,
+) -> dict[str, Any]:
     try:
         result = await http_client.get(f"nodes/{node_id}/content")
     except http_client.DiVoidUnreachable as exc:
@@ -114,30 +165,28 @@ async def _execute(node_id: int, path: str, config: DivoidConfig) -> dict[str, A
     raw_bytes = result.body
     content_type = result.headers.get("content-type", None)
 
-    parent = os.path.dirname(resolved_path)
-    os.makedirs(parent, exist_ok=True)
-
     try:
-        with open(resolved_path, "wb") as fh:
-            fh.write(raw_bytes)
-    except OSError as exc:
+        with target.writer() as output:
+            output.stream.write(raw_bytes)
+            output.commit()
+    except (OSError, ValueError) as exc:
         logger.warning("divoid_download_content node_id=%d write failed: %s", node_id, exc)
         return {
             "isError": True,
             "content": make_error_content(
                 "write_failed",
-                f"Could not write to {resolved_path!r}: {exc}",
+                f"Could not write to {target.destination!r}: {exc}",
             ),
         }
 
     bytes_written = len(raw_bytes)
     logger.info(
         "divoid_download_content node_id=%d ok bytes_written=%d path=%r content_type=%r",
-        node_id, bytes_written, resolved_path, content_type,
+        node_id, bytes_written, target.destination, content_type,
     )
     return {
         "success": True,
-        "path": resolved_path,
+        "path": target.destination,
         "bytes_written": bytes_written,
         "content_type": content_type,
     }

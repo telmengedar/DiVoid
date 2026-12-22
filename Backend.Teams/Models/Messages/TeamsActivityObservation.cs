@@ -45,12 +45,6 @@ public sealed class TeamsActivityObservation {
     /// <summary>The optional first message correlated to a redelivery variant.</summary>
     public long? OriginalMessageId { get; set; }
 
-    /// <summary>The number of exact-byte deliveries observed.</summary>
-    public long ReceiptCount { get; set; }
-
-    /// <summary>The last receipt time in Unix seconds.</summary>
-    public long LastReceivedAt { get; set; }
-
     /// <summary>The exact validated HTTP body bytes.</summary>
     public byte[] RawActivity { get; set; }
 
@@ -63,9 +57,6 @@ public sealed class TeamsActivityObservation {
     /// <summary>Whether private attachment records were seeded atomically.</summary>
     [DefaultValue(false)]
     public bool AttachmentCapturesSeeded { get; set; }
-
-    /// <summary>The consumption time in Unix seconds.</summary>
-    public long? ConsumedAt { get; set; }
 
     /// <summary>The logical expiration in Unix seconds.</summary>
     [Index("expiry")]

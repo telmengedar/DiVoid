@@ -77,10 +77,8 @@ public sealed partial class TeamsMessageService {
         ObserveTransaction(async transaction => {
             TeamsActivityObservation previous = rawActivity == null ? null : await database.Load<TeamsActivityObservation>()
                 .Where(row => row.Key == ActivityKey(activity, rawActivity)).ExecuteEntityAsync(transaction);
-            if (previous != null) {
-                await SaveEvent(activity, rawActivity, previous.ProtocolStatus, previous.RecipientId, "teams", previous.TenantId, transaction);
+            if (previous != null)
                 return true;
-            }
             (long recipientId, string tag) = await binding.ResolveAsync(transaction, cancellationToken);
             string tenantId = Guid.Parse(activity.ChannelData.Tenant.Id).ToString("D");
             bool? installed = activity.MembersRemoved?.Any(member => member.Id == activity.Recipient.Id) == true ? false :

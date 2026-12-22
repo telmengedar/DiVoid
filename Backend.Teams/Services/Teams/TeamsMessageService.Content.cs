@@ -139,10 +139,10 @@ public sealed partial class TeamsMessageService {
         long inserted = await database.Insert<TeamsActivityObservation>()
         .Columns(row => row.MessageId, row => row.Key, row => row.BotAppId, row => row.TenantId, row => row.RecipientId,
             row => row.Type, row => row.RawActivity, row => row.Replyable, row => row.ProtocolStatus, row => row.OriginalMessageId,
-            row => row.ReceiptCount, row => row.LastReceivedAt, row => row.ObservedAt, row => row.ConversationId, row => row.NativeActivityId,
+            row => row.ObservedAt, row => row.ConversationId, row => row.NativeActivityId,
             row => row.ObservationKind, row => row.ProtocolOutcome, row => row.Interpretation)
         .Values(messageId, key, options.BotAppId, tenantId, recipientId, type, raw, replyable, status, originalMessageId,
-            1L, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ActivityFields(raw).GetValueOrDefault("conversation") is Dictionary<string, object> conversation ? conversation.GetValueOrDefault("id") as string : null, ActivityFields(raw).GetValueOrDefault("id") as string,
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ActivityFields(raw).GetValueOrDefault("conversation") is Dictionary<string, object> conversation ? conversation.GetValueOrDefault("id") as string : null, ActivityFields(raw).GetValueOrDefault("id") as string,
             ObservationKind(activity.Type, replyable, originalMessageId), Outcome(activity.Type), activity.Properties.ContainsKey("divoidUninterpreted") ? "uninterpreted" : "typed").ExecuteAsync(transaction);
         await TeamsAttachmentCaptureService.SeedAsync(database, messageId, raw, transaction, options.FederatedTokenFile != null);
         return inserted;
@@ -157,11 +157,8 @@ public sealed partial class TeamsMessageService {
         string tenantId, Transaction transaction, long? originalMessageId = null, string protocolOutcome = null) {
         string key = ActivityKey(activity, raw);
         TeamsActivityObservation existing = await database.Load<TeamsActivityObservation>().Where(row => row.Key == key).ExecuteEntityAsync(transaction);
-        if (existing != null) {
-            await database.Update<TeamsActivityObservation>().Set(row => row.ReceiptCount == row.ReceiptCount + 1,
-                row => row.LastReceivedAt == DateTimeOffset.UtcNow.ToUnixTimeSeconds()).Where(row => row.Key == key).ExecuteAsync(transaction);
+        if (existing != null)
             return existing.MessageId;
-        }
         if (tag == null)
             tag = "teams";
         TeamsMessageMetadata metadata = Metadata(activity);
@@ -195,7 +192,9 @@ public sealed partial class TeamsMessageService {
         return await ObserveTransaction(async transaction => {
             string key = ActivityKey(activity, raw);
             TeamsActivityObservation prior = await database.Load<TeamsActivityObservation>().Where(row => row.Key == key).ExecuteEntityAsync(transaction);
-            (long recipientId, string tag) = prior == null ? await binding.ResolveAsync(transaction, ct) : (prior.RecipientId, "teams");
+            if (prior != null)
+                return prior.MessageId;
+            (long recipientId, string tag) = await binding.ResolveAsync(transaction, ct);
             string tenantId = Guid.Parse(activity.ChannelData.Tenant.Id).ToString("D");
             TeamsMessageOrigin original = (activity.Type is "messageUpdate" or "messageDelete" or "messageReaction") && !string.IsNullOrWhiteSpace(activity.Id) && !string.IsNullOrWhiteSpace(activity.Conversation?.Id)
                 ? await database.Load<TeamsMessageOrigin>().Where(origin => origin.DedupKey == Digest(options.BotAppId, tenantId, activity.Conversation.Id, activity.Id) && origin.RecipientId == recipientId).ExecuteEntityAsync(transaction)
@@ -239,7 +238,7 @@ public sealed partial class TeamsMessageService {
                 items[index++].CaptureDiagnostics = CaptureDiagnostics(original, descriptor, row.AttachmentCapturesSeeded);
         }
         return new TeamsActivityDetails { MessageId = messageId, Availability = "captured", ActivityType = content.GetValueOrDefault("type") as string, Replyable = row.Replyable,
-            OriginalMessageId = row.OriginalMessageId, ReceiptCount = row.ReceiptCount, LastReceivedAt = row.LastReceivedAt,
+            OriginalMessageId = row.OriginalMessageId,
             ObservedAt = row.ObservedAt, ExpiresAt = row.ExpiresAt, RawRetained = true, Interpretation = row.Interpretation,
             NativeActivityId = content.GetValueOrDefault("id") as string,
             ConversationId = (content.GetValueOrDefault("conversation") as Dictionary<string, object>)?.GetValueOrDefault("id") as string, ActivityName = content.GetValueOrDefault("name") as string,

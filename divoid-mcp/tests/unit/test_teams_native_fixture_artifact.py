@@ -23,6 +23,8 @@ _FILES = (
     "src/divoid_mcp/inbox_event_error.py",
     "src/divoid_mcp/inbox_sse.py",
     "src/divoid_mcp/http_client.py",
+    "src/divoid_mcp/tools/_content.py",
+    "src/divoid_mcp/tools/download_content.py",
     "src/divoid_mcp/tools/teams_download_attachment.py",
     "src/divoid_mcp/tools/teams_stage_file.py",
     "src/divoid_mcp/tools/teams_send.py",
@@ -48,7 +50,8 @@ def sparse_fixture(tmp_path, missing=None, portable=False, staging=False):
     shadow_tools = shadow / "tools"
     shadow_tools.mkdir()
     (shadow_tools / "__init__.py").write_text("", encoding="utf-8")
-    for module in ("teams_download_attachment", "teams_stage_file", "teams_send", "message_reply"):
+    for module in ("_content", "download_content", "teams_download_attachment", "teams_stage_file",
+                   "teams_send", "message_reply"):
         (shadow_tools / (module + ".py")).write_text(
             'raise AssertionError("installed tools must never be used")\n', encoding="utf-8")
     bootstrap = (
@@ -103,7 +106,7 @@ def test_sparse_fixture_registered_stage_and_download_use_only_pinned_sources(tm
     assert not (tmp_path / "scratch").exists()
 
 
-def test_combined_native_plan_lists_seven_primitive_sixteen_download_and_six_stage_cases(tmp_path):
+def test_combined_native_plan_lists_primitive_download_generic_and_stage_cases(tmp_path):
     import unittest
     fixture = runpy.run_path(str(_PACKAGE / _FILES[0]))
     loaded = fixture["load_pinned_sources"]()
@@ -111,6 +114,7 @@ def test_combined_native_plan_lists_seven_primitive_sixteen_download_and_six_sta
     loader = unittest.defaultTestLoader
     assert loader.loadTestsFromTestCase(fixture["PrimitiveCases"]).countTestCases() == 7
     assert loader.loadTestsFromTestCase(fixture["DownloadCases"]).countTestCases() == 16
+    assert loader.loadTestsFromTestCase(fixture["GenericDownloadCases"]).countTestCases() == 2
     assert loader.loadTestsFromTestCase(stage_cases).countTestCases() == 6
 
 
