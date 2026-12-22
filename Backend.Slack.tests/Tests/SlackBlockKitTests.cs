@@ -11,8 +11,8 @@ namespace Backend.tests.Tests;
 public sealed class SlackBlockKitTests {
     const string SendId = "7c1a9e02-3b4d-4f6a-8e21-5d90ab4c7e13";
 
-    static async Task<string> Key(SlackFixture fixture) =>
-        await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read", "write");
+    static Task<string> Key(SlackFixture fixture) =>
+        fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read", "write");
 
     static Dictionary<string, object> Obj(params (string Key, object Value)[] fields) => fields.ToDictionary(field => field.Key, field => field.Value);
 
@@ -60,7 +60,7 @@ public sealed class SlackBlockKitTests {
         object[] blocks = List(
             Obj(("type", "section"), ("text", Obj(("type", "mrkdwn"), ("text", "<at>Ada</at> see <!date^1700000000^{date}|today>")))),
             Obj(("type", "markdown"), ("text", "for <at>Ada</at>")),
-            Rich(Obj(("type", "text"), ("text", "and ")), Obj(("type", "user"), ("user_id", "U0BO")),
+            Rich(Obj(("type", "text"), ("text", "and "), ("style", Obj(("bold", true)))), Obj(("type", "user"), ("user_id", "U0BO")),
                 Obj(("type", "link"), ("url", "https://docs.invalid/")), Obj(("type", "emoji"), ("name", "wave")),
                 Obj(("type", "color"), ("value", "#ffffff")), Obj(("type", "date"), ("timestamp", 1700000000)),
                 Obj(("type", "channel"), ("channel_id", "C0OTHER"))),
@@ -92,12 +92,20 @@ public sealed class SlackBlockKitTests {
         return Obj(("type", "table"), ("rows", List(List(cell))));
     }
 
+    static Dictionary<string, object> Container(string type) => Obj(("type", "rich_text"), ("elements", List(
+        Obj(("type", type), ("elements", List(Obj(("type", "broadcast"), ("range", "channel"))))))));
+
     static IEnumerable<TestCaseData> NotifyingElements() {
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", "broadcast"), ("range", "channel")))]), "broadcast").SetName("broadcast");
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", "usergroup"), ("usergroup_id", "S1")))]), "usergroup").SetName("usergroup");
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", "user"), ("user_id", "U0OTHER")))]), "U0OTHER").SetName("undeclared-user");
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", "team"), ("team_id", "T1")))]), "team").SetName("unknown-element");
         yield return new TestCaseData(Card(blocks: [TableWithBroadcastInList()]), "broadcast").SetName("nested-in-table-list");
+        yield return new TestCaseData(Card(blocks: [Rich(Obj(("range", "channel")))]), "untyped").SetName("element-without-type");
+        yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", 5), ("range", "channel")))]), "untyped").SetName("element-with-numeric-type");
+        yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", "user")))]), "user").SetName("user-without-id");
+        yield return new TestCaseData(Card(blocks: [Container("rich_text_quote")]), "broadcast").SetName("broadcast-in-quote");
+        yield return new TestCaseData(Card(blocks: [Container("rich_text_preformatted")]), "broadcast").SetName("broadcast-in-preformatted");
         yield return new TestCaseData(Card(blocks: [Obj(("type", "section"), ("text", Obj(("type", "mrkdwn"), ("text", "<!channel> look"))))]),
             "<!channel>").SetName("broadcast-notation");
         yield return new TestCaseData(Card(blocks: [Button("@here")]), "@here").SetName("broadcast-word-on-button");
@@ -253,5 +261,104 @@ public sealed class SlackBlockKitTests {
         Assert.That(new[] { posted["channel"], posted["text"] }, Is.EqualTo(new object[] { SlackFixture.Channel, "please decide" }));
         Assert.That(((object[])posted["blocks"]).Single(), Is.InstanceOf<Dictionary<string, object>>());
         Assert.That(posted.ContainsKey("thread_ts"), Is.False);
+    }
+
+    static StringContent Raw(string idField, string block) => new(
+        $$$"""{{{{idField}}},"format":"blockKit","card":{"text":"t","blocks":[{{{block}}}]}}""", Encoding.UTF8, "application/json");
+
+    static Task<HttpResponseMessage> SendRaw(SlackFixture fixture, long messageId, string key, bool free, string block) =>
+        free
+            ? fixture.SendAsync(HttpMethod.Post, Rest.Path(TestSetup.BaseUrl, "api/slack/messages"), key,
+                Raw($$"""
+                    "sendId":"{{Guid.NewGuid():D}}","target":{"conversationId":"{{SlackFixture.Channel}}"}
+                    """, block))
+            : fixture.SendAsync(HttpMethod.Post, Rest.Path(TestSetup.BaseUrl, "api/messages", messageId, "replies"), key,
+                Raw($$"""
+                    "replyId":"{{Guid.NewGuid():D}}"
+                    """, block));
+
+    static IEnumerable<TestCaseData> CraftedNames() {
+        (string Name, string Block)[] cases = [
+            ("broadcast-element",
+                """{"type":"divider","block_id\":\"a\"},{\"type\":\"rich_text\",\"elements\":[{\"type\":\"rich_text_section\",\"elements\":[{\"type\":\"broadcast\",\"range\":\"channel\"}]}],\"block_id":"b"}"""),
+            ("undeclared-user",
+                """{"type":"divider","block_id\":\"a\"},{\"type\":\"rich_text\",\"elements\":[{\"type\":\"rich_text_section\",\"elements\":[{\"type\":\"user\",\"user_id\":\"U0OTHER\"}]}],\"block_id":"b"}"""),
+            ("user-group",
+                """{"type":"divider","block_id\":\"a\"},{\"type\":\"rich_text\",\"elements\":[{\"type\":\"rich_text_section\",\"elements\":[{\"type\":\"usergroup\",\"usergroup_id\":\"S1\"}]}],\"block_id":"b"}"""),
+            ("notation-in-mrkdwn",
+                """{"type":"divider","block_id\":\"a\"},{\"type\":\"section\",\"text\":{\"type\":\"mrkdwn\",\"text\":\"<!channel>\"},\"block_id":"b"}"""),
+            ("top-level-fields",
+                """{"type":"divider","block_id\":\"a\"}],\"link_names\":true,\"reply_broadcast\":true,\"channel\":\"C0VICTIM\",\"attachments\":[{\"fallback":"b"}""")
+        ];
+        foreach ((string name, string block) in cases) {
+            yield return new TestCaseData(false, block).SetName("reply-" + name);
+            yield return new TestCaseData(true, block).SetName("free-send-" + name);
+        }
+    }
+
+    [Test, Parallelizable]
+    [TestCaseSource(nameof(CraftedNames))]
+    [Description("A field name which would turn into structure when written posts nothing, as reply and as free send.")]
+    public async Task Render_CraftedFieldName_IsRejected(bool free, string block) {
+        (SlackFixture fixture, long messageId, string key) = await Arrange();
+        using SlackFixture owned = fixture;
+        HttpResponseMessage harmless = await SendRaw(fixture, messageId, key, free, """{"type":"divider","block_id":"a"}""");
+        Assert.That(harmless.StatusCode, Is.EqualTo(HttpStatusCode.OK), await harmless.Content.ReadAsStringAsync());
+
+        HttpResponseMessage response = await SendRaw(fixture, messageId, key, free, block);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Dictionary<string, object> error = await Read(response);
+        Assert.That(error["code"], Is.EqualTo("invalid-body"));
+        Assert.That(error["text"], Does.Contain("field name"));
+        Assert.That(fixture.Slack.Posts, Has.Length.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("Identifiers which Slack returns as field names of a click take no character which would break that name.")]
+    public async Task Render_UnwritableIdentifier_IsRejected([Values(false, true)] bool free, [Values("block_id", "action_id")] string field,
+        [Values("a\"b", "a\\b", "a\nb")] string id) {
+        (SlackFixture fixture, long messageId, string key) = await Arrange();
+        using SlackFixture owned = fixture;
+        HttpResponseMessage harmless = await SendRaw(fixture, messageId, key, free,
+            Json.WriteString(Obj(("type", "divider"), (field, "approve:item-1/ä b"))));
+        Assert.That(harmless.StatusCode, Is.EqualTo(HttpStatusCode.OK), await harmless.Content.ReadAsStringAsync());
+
+        HttpResponseMessage response = await SendRaw(fixture, messageId, key, free, Json.WriteString(Obj(("type", "divider"), (field, id))));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await Read(response))["text"], Does.Contain("block_id and action_id"));
+        Assert.That(fixture.Slack.Posts, Has.Length.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("Text which is not valid Unicode is refused rather than posted changed.")]
+    public async Task Render_LoneSurrogate_IsRejected([Values(false, true)] bool free,
+        [Values("""{"type":"section","text":{"type":"plain_text","text":"a\ud800b"}}""",
+            """{"type":"section","text":{"type":"mrkdwn","text":"a\udc00b"}}""")] string block) {
+        (SlackFixture fixture, long messageId, string key) = await Arrange();
+        using SlackFixture owned = fixture;
+        HttpResponseMessage harmless = await SendRaw(fixture, messageId, key, free, """{"type":"divider"}""");
+        Assert.That(harmless.StatusCode, Is.EqualTo(HttpStatusCode.OK), await harmless.Content.ReadAsStringAsync());
+
+        HttpResponseMessage response = await SendRaw(fixture, messageId, key, free, block);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(fixture.Slack.Posts, Has.Length.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("A fallback text which is not valid Unicode is refused rather than posted changed.")]
+    public async Task Render_LoneSurrogateInFallback_IsRejected() {
+        (SlackFixture fixture, long messageId, string key) = await Arrange();
+        using SlackFixture owned = fixture;
+
+        HttpResponseMessage response = await fixture.SendAsync(HttpMethod.Post,
+            Rest.Path(TestSetup.BaseUrl, "api/messages", messageId, "replies"), key, new StringContent(
+                $$$"""{"replyId":"{{{Guid.NewGuid():D}}}","format":"blockKit","card":{"text":"a\ud800b","blocks":[{"type":"divider"}]}}""",
+                Encoding.UTF8, "application/json"));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(fixture.Slack.Posts, Is.Empty);
     }
 }

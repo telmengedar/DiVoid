@@ -16,6 +16,7 @@ namespace Backend.Services.Slack;
 /// <inheritdoc />
 public sealed class SlackIngestService : ISlackIngestService {
     const string Slackbot = "USLACKBOT";
+    const int StateNameLevels = 3;
     const string ReplyLine = "To reply, use divoid_reply_message with a reply_id.";
     static readonly TimeSpan LookupBudget = TimeSpan.FromSeconds(2);
     static readonly string[] Capabilities = ["token", "response_url", "trigger_id", "permalink_public"];
@@ -299,10 +300,11 @@ public sealed class SlackIngestService : ISlackIngestService {
         return readable.Length <= 256 ? readable : readable[..256];
     }
 
-    static object Sanitize(object value) => value switch {
-        Dictionary<string, object> fields => fields.Where(field => !Capabilities.Contains(field.Key))
-            .ToDictionary(field => field.Key, field => Sanitize(field.Value)),
-        IEnumerable<object> items => items.Select(Sanitize).ToArray(),
+    static object Sanitize(object value, int namedLevels = 0) => value switch {
+        Dictionary<string, object> fields => fields.Where(field => namedLevels > 0 || !Capabilities.Contains(field.Key))
+            .ToDictionary(field => field.Key,
+                field => Sanitize(field.Value, namedLevels > 0 ? namedLevels - 1 : field.Key == "state" ? StateNameLevels : 0)),
+        IEnumerable<object> items => items.Select(item => Sanitize(item)).ToArray(),
         _ => value
     };
 }

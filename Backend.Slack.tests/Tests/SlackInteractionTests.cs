@@ -43,6 +43,43 @@ public sealed class SlackInteractionTests {
     }
 
     [Test, Parallelizable]
+    [Description("Two clicks of the same time are two submissions when workspace, conversation, message, clicker, block or action differ.")]
+    [TestCase("workspace")]
+    [TestCase("conversation")]
+    [TestCase("message")]
+    [TestCase("user")]
+    [TestCase("block")]
+    [TestCase("action")]
+    public async Task PostInteraction_ClickDifferingInOneKeyPart_StoresBoth(string part) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        fixture.Slack.Users["U0SECOND"] = SlackFixture.User(SlackFixture.OwnTeam, "Bo Member");
+        Dictionary<string, object> other = SlackClick.Submit(
+            user: part == "user" ? "U0SECOND" : SlackFixture.Member,
+            channel: part == "conversation" ? "C0SECOND" : SlackFixture.Channel);
+        Dictionary<string, object> action = (Dictionary<string, object>)((object[])other["actions"])[0];
+        switch (part) {
+            case "workspace":
+                ((Dictionary<string, object>)other["team"])["id"] = "T0SECOND";
+                break;
+            case "message":
+                ((Dictionary<string, object>)other["container"])["message_ts"] = "1700000200.000002";
+                break;
+            case "block":
+                action["block_id"] = "second";
+                break;
+            case "action":
+                action["action_id"] = "reject";
+                break;
+        }
+
+        HttpResponseMessage first = await fixture.PostClickAsync(SlackClick.Submit());
+        HttpResponseMessage second = await fixture.PostClickAsync(other);
+
+        Assert.That(new[] { first.StatusCode, second.StatusCode }, Is.All.EqualTo(HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(2));
+    }
+
+    [Test, Parallelizable]
     [Description("Without the time of the click the single-use trigger tells two clicks apart and keeps a redelivery the same.")]
     public async Task PostInteraction_ClickWithoutActionTime_IsKeyedByTheTrigger() {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
@@ -331,6 +368,36 @@ public sealed class SlackInteractionTests {
         Assert.That(body, Does.Not.Contain("synthetic-verification-token").And.Not.Contain("synthetic-response")
             .And.Not.Contain(SlackClick.Trigger));
         Assert.That(await listed.Content.ReadAsStringAsync(), Does.Contain("\"kind\":\"submission\""));
+    }
+
+    [Test, Parallelizable]
+    [Description("Form fields named like capabilities stay in the activity view, while capabilities inside their values do not.")]
+    public async Task GetActivity_FormFieldNamedLikeCapability_KeepsTheField() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> click = SlackClick.Submit();
+        click["state"] = new Dictionary<string, object> {
+            ["values"] = new Dictionary<string, object> {
+                ["trigger_id"] = new Dictionary<string, object> {
+                    ["token"] = new Dictionary<string, object> {
+                        ["type"] = "file_input",
+                        ["files"] = new object[] {
+                            new Dictionary<string, object> { ["name"] = "kept-file", ["permalink_public"] = "synthetic-public-link" }
+                        }
+                    }
+                }
+            }
+        };
+        await fixture.PostClickAsync(click);
+        long messageId = (await fixture.RecordsAsync()).Single().MessageId;
+        string key = await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read");
+
+        HttpResponseMessage activity = await fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, "api/messages", messageId, "slack", "activity"), key);
+
+        Assert.That(activity.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        string body = await activity.Content.ReadAsStringAsync();
+        Assert.That(body, Does.Contain("\"trigger_id\":{\"token\":{").And.Contain("kept-file"));
+        Assert.That(body, Does.Not.Contain("synthetic-public-link").And.Not.Contain("synthetic-verification-token")
+            .And.Not.Contain(SlackClick.Trigger));
     }
 
     [Test, Parallelizable]

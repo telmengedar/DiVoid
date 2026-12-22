@@ -23,6 +23,10 @@ static class SlackPayload {
 
     static readonly string[] RichTextElements = ["text", "link", "emoji", "color", "date", "channel", "user"];
 
+    static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    const string FieldName = @"\A[A-Za-z0-9_]+\z";
+    const string UnwritableInName = @"[""\\\x00-\x1F]";
+
     /// <summary>Renders the mention tags and checks the finished message.</summary>
     /// <param name="reply">The requested payload.</param>
     /// <returns>The <c>text</c> and <c>blocks</c> to post.</returns>
@@ -74,7 +78,7 @@ static class SlackPayload {
     }
 
     static Dictionary<string, object> Markdown(string body, Dictionary<string, string> ids) {
-        new UTF8Encoding(false, true).GetByteCount(body);
+        StrictUtf8.GetByteCount(body);
         HashSet<string> used = new(StringComparer.Ordinal);
         string text = RenderTags(body, ids, used);
         if (used.Count != ids.Count)
@@ -101,11 +105,12 @@ static class SlackPayload {
     static object Finish(object value, Dictionary<string, string> ids, bool richText) {
         switch (value) {
             case Dictionary<string, object> fields:
+                CheckNames(fields);
                 string type = fields.GetValueOrDefault("type") as string;
                 richText |= RichTextContainers.Contains(type);
-                if (richText && type != null && !RichTextContainers.Contains(type) &&
+                if (richText && !RichTextContainers.Contains(type) && !fields.Values.All(field => field is bool) &&
                     (!RichTextElements.Contains(type) || type == "user" && !ids.ContainsValue(fields.GetValueOrDefault("user_id") as string ?? "")))
-                    throw SlackRefusalException.Element(type == "user" ? fields.GetValueOrDefault("user_id") as string : type);
+                    throw SlackRefusalException.Element(type == "user" ? fields.GetValueOrDefault("user_id") as string : type ?? "untyped");
                 bool notation = type is "mrkdwn" or "markdown";
                 return fields.ToDictionary(field => field.Key, field => Finish(
                     notation && field.Key == "text" && field.Value is string written ? RenderTags(written, ids, null) : field.Value,
@@ -113,6 +118,7 @@ static class SlackPayload {
             case IEnumerable<object> items:
                 return items.Select(item => Finish(item, ids, richText)).ToArray();
             case string plain:
+                StrictUtf8.GetByteCount(plain);
                 if (Regex.IsMatch(plain, TagRemnant))
                     throw Refused("mention-mismatch", "Mention tags work only in card text, mrkdwn and markdown.");
                 CheckNotifications(plain, ids.Values);
@@ -120,6 +126,13 @@ static class SlackPayload {
             default:
                 return value;
         }
+    }
+
+    static void CheckNames(Dictionary<string, object> fields) {
+        if (fields.Keys.Any(name => !Regex.IsMatch(name, FieldName)))
+            throw Refused("invalid-body", "A card field name takes only letters, digits and underscores.");
+        if (fields.Any(field => field.Key is "block_id" or "action_id" && field.Value is string id && Regex.IsMatch(id, UnwritableInName)))
+            throw Refused("invalid-body", "block_id and action_id take no quote, backslash or control character.");
     }
 
     static string RenderTags(string value, Dictionary<string, string> ids, ISet<string> used) {
