@@ -60,7 +60,14 @@ public sealed class TeamsAttachmentCaptureTests {
     public void Startup_TeamsDisabled_OrdinaryApplicationServicesResolve() {
         using TeamsWebhookFixture host = new(overrides: new Dictionary<string, string?> { ["Teams:Enabled"] = "false" });
         Assert.That(host.Services.GetRequiredService<IMessageService>(), Is.Not.Null);
-        Assert.That(host.Services.GetService<TeamsMessageService>(), Is.Null);
+        Assert.That(host.Services.GetService<ITeamsIngestService>(), Is.Null);
+        Assert.That(host.Services.GetService<ITeamsActivityService>(), Is.Null);
+        Assert.That(host.Services.GetService<ITeamsReplyService>(), Is.Null);
+        Assert.That(host.Services.GetService<ITeamsSendService>(), Is.Null);
+        Assert.That(host.Services.GetService<ITeamsFileTransferService>(), Is.Null);
+        Assert.That(host.Services.GetService<ITeamsDirectoryService>(), Is.Null);
+        Assert.That(host.Services.GetService<ITeamsApprovalService>(), Is.Null);
+        Assert.That(host.Services.GetService<ITeamsRetentionService>(), Is.Null);
     }
 
     /// <summary>Committed observation acknowledges without starting network IO and remains due in a fresh service instance.</summary>
@@ -98,7 +105,7 @@ public sealed class TeamsAttachmentCaptureTests {
         Assert.That(consume.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         long swept = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         await fixture.ReconcileDeletedMessagesAsync();
-        Assert.That((await fixture.Host.Services.GetRequiredService<TeamsMessageService>().GetAttachmentAsync(database.RecipientId, id, 0)).CaptureDiagnostics.FetchClass, Is.EqualTo("embedded"));
+        Assert.That((await fixture.Host.Services.GetRequiredService<ITeamsActivityService>().GetAttachmentAsync(database.RecipientId, id, 0)).CaptureDiagnostics.FetchClass, Is.EqualTo("embedded"));
         using HttpResponseMessage response = await Content(fixture, id);
         Assert.Multiple(() => { Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK)); Assert.That(response.Content.Headers.ContentLength, Is.EqualTo(expected.Length)); Assert.That(response.Content.Headers.ContentType!.MediaType, Is.EqualTo(mime)); Assert.That(response.Headers.CacheControl!.NoStore, Is.True); });
         Assert.That(await response.Content.ReadAsByteArrayAsync(), Is.EqualTo(expected));
@@ -631,7 +638,7 @@ public sealed class TeamsAttachmentCaptureTests {
             long id = await Post(fixture, descriptor);
             Assert.That((await Row(fixture)).State, Is.EqualTo("pending"));
             Assert.That(oauth.Requests, Is.Empty);
-            TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+            ITeamsActivityService messages = fixture.Host.Services.GetRequiredService<ITeamsActivityService>();
             TeamsAttachmentMetadata pending = await messages.GetAttachmentAsync(database.RecipientId, id, 0);
             Assert.Multiple(() => {
                 Assert.That(pending.Availability, Is.EqualTo("pending"));
@@ -768,7 +775,7 @@ public sealed class TeamsAttachmentCaptureTests {
         using TeamsRoutingFixture fixture = Fixture(database, source);
         long id = await Post(fixture, Document(url));
         string before = Json.WriteString(await Row(fixture));
-        TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        ITeamsActivityService messages = fixture.Host.Services.GetRequiredService<ITeamsActivityService>();
         TeamsAttachmentMetadata item = await messages.GetAttachmentAsync(database.RecipientId, id, 0);
         TeamsAttachmentCaptureDiagnostics diagnostic = item.CaptureDiagnostics;
         using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Get, $"api/messages/{id}/teams/attachments/0", fixture.UserToken(database.RecipientId));
@@ -810,7 +817,7 @@ public sealed class TeamsAttachmentCaptureTests {
         await database.Entities.Update<TeamsActivityObservation>().Set(row => row.AttachmentCapturesSeeded == seeded).ExecuteAsync();
         await database.Entities.Update<TeamsAttachmentCapture>().Set(row => row.FetchClass == "private-unexpected-class-marker").Where(row => row.NativeIndex == 0).ExecuteAsync();
         await database.Entities.Update<TeamsAttachmentCapture>().Set(row => row.State == "unavailable", row => row.Reason == "auth-unavailable", row => row.Attempts == 1).Where(row => row.NativeIndex == 3).ExecuteAsync();
-        TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        ITeamsActivityService messages = fixture.Host.Services.GetRequiredService<ITeamsActivityService>();
         TeamsActivityDetails activity = await messages.GetActivityAsync(database.RecipientId, id);
         Assert.That(activity.Attachments.Select(item => item.Index), Is.EqualTo(new[] { 0, 1, 2, 3 }));
         Assert.That(activity.Attachments.All(item => item.CaptureDiagnostics.CapturesSeeded == seeded), Is.True);
@@ -841,7 +848,7 @@ public sealed class TeamsAttachmentCaptureTests {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = Fixture(database);
         long id = await Post(fixture, Document());
-        TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        ITeamsActivityService messages = fixture.Host.Services.GetRequiredService<ITeamsActivityService>();
         Assert.That((await messages.GetAttachmentAsync(database.RecipientId, id, 0)).CaptureDiagnostics, Is.Not.Null);
         long caller = database.RecipientId;
         if (changed is "outsider" or "admin") {
@@ -869,7 +876,7 @@ public sealed class TeamsAttachmentCaptureTests {
         Dictionary<string, object> raw = Json.Read<Dictionary<string, object>>(Encoding.UTF8.GetString(parent.RawActivity));
         ((Dictionary<string, object>)raw["conversation"])["conversationType"] = "groupChat";
         await database.Entities.Update<TeamsActivityObservation>().Set(row => row.RawActivity == Encoding.UTF8.GetBytes(Json.WriteString(raw))).ExecuteAsync();
-        TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        ITeamsActivityService messages = fixture.Host.Services.GetRequiredService<ITeamsActivityService>();
         TeamsAttachmentCaptureDiagnostics diagnostic = (await messages.GetAttachmentAsync(database.RecipientId, id, 0)).CaptureDiagnostics;
         Assert.Multiple(() => {
             Assert.That(diagnostic.DownloadInfoDescriptor, Is.True);
@@ -970,7 +977,7 @@ public sealed class TeamsAttachmentCaptureTests {
                     Assert.That(row.SourceStatus, Is.EqualTo(status));
                 });
             }
-            TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+            ITeamsActivityService messages = fixture.Host.Services.GetRequiredService<ITeamsActivityService>();
             Assert.That(oauth.Requests.Count(request => request.Uri.Contains("/oauth2/v2.0/token")), Is.EqualTo(federated ? 1 : 0));
             string details = Json.WriteString(await messages.GetActivityAsync(database.RecipientId, id));
             Assert.That(string.Join("\n", logs.Messages), Does.Not.Contain(marker).And.Not.Contain("private-file-bearer").And.Not.Contain(token).And.Not.Contain("private-header-marker").And.Not.Contain("private-signature-marker"));

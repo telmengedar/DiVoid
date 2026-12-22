@@ -362,6 +362,19 @@ public class TeamsFreeSendTests {
         Assert.That(fixture.Host.Connector.Methods, Has.Count.EqualTo(2));
     }
 
+    /// <summary>A JSON null body on the dispatched send route is refused as an invalid body.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task TeamsFreeSend_NullBody_ReturnsInvalidBody() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+
+        HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/teams/messages"), fixture.UserToken(database.RecipientId),
+            new StringContent("null", Encoding.UTF8, "application/json"));
+
+        await Error(response, HttpStatusCode.BadRequest, "invalid-body");
+    }
+
     /// <summary>Checks the default user2 allow-list, API key identity and current read/write authority.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]

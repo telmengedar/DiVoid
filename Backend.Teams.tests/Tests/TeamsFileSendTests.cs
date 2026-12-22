@@ -32,7 +32,7 @@ public sealed class TeamsFileSendTests {
         new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() }, services =>
             services.Configure<HttpClientFactoryOptions>("TeamsFileUpload", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = source ?? new TeamsAttachmentSourceHandler())));
 
-    static TeamsMessageService Service(TeamsRoutingFixture fixture) => fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+    static ITeamsFileTransferService Service(TeamsRoutingFixture fixture) => fixture.Host.Services.GetRequiredService<ITeamsFileTransferService>();
 
     static async Task<long> Seed(TeamsRoutingFixture fixture, string type = "personal") {
         Dictionary<string, object?> wire = TeamsWebhookFixture.Activity();
@@ -57,7 +57,7 @@ public sealed class TeamsFileSendTests {
     static Task<HttpResponseMessage> Send(TeamsRoutingFixture fixture, TeamsSendRequest request) => fixture.Host.Send(HttpMethod.Post, "api/teams/messages", fixture.UserToken(fixture.Database.RecipientId),
         new StringContent(Json.WriteString(request), Encoding.UTF8, "application/json"));
 
-    static async Task<TeamsSendReceipt> Receipt(TeamsRoutingFixture fixture, Guid id) => await Service(fixture).GetSendAsync(fixture.Database.RecipientId, id);
+    static async Task<TeamsSendReceipt> Receipt(TeamsRoutingFixture fixture, Guid id) => await fixture.Host.Services.GetRequiredService<ITeamsSendService>().GetSendAsync(fixture.Database.RecipientId, id);
 
     static string Context(TeamsRoutingFixture fixture) {
         Dictionary<string, object> wire = Json.Read<Dictionary<string, object>>(fixture.Host.Connector.Bodies.Last());
@@ -280,7 +280,7 @@ public sealed class TeamsFileSendTests {
         await foreach (TeamsActivityObservation item in db.Entities.Load<TeamsActivityObservation>().ExecuteEntitiesAsync()) observations.Add(item);
         TeamsActivityObservation received = observations.Single(item => Encoding.UTF8.GetString(item.RawActivity).Contains("fileConsent/invoke"));
         Assert.That(Encoding.UTF8.GetString(received.RawActivity), Does.Contain(proof));
-        TeamsActivityDetails safe = await Service(fixture).GetActivityAsync(db.RecipientId, received.MessageId);
+        TeamsActivityDetails safe = await fixture.Host.Services.GetRequiredService<ITeamsActivityService>().GetActivityAsync(db.RecipientId, received.MessageId);
         Assert.That(safe.Omissions.Any(item => item.Path == "/value/context"), Is.True);
         Assert.That(Json.WriteString(safe), Does.Not.Contain(proof));
         Assert.That(Json.WriteString(await Receipt(fixture, id)), Does.Not.Contain(proof));
@@ -388,7 +388,7 @@ public sealed class TeamsFileSendTests {
         if (defect == "hash") descriptor.Sha256 = new string('0',64);
         if (defect == "length") descriptor.Size++;
         if (defect == "name") descriptor.Name = "../report.pdf";
-        if (defect == "limit") descriptor.Size = TeamsMessageService.MaxFileSendBytes + 1;
+        if (defect == "limit") descriptor.Size = TeamsFileTransferService.MaxFileSendBytes + 1;
         using HttpResponseMessage response = await Stage(fixture, Guid.NewGuid(), descriptor: descriptor, extra: defect == "extra");
         Assert.That(response.StatusCode, Is.EqualTo(defect == "limit" ? HttpStatusCode.RequestEntityTooLarge : HttpStatusCode.BadRequest), await response.Content.ReadAsStringAsync());
         Assert.That(await db.Entities.Load<TeamsFileChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
@@ -470,7 +470,7 @@ public sealed class TeamsFileSendTests {
         using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "replies"), fixture.UserToken(db.RecipientId), new StringContent(Json.WriteString(request),Encoding.UTF8,"application/json"));
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
         await Service(fixture).ProcessFileTransferAsync(default);
-        Assert.That((await Service(fixture).GetReplyAsync(db.RecipientId,message,id)).File.Stage, Is.EqualTo("awaiting-consent"));
+        Assert.That((await fixture.Host.Services.GetRequiredService<ITeamsReplyService>().GetReplyAsync(db.RecipientId,message,id)).File.Stage, Is.EqualTo("awaiting-consent"));
         using HttpResponseMessage singular = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "reply"), fixture.UserToken(db.RecipientId), new StringContent(Json.WriteString(request),Encoding.UTF8,"application/json"));
         Assert.That(singular.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         using HttpResponseMessage other = await Stage(fixture, Guid.NewGuid(), message, caller: db.OtherId); Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
@@ -500,7 +500,7 @@ public sealed class TeamsFileSendTests {
         await Service(fixture).ProcessFileTransferAsync(default);
         Assert.That(fixture.Host.Connector.HasBearerAuthorization, Is.True);
         Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
-        Assert.That((await Service(fixture).GetReplyAsync(db.RecipientId, message, id)).File.Stage, Is.EqualTo("awaiting-consent"));
+        Assert.That((await fixture.Host.Services.GetRequiredService<ITeamsReplyService>().GetReplyAsync(db.RecipientId, message, id)).File.Stage, Is.EqualTo("awaiting-consent"));
         provider.VerifyAll();
     }
 
@@ -513,7 +513,7 @@ public sealed class TeamsFileSendTests {
         Guid id = Guid.NewGuid(); await Start(fixture,id);
         await db.Entities.Update<TeamsFileTransfer>().Set(x => x.Stage == stage, x => x.LeaseUntil == 1).ExecuteAsync();
         using IServiceScope restart = fixture.Host.Services.CreateScope();
-        await restart.ServiceProvider.GetRequiredService<TeamsMessageService>().ProcessFileTransferAsync(default);
+        await restart.ServiceProvider.GetRequiredService<ITeamsFileTransferService>().ProcessFileTransferAsync(default);
         Assert.That((await Receipt(fixture,id)).State, Is.EqualTo("unknown"));
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
         Assert.That(await Service(fixture).ProcessFileTransferAsync(default), Is.False);
@@ -565,7 +565,7 @@ public sealed class TeamsFileSendTests {
         List<TeamsActivityObservation> observations = new();
         await foreach (TeamsActivityObservation item in db.Entities.Load<TeamsActivityObservation>().ExecuteEntitiesAsync()) observations.Add(item);
         TeamsActivityObservation callback = observations.Single(x => Encoding.UTF8.GetString(x.RawActivity).Contains("fileConsent/invoke"));
-        TeamsActivityDetails safe = await Service(fixture).GetActivityAsync(db.RecipientId,callback.MessageId);
+        TeamsActivityDetails safe = await fixture.Host.Services.GetRequiredService<ITeamsActivityService>().GetActivityAsync(db.RecipientId,callback.MessageId);
         string view = Json.WriteString(safe);
         Assert.That(view, Does.Not.Contain(context).And.Not.Contain("tempauth=private"));
         Assert.That(safe.Protocol.Outcome, Is.EqualTo("file-consent-rejected"));
@@ -578,7 +578,7 @@ public sealed class TeamsFileSendTests {
     [TestCase(false), TestCase(true)]
     public async Task BoundedChunkWriterMeasuresRealCeilingAndInterruption(bool interrupted) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
-        long size = interrupted ? 2_500_000 : TeamsMessageService.MaxFileSendBytes;
+        long size = interrupted ? 2_500_000 : TeamsFileTransferService.MaxFileSendBytes;
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] piece = Enumerable.Repeat((byte)0x5a,65536).ToArray();
         for (long remaining = size; remaining > 0; remaining -= Math.Min(remaining,piece.Length)) hash.AppendData(piece,0,(int)Math.Min(remaining,piece.Length));
@@ -606,7 +606,7 @@ public sealed class TeamsFileSendTests {
         Task<bool> first = Service(fixture).ProcessFileTransferAsync(default);
         await fixture.Host.Connector.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
         using IServiceScope second = fixture.Host.Services.CreateScope();
-        Assert.That(await second.ServiceProvider.GetRequiredService<TeamsMessageService>().ProcessFileTransferAsync(default), Is.False);
+        Assert.That(await second.ServiceProvider.GetRequiredService<ITeamsFileTransferService>().ProcessFileTransferAsync(default), Is.False);
         release.SetResult(); await first;
         Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
         Assert.That((await Receipt(fixture,id)).File.Stage, Is.EqualTo("awaiting-consent"));
@@ -634,7 +634,7 @@ public sealed class TeamsFileSendTests {
         await Ok(await Callback(fixture,Consent(Context(fixture)))); await Service(fixture).ProcessFileTransferAsync(default);
         fixture.Host.Connector.ResponseBody = uncertain ? "{}" : "{\"id\":\"final-card\"}";
         using IServiceScope restart = fixture.Host.Services.CreateScope();
-        await restart.ServiceProvider.GetRequiredService<TeamsMessageService>().ProcessFileTransferAsync(default);
+        await restart.ServiceProvider.GetRequiredService<ITeamsFileTransferService>().ProcessFileTransferAsync(default);
         TeamsSendReceipt receipt = await Receipt(fixture,id);
         Assert.That(receipt.State, Is.EqualTo(uncertain ? "unknown" : "sent"));
         Assert.That(receipt.File.FinalActivityId, Is.EqualTo(uncertain ? null : "final-card"));

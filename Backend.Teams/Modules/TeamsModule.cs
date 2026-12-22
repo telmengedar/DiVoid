@@ -20,7 +20,14 @@ public sealed class TeamsModule : IServerModule {
         services.AddSingleton<TeamsApprovalOptions>();
         services.AddSingleton(TimeProvider.System);
         services.AddTransient<ITeamsGraphBindingService, TeamsGraphBindingService>();
-        services.AddTransient<TeamsMessageService>();
+        services.AddTransient<ITeamsIngestService, TeamsIngestService>();
+        services.AddTransient<ITeamsActivityService, TeamsActivityService>();
+        services.AddTransient<ITeamsReplyService, TeamsReplyService>();
+        services.AddTransient<ITeamsSendService, TeamsSendService>();
+        services.AddTransient<ITeamsFileTransferService, TeamsFileTransferService>();
+        services.AddTransient<ITeamsDirectoryService, TeamsDirectoryService>();
+        services.AddTransient<ITeamsApprovalService, TeamsApprovalService>();
+        services.AddTransient<ITeamsRetentionService, TeamsRetentionService>();
         services.AddTransient<IErrorHandler, MessageReplyExceptionHandler>();
         services.AddTeamsWebhook(configuration);
         services.AddHostedService<TeamsAttachmentCaptureWorker>();

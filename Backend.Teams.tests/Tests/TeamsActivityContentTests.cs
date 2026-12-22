@@ -110,7 +110,7 @@ public class TeamsActivityContentTests {
         using TeamsRoutingFixture fixture = new(database);
         string wire = Json.WriteString(TeamsWebhookFixture.Activity());
         MessageActivity activity = (MessageActivity)TeamsActivity.FromActivity(CoreActivity.FromJsonString(wire));
-        TeamsMessageService messages = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        ITeamsIngestService messages = fixture.Host.Services.GetRequiredService<ITeamsIngestService>();
         long first = await messages.ReceiveAsync(activity, default, Encoding.UTF8.GetBytes(wire));
         await database.Entities.Update<TeamsActivityObservation>().Set(row => row.ObservedAt == 1L).ExecuteAsync();
         string stored = Json.WriteString(await database.Entities.Load<TeamsActivityObservation>().ExecuteEntityAsync());

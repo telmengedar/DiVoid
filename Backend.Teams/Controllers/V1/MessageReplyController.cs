@@ -10,11 +10,11 @@ namespace Backend.Controllers.V1;
 /// <summary>Receipts and explicit external replies for the original inbox recipient.</summary>
 [ApiController, Route("api/messages/{messageId:long}/reply")]
 public class MessageReplyController : ControllerBase {
-    readonly TeamsMessageService transport;
+    readonly ITeamsReplyService transport;
 
     /// <summary>Creates the explicit reply controller.</summary>
-    /// <param name="transport">The concrete Teams reply transport.</param>
-    public MessageReplyController(TeamsMessageService transport) {
+    /// <param name="transport">The Teams reply transport.</param>
+    public MessageReplyController(ITeamsReplyService transport) {
         this.transport = transport;
     }
 

@@ -392,8 +392,8 @@ public class TeamsMultipleReplyTests {
         Guid key = Guid.NewGuid();
         fixture.Host.Connector.ResponseBarrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
         using CancellationTokenSource cancellation = new();
-        Task<MessageReplyDetails> attempt = fixture.Host.Services.GetRequiredService<TeamsMessageService>()
-            .CreateReplyAsync(database.RecipientId, id, key, "reply text", cancellation.Token);
+        Task<MessageReplyDetails> attempt = fixture.Host.Services.GetRequiredService<ITeamsReplyService>()
+            .CreateReplyAsync(database.RecipientId, id, key, new MessageReplyBody { Body = "reply text" }, cancellation.Token);
         await fixture.Host.Connector.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         cancellation.Cancel();
         Assert.ThrowsAsync<MessageReplyException>(async () => await attempt);
@@ -461,9 +461,9 @@ public class TeamsMultipleReplyTests {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         long id = await Receive(fixture);
-        TeamsMessageService service = fixture.Host.Services.GetRequiredService<TeamsMessageService>();
+        ITeamsReplyService service = fixture.Host.Services.GetRequiredService<ITeamsReplyService>();
         Assert.ThrowsAsync<System.Text.EncoderFallbackException>(async () =>
-            await service.CreateReplyAsync(database.RecipientId, id, Guid.NewGuid(), "\ud800", CancellationToken.None));
+            await service.CreateReplyAsync(database.RecipientId, id, Guid.NewGuid(), new MessageReplyBody { Body = "\ud800" }, CancellationToken.None));
         Assert.That(await Count<TeamsMessageReply>(database), Is.Zero);
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
         using HttpResponseMessage exact = await fixture.CreateReply(id, Guid.NewGuid(), new string('é', 8192));

@@ -219,7 +219,7 @@ public class TeamsInboxMessageTests {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         using IServiceScope scope = fixture.Host.Services.CreateScope();
-        TeamsMessageService teams = scope.ServiceProvider.GetRequiredService<TeamsMessageService>();
+        ITeamsDirectoryService teams = scope.ServiceProvider.GetRequiredService<ITeamsDirectoryService>();
 
         Assert.That(() => teams.ListInboxMessages(database.RecipientId, [], new ListFilter(), CancellationToken.None), Throws.ArgumentException);
     }

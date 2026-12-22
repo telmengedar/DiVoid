@@ -135,8 +135,8 @@ public sealed class TeamsWebhookFixture : IDisposable {
     /// <returns>The recipient-authorized local transport receipt.</returns>
     public async Task<MessageReplyReceipt> ReplyToQueuedMessage() {
         Message message = await routingDatabase!.Entities.Load<Message>().ExecuteEntityAsync();
-        return await Services.GetRequiredService<TeamsMessageService>().ReplyAsync(routingDatabase.RecipientId,
-            message.Id, "explicit fixture reply", CancellationToken.None);
+        return await Services.GetRequiredService<ITeamsReplyService>().ReplyAsync(routingDatabase.RecipientId,
+            message.Id, new MessageReplyBody { Body = "explicit fixture reply" }, CancellationToken.None);
     }
 
     /// <summary>Mints a synthetic Connector JWT.</summary>

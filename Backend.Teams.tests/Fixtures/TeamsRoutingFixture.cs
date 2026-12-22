@@ -103,7 +103,7 @@ public sealed class TeamsRoutingFixture : IDisposable {
     /// <returns>The asynchronous sweep.</returns>
     public async Task ReconcileDeletedMessagesAsync() {
         using IServiceScope scope = Host.Services.CreateScope();
-        TeamsMessageService teams = scope.ServiceProvider.GetRequiredService<TeamsMessageService>();
+        ITeamsRetentionService teams = scope.ServiceProvider.GetRequiredService<ITeamsRetentionService>();
         long cursor = await teams.ReconcileDeletedMessagesAsync(0);
         for (int steps = 1; cursor != 0; ++steps) {
             Assert.That(steps, Is.LessThan(100), "the sweep does not return to the start");
