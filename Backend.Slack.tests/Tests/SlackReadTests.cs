@@ -73,6 +73,7 @@ public sealed class SlackReadTests {
 
         HttpResponseMessage own = await fixture.GetAsync(address, recipient);
         HttpResponseMessage foreign = await fixture.GetAsync(address, other);
+        HttpResponseMessage threaded = await fixture.GetAsync(ListOf([ids[0]]), recipient);
 
         Assert.That(own.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Dictionary<string, object> page = Json.Read<Dictionary<string, object>>(await own.Content.ReadAsStringAsync());
@@ -84,6 +85,10 @@ public sealed class SlackReadTests {
         Assert.That(new[] { slack["kind"], slack["replyable"], slack["conversationId"], slack["senderId"], slack["senderWorkspaceId"] },
             Is.EqualTo(new object[] { "message", true, SlackFixture.Channel, SlackFixture.Member, SlackFixture.OwnTeam }));
         Assert.That((object[])Json.Read<Dictionary<string, object>>(await foreign.Content.ReadAsStringAsync())["result"], Is.Empty);
+        Dictionary<string, object> first = (Dictionary<string, object>)((object[])Json
+            .Read<Dictionary<string, object>>(await threaded.Content.ReadAsStringAsync())["result"]).Single();
+        Assert.That(((Dictionary<string, object>)first["slack"])["threadTs"], Is.EqualTo("1699999999.000001"));
+        Assert.That(slack.GetValueOrDefault("threadTs"), Is.Null);
     }
 
     [Test, Parallelizable]

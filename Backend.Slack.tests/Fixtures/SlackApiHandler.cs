@@ -9,6 +9,14 @@ namespace Backend.tests.Fixtures;
 public sealed class SlackApiHandler : HttpMessageHandler {
     readonly ConcurrentQueue<(string Method, string Query, string Authorization)> calls = new();
 
+    readonly ConcurrentQueue<string> posts = new();
+
+    /// <summary>The timestamp <c>chat.postMessage</c> confirms.</summary>
+    public const string PostedTs = "1700000100.000001";
+
+    /// <summary>The bodies of the posted messages in the order they arrived.</summary>
+    public string[] Posts => posts.ToArray();
+
     /// <summary>The calls in the order they arrived.</summary>
     public (string Method, string Query, string Authorization)[] Calls => calls.ToArray();
 
@@ -39,6 +47,8 @@ public sealed class SlackApiHandler : HttpMessageHandler {
         string method = request.RequestUri!.AbsolutePath.Split('/')[^1];
         string query = request.RequestUri.Query.TrimStart('?');
         calls.Enqueue((method, query, request.Headers.Authorization?.ToString() ?? ""));
+        if (method == "chat.postMessage")
+            posts.Enqueue(await request.Content!.ReadAsStringAsync(cancellationToken));
         if (Overrides.TryGetValue(method, out Func<CancellationToken, Task<HttpResponseMessage>>? replaced))
             return await replaced(cancellationToken);
         string argument = query.Split('=')[^1];
@@ -46,6 +56,7 @@ public sealed class SlackApiHandler : HttpMessageHandler {
             "auth.test" => Answer(new Dictionary<string, object> { ["ok"] = true, ["team_id"] = SlackFixture.OwnTeam, ["user_id"] = SlackFixture.BotUser }),
             "users.info" => Found("user", Users, argument, "user_not_found"),
             "conversations.info" => Found("channel", Channels, argument, "channel_not_found"),
+            "chat.postMessage" => Answer(new Dictionary<string, object> { ["ok"] = true, ["ts"] = PostedTs }),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound)
         };
     }

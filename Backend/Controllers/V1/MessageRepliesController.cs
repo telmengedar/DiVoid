@@ -44,6 +44,7 @@ public sealed class MessageRepliesController(IEnumerable<IMessageReplyChannel> c
     [ProducesResponseType(409, Type = typeof(ErrorResponse))]
     [ProducesResponseType(413, Type = typeof(ErrorResponse))]
     [ProducesResponseType(415, Type = typeof(ProblemDetails))]
+    [ProducesResponseType(429, Type = typeof(ErrorResponse))]
     [ProducesResponseType(500, Type = typeof(ErrorResponse))]
     [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public async Task<MessageReplyDetails> Create(long messageId, [FromBody] MessageReplyRequest reply, CancellationToken cancellationToken) {
