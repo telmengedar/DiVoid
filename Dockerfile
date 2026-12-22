@@ -37,11 +37,13 @@ COPY Backend/Backend.csproj Backend/
 COPY Backend.Embeddings.Local/Backend.Embeddings.Local.csproj Backend.Embeddings.Local/
 COPY Backend.Embeddings.PostgresFunction/Backend.Embeddings.PostgresFunction.csproj Backend.Embeddings.PostgresFunction/
 COPY Backend.Teams/Backend.Teams.csproj Backend.Teams/
+COPY Backend.Slack/Backend.Slack.csproj Backend.Slack/
 COPY Backend.Host/Backend.Host.csproj Backend.Host/
 COPY Backend.tests/Backend.tests.csproj Backend.tests/
 COPY Backend.Teams.tests/Backend.Teams.tests.csproj Backend.Teams.tests/
 COPY Backend.Embeddings.PostgresFunction.tests/Backend.Embeddings.PostgresFunction.tests.csproj Backend.Embeddings.PostgresFunction.tests/
 COPY Backend.Embeddings.Local.tests/Backend.Embeddings.Local.tests.csproj Backend.Embeddings.Local.tests/
+COPY Backend.Slack.tests/Backend.Slack.tests.csproj Backend.Slack.tests/
 
 # Restore all dependencies from nuget.org (default SDK config)
 RUN dotnet restore DiVoid.sln
@@ -51,11 +53,13 @@ COPY Backend/ Backend/
 COPY Backend.Embeddings.Local/ Backend.Embeddings.Local/
 COPY Backend.Embeddings.PostgresFunction/ Backend.Embeddings.PostgresFunction/
 COPY Backend.Teams/ Backend.Teams/
+COPY Backend.Slack/ Backend.Slack/
 COPY Backend.Host/ Backend.Host/
 COPY Backend.tests/ Backend.tests/
 COPY Backend.Teams.tests/ Backend.Teams.tests/
 COPY Backend.Embeddings.PostgresFunction.tests/ Backend.Embeddings.PostgresFunction.tests/
 COPY Backend.Embeddings.Local.tests/ Backend.Embeddings.Local.tests/
+COPY Backend.Slack.tests/ Backend.Slack.tests/
 
 # Compile Release
 RUN dotnet build DiVoid.sln -c Release --no-restore
@@ -77,6 +81,15 @@ RUN dotnet test Backend.tests/Backend.tests.csproj \
         -- RunConfiguration.TreatNoTestsAsError=true
 
 RUN dotnet test Backend.Teams.tests/Backend.Teams.tests.csproj \
+        -c Release \
+        --no-build \
+        --filter TestCategory=Unit \
+        --logger "console;verbosity=normal" \
+        --blame-hang \
+        --blame-hang-timeout 2min \
+        -- RunConfiguration.TreatNoTestsAsError=true
+
+RUN dotnet test Backend.Slack.tests/Backend.Slack.tests.csproj \
         -c Release \
         --no-build \
         --filter TestCategory=Unit \

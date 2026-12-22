@@ -1,0 +1,46 @@
+using System.Net.Http.Headers;
+using Backend.Models.Slack;
+using Pooshit.Http;
+using Pooshit.Http.Paths;
+using Pooshit.Json;
+
+namespace Backend.Services.Slack;
+
+/// <inheritdoc />
+public sealed class SlackWebApi : ISlackWebApi {
+    /// <summary>The name of the HTTP client of the Web API.</summary>
+    public const string ClientName = "SlackApi";
+    const string Host = "https://slack.com/api";
+    readonly IHttpService http;
+    readonly SlackOptions options;
+    readonly ILogger<SlackWebApi> logger;
+
+    /// <summary>Creates the Web API client.</summary>
+    /// <param name="http">The transport without redirects.</param>
+    /// <param name="options">The app credentials.</param>
+    /// <param name="logger">The failure logger.</param>
+    public SlackWebApi([FromKeyedServices(ClientName)] IHttpService http, SlackOptions options, ILogger<SlackWebApi> logger) {
+        this.http = http;
+        this.options = options;
+        this.logger = logger;
+    }
+
+    /// <inheritdoc />
+    public async Task<T> GetAsync<T>(string method, QueryParameters parameters, CancellationToken budget) where T : SlackResponse {
+        try {
+            using HttpRequestMessage request = new(HttpMethod.Get, Rest.PathQuery(parameters, Host, method));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.BotToken);
+            using HttpResponseMessage response = await http.Send<HttpResponseMessage>(request, new HttpOptions { FollowRedirects = false }).WaitAsync(budget);
+            if (response.IsSuccessStatusCode) {
+                T answer = Json.Read<T>(await response.Content.ReadAsStringAsync(budget));
+                if (answer is { Ok: false })
+                    logger.LogWarning("event=slack.api.refused method={Method} error={Error}", method, answer.Error);
+                return answer;
+            }
+            logger.LogWarning("event=slack.api.failed method={Method} status={Status}", method, (int)response.StatusCode);
+        } catch (Exception exception) {
+            logger.LogWarning("event=slack.api.failed method={Method} exception={Exception}", method, exception.GetType().Name);
+        }
+        return null;
+    }
+}

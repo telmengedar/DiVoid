@@ -149,6 +149,7 @@ async def test_inbox_requests_body_and_transport_for_external_reply(server):
             "result": [{"id": 7, "body": 'Card answer: {"answer":"Ja"}'}], "total": 1, "continue": None,
         })
     )
+    respx.get("http://divoid.test/slack/inbox-messages").mock(return_value=httpx.Response(404))
     records = respx.get("http://divoid.test/teams/inbox-messages").mock(
         return_value=httpx.Response(200, json={"result": [{"messageId": 7, "teams": teams}], "total": 1})
     )
@@ -238,7 +239,7 @@ async def test_production_schema_keeps_reply_selectors_and_adds_teams_readers():
     from divoid_mcp.server import _create_server
     production = _create_server(DivoidConfig(base_url="http://divoid.test", api_key="dummy", source="env"))
     tools = await production.list_tools()
-    assert len(tools) == 34
+    assert len(tools) == 35
     assert {"divoid_teams_targets", "divoid_teams_people"} <= {tool.name for tool in tools}
     replies = {tool.name: tool for tool in tools if "reply" in tool.name}
     assert set(replies) == {"divoid_reply_message", "divoid_get_message_reply"}
@@ -265,6 +266,7 @@ async def test_inbox_preserves_external_label_separately_from_quoted_body(server
     route = respx.get("http://divoid.test/messages").mock(
         return_value=httpx.Response(200, json={"result": [dict(core)], "total": 1, "continue": None})
     )
+    respx.get("http://divoid.test/slack/inbox-messages").mock(return_value=httpx.Response(404))
     records = respx.get("http://divoid.test/teams/inbox-messages").mock(
         return_value=httpx.Response(200, json={"result": [{"messageId": 7, **metadata}], "total": 1})
     )

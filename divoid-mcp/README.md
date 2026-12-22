@@ -16,7 +16,7 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 
 (Windows: `%USERPROFILE%\.divoid-mcp\venv`, `\Scripts\python.exe`, `\Scripts\divoid-mcp.exe`.) Registering the console script by absolute path, rather than `python -m divoid_mcp`, is deliberate — see `docs/install.md` Step 1 for why.
 
-## Tools (34)
+## Tools (35)
 
 | Tool | What it does |
 |---|---|
@@ -54,6 +54,7 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 | `divoid_teams_get_activity` | Read the original recipient's retained safe, untrusted activity content and native attachment index |
 | `divoid_teams_get_attachment` | Read one original zero-based attachment descriptor and explicit byte availability |
 | `divoid_teams_download_attachment` | Stream one completed retained attachment to a contained atomic local destination |
+| `divoid_slack_get_activity` | Read the original recipient's retained, untrusted content of one Slack message |
 
 ## Recipient inbox events (0.23.0)
 
@@ -62,7 +63,7 @@ divoid-mcp --inbox-events
 ```
 
 This separate package mode uses the existing credential configuration and opens one authenticated
-`GET /api/v1/messagechanges`. Default MCP operation remains JSON-RPC with the same 34 tools and
+`GET /api/v1/messagechanges`. Default MCP operation remains JSON-RPC with the same 35 tools and
 resources. The child does not list, process or delete messages, reconnect, or fall back to polling.
 It flushes only fixed NDJSON records: a backend-confirmed `ready` with version 1, coverage
 `postgres-database`, `replay=false`, `resyncRequired=true`, then `{"event":"invalidate"}` hints.
