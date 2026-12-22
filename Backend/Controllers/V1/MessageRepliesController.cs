@@ -42,6 +42,8 @@ public sealed class MessageRepliesController(IEnumerable<IMessageReplyChannel> c
     [ProducesResponseType(403, Type = typeof(ErrorResponse))]
     [ProducesResponseType(404, Type = typeof(ErrorResponse))]
     [ProducesResponseType(409, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(413, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(415, Type = typeof(ErrorResponse))]
     [ProducesResponseType(500, Type = typeof(ErrorResponse))]
     [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public async Task<MessageReplyDetails> Create(long messageId, [FromBody] MessageReplyRequest reply, CancellationToken cancellationToken) {
@@ -58,6 +60,14 @@ public sealed class MessageRepliesController(IEnumerable<IMessageReplyChannel> c
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>The safe stage receipt without native effects.</returns>
     [HttpPut("{replyId:guid}/file"), Authorize(Policy = "write"), StreamingMultipart, RequestSizeLimit(FileStageEnvelope.MaxRequestBytes)]
+    [ProducesResponseType(200, Type = typeof(MessageFileDescriptor))]
+    [ProducesResponseType(400, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(401, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(403, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(404, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(409, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(413, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(500, Type = typeof(ErrorResponse))]
     public async Task<MessageFileDescriptor> Stage(long messageId, Guid replyId, CancellationToken cancellationToken) {
         long caller = User.GetDivoidUserId();
         if (replyId == Guid.Empty)

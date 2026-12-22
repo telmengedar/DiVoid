@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
+using Backend.Models.Users;
 using Backend.Services.Teams;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
@@ -376,6 +377,20 @@ public sealed class TeamsFileSendTests {
         Assert.That(await Service(fixture).ProcessFileTransferAsync(default), Is.False);
         Assert.That(provider.Requests, Is.Empty); Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
         Assert.That(await db.Entities.Load<TeamsFileChunk>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
+    }
+
+    /// <summary>An allowed sender without write permission cannot stage a free-send file.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task Stage_AllowedSenderWithoutWritePermission_Returns403() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        await Ok(await Stage(fixture, Guid.NewGuid()));
+        string read = Json.WriteString(new[] { "read" });
+        await db.Entities.Update<User>().Set(user => user.Permissions == read).Where(user => user.Id == db.RecipientId).ExecuteAsync();
+
+        using HttpResponseMessage denied = await Stage(fixture, Guid.NewGuid());
+
+        Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden), await denied.Content.ReadAsStringAsync());
     }
 
     /// <summary>Only verified bytes publish; changed metadata, bytes, multipart count and UUID formats are rejected.</summary>

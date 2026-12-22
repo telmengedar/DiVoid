@@ -114,7 +114,7 @@ public sealed class TeamsReplyWireTests {
         await Put(fixture, message, First, Body(Descriptor())),
         await Put(fixture, message, First, Form("{")),
         await Put(fixture, message, First, Form(Descriptor("..\\\\x"))),
-        await Exchange(fixture, HttpMethod.Put, Rest.Path("api/messages", message, "replies", First, "file") + "?x=1", Form(Descriptor())),
+        await Exchange(fixture, HttpMethod.Put, Rest.PathQuery(new QueryParameters("x", "1"), "api/messages", message, "replies", First, "file"), Form(Descriptor())),
         $"sent {fixture.Host.Connector.Bodies.Count}"
     ];
 
@@ -246,5 +246,30 @@ public sealed class TeamsReplyWireTests {
         Assert.That(repeated, Is.EqualTo($$"""200 {"replyId":"{{First}}","messageId":1,"transport":"teams","state":"sent"{{file}},"outboundActivityId":"stored-activity"}"""));
         Assert.That(changed, Does.StartWith("409 "));
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
+    }
+
+    /// <summary>Every state number an earlier release stored keeps its receipt and retry rule.</summary>
+    /// <param name="stored">The stored state number.</param>
+    /// <param name="state">The receipt state it stands for.</param>
+    /// <param name="retry">The status of a retry with the same payload.</param>
+    /// <param name="sends">The sends the retry causes.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase(0, "pending", 409, 0), TestCase(1, "sending", 409, 0), TestCase(2, "sent", 200, 0),
+     TestCase(3, "failed", 200, 1), TestCase(4, "unknown", 409, 0), Parallelizable]
+    public async Task PostReply_StateStoredBeforeMove_KeepsMeaning(int stored, string state, int retry, int sends) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database);
+        long message = await Seed(fixture);
+        database.Entities.DBClient.NonQuery("INSERT INTO teamsmessagereply (messageid, replyid, bodyhash, state, attemptstartedat) " +
+            $"VALUES ({message}, '{First}', 'CF0E618D5F7DC9C2D552AC90F365EA009C0F969CA192FAE11910047CCF453D8F', {stored}, 4102444800)");
+
+        string receipt = await Get(fixture, message, First);
+        string repeated = await Post(fixture, message, $$"""{"replyId":"{{First}}","body":"answer"}""");
+
+        Assert.Multiple(() => {
+            Assert.That(receipt, Does.StartWith("200 ").And.Contain($"\"state\":\"{state}\""));
+            Assert.That(repeated, Does.StartWith($"{retry} "));
+            Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(sends));
+        });
     }
 }
