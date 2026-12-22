@@ -90,6 +90,7 @@ public class Startup
         services.AddTransient<IErrorHandler, AuthenticationFailedExceptionHandler>();
         services.AddTransient<IErrorHandler, NodeChangeExceptionHandler>();
         services.AddTransient<IErrorHandler, AuthorizationFailedExceptionHandler>();
+        services.AddTransient<IErrorHandler, MessageReplyExceptionHandler>();
         services.AddLogging(options =>
         {
             options.ClearProviders();

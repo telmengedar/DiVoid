@@ -51,7 +51,7 @@ public sealed class TeamsAuthorityTests {
 
         Assert.That(await IsDisabled(database, database.RecipientId), Is.True);
         Assert.That(fixture.Host.Connector.Methods, Is.Empty);
-        Assert.That((await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync()).ReplyState, Is.EqualTo(TeamsReplyState.Pending));
+        Assert.That((await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync()).ReplyState, Is.EqualTo(DeliveryState.Pending));
     }
 
     /// <summary>Pins that retained event content is withheld once its recipient's account is disabled, even after the request was authorized.</summary>

@@ -50,7 +50,7 @@ public sealed class TeamsApprovalRequest {
 
     /// <summary>The state snapshot.</summary>
     [DefaultValue(0)]
-    public TeamsReplyState State { get; set; }
+    public DeliveryState State { get; set; }
 
     /// <summary>The attempt started at snapshot.</summary>
     public long? AttemptStartedAt { get; set; }

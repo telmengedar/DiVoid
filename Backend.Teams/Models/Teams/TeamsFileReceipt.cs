@@ -1,7 +1,9 @@
+using Backend.Models.Messages;
+
 namespace Backend.Models.Teams;
 
 /// <summary>The safe file-transfer stage, distinct from final Connector acceptance.</summary>
-public sealed class TeamsFileReceipt : TeamsFileDescriptor {
+public sealed class TeamsFileReceipt : MessageFileDescriptor {
     /// <summary>The durable file stage.</summary>
     public string Stage { get; set; }
 

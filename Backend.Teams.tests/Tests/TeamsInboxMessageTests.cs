@@ -48,7 +48,7 @@ public class TeamsInboxMessageTests {
             origin => origin.RecipientId, origin => origin.ServiceUrl, origin => origin.ConversationId, origin => origin.ActivityId,
             origin => origin.BotId, origin => origin.SenderId, origin => origin.ReplyState)
         .Values(messageId, messageId.ToString("X64"), TeamsWebhookFixture.ClientId, TeamsWebhookFixture.TenantId, database.RecipientId,
-            TeamsWebhookFixture.ServiceUrl, "seeded-conversation", "seeded-activity-" + messageId, "bot", "sender", TeamsReplyState.Pending).ExecuteAsync();
+            TeamsWebhookFixture.ServiceUrl, "seeded-conversation", "seeded-activity-" + messageId, "bot", "sender", DeliveryState.Pending).ExecuteAsync();
 
     static Task SeedRecord(TeamsRoutingDatabase database, long messageId) => database.Entities.Insert<TeamsInboxMessage>()
         .Columns(row => row.MessageId, row => row.RecipientId).Values(messageId, database.RecipientId).ExecuteAsync();

@@ -62,7 +62,7 @@ public interface ITeamsSendService {
     /// <param name="started">The attempt start.</param>
     /// <param name="transaction">The stage transaction.</param>
     /// <returns>The changed rows.</returns>
-    Task<long> SetFileOutcomeAsync(TeamsFileTransfer file, TeamsReplyState state, string activityId, long? started, Transaction transaction);
+    Task<long> SetFileOutcomeAsync(TeamsFileTransfer file, DeliveryState state, string activityId, long? started, Transaction transaction);
 
     /// <summary>Writes the outcome of the send an approval claimed.</summary>
     /// <param name="send">The claimed send.</param>
@@ -72,5 +72,5 @@ public interface ITeamsSendService {
     /// <param name="code">The native error code.</param>
     /// <param name="transaction">The outcome transaction.</param>
     /// <returns>The changed rows.</returns>
-    Task<long> SetApprovalOutcomeAsync(TeamsSend send, TeamsReplyState state, string activityId, int? status, string code, Transaction transaction);
+    Task<long> SetApprovalOutcomeAsync(TeamsSend send, DeliveryState state, string activityId, int? status, string code, Transaction transaction);
 }

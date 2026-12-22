@@ -1,3 +1,5 @@
+using Backend.Models.Messages;
+
 namespace Backend.Models.Teams;
 
 /// <summary>A public Teams free-send payload.</summary>
@@ -15,7 +17,7 @@ public sealed class TeamsSendRequest {
     public string Format { get; set; }
 
     /// <summary>The exact previously staged file descriptor for format=file.</summary>
-    public TeamsFileDescriptor File { get; set; }
+    public MessageFileDescriptor File { get; set; }
 
     /// <summary>The exact markdown body.</summary>
     public string Text { get; set; }
@@ -24,5 +26,5 @@ public sealed class TeamsSendRequest {
     public Dictionary<string, object> Card { get; set; }
 
     /// <summary>The supplied native mention identities.</summary>
-    public TeamsSendMention[] Mentions { get; set; }
+    public MessageMention[] Mentions { get; set; }
 }

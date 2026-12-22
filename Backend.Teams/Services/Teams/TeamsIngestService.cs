@@ -104,7 +104,7 @@ public sealed class TeamsIngestService : ITeamsIngestService {
                         origin => origin.SenderId, origin => origin.ReplyState)
                     .Values(messageId, dedup, options.BotAppId, tenantId, recipientId,
                         activity.ServiceUrl.OriginalString, activity.Conversation.Id, activity.Id,
-                        activity.Recipient.Id, activity.From.Id, TeamsReplyState.Pending).ExecuteAsync(transaction);
+                        activity.Recipient.Id, activity.From.Id, DeliveryState.Pending).ExecuteAsync(transaction);
                 if (rawActivity != null)
                     await SaveActivity(messageId, ActivityKey(activity, rawActivity), recipientId, tenantId, activity.Type, rawActivity, true, 200, transaction, activity);
             }

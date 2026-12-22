@@ -50,6 +50,12 @@ public interface ITeamsReplyService {
     /// <returns>The qualified origin.</returns>
     Task<TeamsMessageOrigin> AuthorizedOrigin(long callerId, long messageId, Transaction transaction = null);
 
+    /// <summary>Tells whether the caller may still answer a Teams origin of this message.</summary>
+    /// <param name="callerId">The authenticated DiVoid user.</param>
+    /// <param name="messageId">The original inbox identifier.</param>
+    /// <returns>Whether <see cref="AuthorizedOrigin"/> succeeds.</returns>
+    Task<bool> HoldsOriginAsync(long callerId, long messageId);
+
     /// <summary>Claims a logical reply whose native send is still pending.</summary>
     /// <param name="messageId">The original inbox identifier.</param>
     /// <param name="replyId">The logical-reply key.</param>
@@ -66,5 +72,5 @@ public interface ITeamsReplyService {
     /// <param name="started">The attempt start.</param>
     /// <param name="transaction">The stage transaction.</param>
     /// <returns>The changed rows.</returns>
-    Task<long> SetFileOutcomeAsync(TeamsFileTransfer file, TeamsReplyState state, string activityId, string errorCode, long? started, Transaction transaction);
+    Task<long> SetFileOutcomeAsync(TeamsFileTransfer file, DeliveryState state, string activityId, string errorCode, long? started, Transaction transaction);
 }

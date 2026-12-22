@@ -1,11 +1,11 @@
 using Microsoft.AspNetCore.WebUtilities;
 
-namespace Backend.Services.Teams;
+namespace Backend.Services.ReplyChannels;
 
 /// <summary>Validates the end of the multipart envelope before file EOF can publish bytes.</summary>
 /// <param name="body">The exact binary part.</param>
 /// <param name="reader">The bounded multipart envelope reader.</param>
-internal sealed class TeamsMultipartFileStream(Stream body, MultipartReader reader) : Stream {
+sealed class MultipartFileStream(Stream body, MultipartReader reader) : Stream {
     bool ended;
 
     /// <inheritdoc />

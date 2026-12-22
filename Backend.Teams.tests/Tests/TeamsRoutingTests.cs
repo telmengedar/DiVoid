@@ -40,7 +40,7 @@ public class TeamsRoutingTests {
         Assert.That(fixture.Host.Connector.Methods.ToArray(), Is.EqualTo(new[] { HttpMethod.Get }));
         Assert.That(result.Completed, Is.False);
         Assert.That(result.Reason, Is.EqualTo("cancelled"));
-        Assert.That((await database.Entities.Load<TeamsMessageOrigin>().Where(origin => origin.MessageId == id).ExecuteEntityAsync()).ReplyState, Is.EqualTo(TeamsReplyState.Pending));
+        Assert.That((await database.Entities.Load<TeamsMessageOrigin>().Where(origin => origin.MessageId == id).ExecuteEntityAsync()).ReplyState, Is.EqualTo(DeliveryState.Pending));
     }
 
     /// <summary>Checks explicit native reads preserve retained references and every reply state.</summary>
@@ -51,9 +51,9 @@ public class TeamsRoutingTests {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         long id = await Receive(fixture);
-        TeamsReplyState state = scenario switch {
-            "failed" => TeamsReplyState.Failed, "unknown" => TeamsReplyState.Unknown,
-            "sending" => TeamsReplyState.Sending, "sent" => TeamsReplyState.Sent, _ => TeamsReplyState.Pending
+        DeliveryState state = scenario switch {
+            "failed" => DeliveryState.Failed, "unknown" => DeliveryState.Unknown,
+            "sending" => DeliveryState.Sending, "sent" => DeliveryState.Sent, _ => DeliveryState.Pending
         };
         await database.Entities.Update<TeamsMessageOrigin>().Set(origin => origin.ReplyState == state,
             origin => origin.ReplyBodyHash == "retained-private-hash", origin => origin.ErrorCategory == "retained-category",
@@ -538,7 +538,7 @@ public class TeamsRoutingTests {
         using TeamsRoutingFixture fixture = new(database);
         long id = await Receive(fixture);
         long? started = DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds();
-        TeamsReplyState sending = TeamsReplyState.Sending;
+        DeliveryState sending = DeliveryState.Sending;
         await database.Entities.Update<TeamsMessageOrigin>()
             .Set(origin => origin.ReplyState == sending, origin => origin.ReplyAttemptStartedAt == started)
             .Where(origin => origin.MessageId == id).ExecuteAsync();
@@ -720,7 +720,7 @@ public class TeamsRoutingTests {
         Assert.That(logged.Exception!.InnerException, Is.TypeOf<Microsoft.Data.Sqlite.SqliteException>());
         Assert.That(logged.Exception!.StackTrace, Does.Contain(nameof(TeamsOutbound)));
         TeamsMessageOrigin origin = await database.Entities.Load<TeamsMessageOrigin>().Where(value => value.MessageId == id).ExecuteEntityAsync();
-        Assert.That(origin.ReplyState, Is.EqualTo(TeamsReplyState.Sending));
+        Assert.That(origin.ReplyState, Is.EqualTo(DeliveryState.Sending));
         Assert.That(origin.OutboundActivityId, Is.Null);
         long? expiredAttempt = DateTimeOffset.UtcNow.AddSeconds(-20).ToUnixTimeSeconds();
         await database.Entities.Update<TeamsMessageOrigin>().Set(value => value.ReplyAttemptStartedAt == expiredAttempt).Where(value => value.MessageId == id).ExecuteAsync();
@@ -747,7 +747,7 @@ public class TeamsRoutingTests {
                     origin => origin.BotId, origin => origin.SenderId, origin => origin.ReplyState)
                 .Values(1000L + index, index.ToString("X64"), expired, TeamsWebhookFixture.ClientId,
                     TeamsWebhookFixture.TenantId, database.RecipientId, TeamsWebhookFixture.ServiceUrl,
-                    "expired-conversation", "expired-activity", "bot", "sender", TeamsReplyState.Pending).ExecuteAsync();
+                    "expired-conversation", "expired-activity", "bot", "sender", DeliveryState.Pending).ExecuteAsync();
 
         using HttpResponseMessage expiredStatus = await fixture.Status(1064);
 
