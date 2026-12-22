@@ -837,6 +837,16 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         return rows;
     }
 
+    void EnsureSemanticSearchAvailable()
+    {
+        if (!embeddingCapability.IsEnabled)
+            throw new SemanticSearchUnavailableException(
+                "Semantic search requires Postgres; this deployment does not support the embedding function.");
+        if (embeddingCapability.Producer == null)
+            throw new SemanticSearchUnavailableException(
+                "Semantic search is unavailable: no embedding producer is active on this deployment.");
+    }
+
     async Task<ISqlToken[]> QueryVectorsOf(NodeFilter filter, CancellationToken ct)
     {
         string[] queries = filter.GetEffectiveQueries();
@@ -861,10 +871,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (!isSemantic && filter.MinSimilarity.HasValue)
             throw new SemanticSearchUnavailableException("minSimilarity requires query or queries");
 
-        // guard: semantic search requires Postgres (the embedding() function)
-        if (isSemantic && !embeddingCapability.IsEnabled)
-            throw new SemanticSearchUnavailableException(
-                "Semantic search requires Postgres; this deployment does not support the embedding function.");
+        if (isSemantic)
+            EnsureSemanticSearchAvailable();
 
         if (filter.Fields != null
             && filter.Fields.Contains("similarity", StringComparer.OrdinalIgnoreCase)
@@ -947,10 +955,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (!isSemantic && filter.MinSimilarity.HasValue)
             throw new SemanticSearchUnavailableException("minSimilarity requires query or queries");
 
-        // guard: semantic search requires Postgres (the embedding() function)
-        if (isSemantic && !embeddingCapability.IsEnabled)
-            throw new SemanticSearchUnavailableException(
-                "Semantic search requires Postgres; this deployment does not support the embedding function.");
+        if (isSemantic)
+            EnsureSemanticSearchAvailable();
 
         if (string.Equals(filter.Sort, "content", StringComparison.OrdinalIgnoreCase))
             throw new NotSupportedException("sort=content is not supported");

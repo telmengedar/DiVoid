@@ -33,7 +33,7 @@ public class LocalModelLatencyTests {
     [NonParallelizable]
     [Explicit("LocalModel lane - requires DIVOID_EMBEDDING_MODEL_DIR and POSTGRES_CONNECTION; runs on the gangolf Docker daemon only.")]
     [Category("LocalModel")]
-    [Description("Reports p50 and p95 per window length and the wall time of a write of the maximum number of windows; the numbers are measured, not asserted.")]
+    [Description("Runs alone because parallel tests would distort the timings; reports p50 and p95 per window length and the wall time of a write of the maximum number of windows, measured and not asserted.")]
     public async Task Embed_WindowLengths_ReportsLatency() {
         await using ServiceProvider provider = await LocalModelEnvironment.PreparedProvider();
         ILocalEmbeddingModel model = provider.GetRequiredService<ILocalEmbeddingModel>();

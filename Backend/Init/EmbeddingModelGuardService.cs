@@ -13,6 +13,11 @@ public class EmbeddingModelGuardService(IEmbeddingModelGuard guard, IEmbeddingCa
             return;
 
         IEmbeddingProducer producer = embeddingCapability.Producer;
+        if (producer == null) {
+            logger.LogWarning("event=embedding.producer model=none semantic search is off: no embedding producer is active");
+            return;
+        }
+
         logger.LogInformation("event=embedding.producer model={Model}", producer.Model);
         await guard.EnsureAsync(producer.Model);
         await producer.PrepareAsync(cancellationToken);

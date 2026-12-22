@@ -35,6 +35,7 @@ A failing test or an empty unit selection fails the build. Run the same selectio
 dotnet test Backend.tests/Backend.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Teams.tests/Backend.Teams.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Embeddings.PostgresFunction.tests/Backend.Embeddings.PostgresFunction.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
+dotnet test Backend.Embeddings.Local.tests/Backend.Embeddings.Local.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 ```
 
 Run affected integration tests manually before review, including HTTP/Startup and SQLite coverage;
@@ -68,6 +69,8 @@ On start DiVoid enables the `vector` extension in the database. If the database 
 ### Embeddings
 
 Semantic search needs an embedding for every node. With PostgreSQL, DiVoid computes them itself with [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) (Apache-2.0), in the same process, and needs no embedding provider and no setting.
+
+Embedding producers are modules. The Docker image ships two of them, `Local` and `PostgresFunction`, and the `Embedding__Producer` setting below selects one. The core holds the search contract and the vector column, and runs on its own without a producer: a `Backend` build without producer modules serves structural queries only. On PostgreSQL without an active producer, a semantic query (`query`, `queries`) is refused with a 400 `badparameter`, a write which would have embedded a node clears the node's stored vector instead, `backfill-embeddings` exits with 1 and names the cause, and the service logs on start that semantic search is off.
 
 A node created with `"skipEmbedding": true` (or patched with `replace /skipEmbedding`) is never embedded, so writing it does not pay the embedding cost and it never appears in semantic search results. It is still found by path queries and by plain filter listings. Patching the flag to `false` embeds the node within that request.
 
@@ -104,6 +107,12 @@ To switch a database to another producer:
    ```
 3. Start DiVoid with the new `Embedding__Producer`.
 4. Run `dotnet Backend.Host.dll backfill-embeddings` to embed every node again. Until it is done, search only finds nodes which were embedded already.
+
+`backfill-embeddings` has to run through the image's entry (`Backend.Host.dll`), which carries the producer modules. The core's own entry (`Backend.dll`) carries none, so on PostgreSQL the verb fails there; on SQLite it does nothing and exits with 0.
+
+#### After a period without a producer
+
+While no producer is active, every write clears the vector of the node it changes, so a vector never describes text the node no longer has, and the nodes written in that period have no vector at all. When a producer is active again, run `backfill-embeddings` through the image's entry to embed them.
 
 #### Similarity scores
 

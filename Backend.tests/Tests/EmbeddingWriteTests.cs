@@ -18,13 +18,15 @@ namespace Backend.tests.Tests;
 [TestFixture, Parallelizable]
 public class EmbeddingWriteTests
 {
-    static PreparedOperation Prepare(long nodeId, string? name, byte[]? content, string? contentType)
+    static PreparedOperation Prepare(long nodeId, string? name, byte[]? content, string? contentType, IEmbeddingProducer? producer)
     {
         Mock<IDBClient> client = new();
         client.SetupGet(c => c.DBInfo).Returns(new PostgreInfo());
 
-        return EmbeddingWrite.Build(new EntityManager(client.Object), nodeId, name!, content!, contentType!, EmbeddingProducers.Function).Prepare();
+        return EmbeddingWrite.Build(new EntityManager(client.Object), nodeId, name!, content!, contentType!, producer!).Prepare();
     }
+
+    static PreparedOperation Prepare(long nodeId, string? name, byte[]? content, string? contentType) => Prepare(nodeId, name, content, contentType, EmbeddingProducers.Function);
 
     static string Render(PreparedOperation prepared)
     {
@@ -46,6 +48,17 @@ public class EmbeddingWriteTests
     public void Build_NoSurface_SetsEmbeddingNullForNodeId()
     {
         string sql = Render(Prepare(42, "  ", null, null));
+
+        Assert.That(sql, Does.Match(@"^UPDATE node SET ""embedding"" = NULL WHERE .*""id"" = 42$"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    [Description("An embeddable input is written as NULL when no producer is active, so a vector the write made stale does not survive.")]
+    public void Build_EmbeddableInputWithoutProducer_SetsEmbeddingNullForNodeId()
+    {
+        Assert.That(Render(Prepare(42, "name", Encoding.UTF8.GetBytes("body"), "text/markdown")), Does.Contain("embedding ("), "the input must be embeddable with a producer, otherwise the NULL below proves nothing");
+
+        string sql = Render(Prepare(42, "name", Encoding.UTF8.GetBytes("body"), "text/markdown", null));
 
         Assert.That(sql, Does.Match(@"^UPDATE node SET ""embedding"" = NULL WHERE .*""id"" = 42$"));
     }
