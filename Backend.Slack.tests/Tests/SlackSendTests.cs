@@ -56,7 +56,7 @@ public sealed class SlackSendTests {
             }));
     }
 
-    static Task<SlackFixture> WithClock(SlackDeadlineClock clock) =>SlackFixture.CreateAsync(configureServices: services => {
+    static Task<SlackFixture> WithClock(SlackDeadlineClock clock) => SlackFixture.CreateAsync(configureServices: services => {
         services.RemoveAll<TimeProvider>();
         services.AddSingleton<TimeProvider>(clock);
     });
@@ -110,6 +110,8 @@ public sealed class SlackSendTests {
     [TestCase("two-lists")]
     [TestCase("line-with-note")]
     [TestCase("line-with-mark")]
+    [TestCase("leading-zero")]
+    [TestCase("plus-sign")]
     [TestCase("other-user")]
     public async Task PostMessage_CallerNotAllowed_Returns403(string state) {
         using SlackFixture fixture = await SlackFixture.CreateAsync(allowSender: false);
@@ -135,6 +137,12 @@ public sealed class SlackSendTests {
                 break;
             case "line-with-mark":
                 content = "- " + content;
+                break;
+            case "leading-zero":
+                content = "0" + content;
+                break;
+            case "plus-sign":
+                content = "+" + content;
                 break;
             case "other-user":
                 content = "999999";
