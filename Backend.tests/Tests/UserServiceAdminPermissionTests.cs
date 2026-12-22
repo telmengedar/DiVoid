@@ -9,7 +9,7 @@ using Pooshit.Ocelot.Entities;
 
 namespace Backend.tests.Tests;
 
-/// <summary>Tests of <see cref="IUserService.HoldsAdminPermission"/>.</summary>
+/// <summary>Tests of the administrator permission queries of <see cref="IUserService"/>.</summary>
 [TestFixture, Parallelizable]
 public class UserServiceAdminPermissionTests {
     [Test, Parallelizable]
