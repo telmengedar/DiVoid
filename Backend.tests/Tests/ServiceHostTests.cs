@@ -1,4 +1,5 @@
 using System.Net;
+using Backend.Hosting;
 using Backend.tests.Fixtures;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,5 +44,21 @@ public class ServiceHostTests {
         Assert.That(await response.Content.ReadAsStringAsync(), Is.EqualTo("ran"));
         Assert.That(capture.Messages.Count(message => message.Contains("event=auth.failed") && message.Contains(SelfAuthenticatingModule.SelfAuthenticatingPath)), Is.Zero,
             "the default authentication step must not run for the marked endpoint");
+    }
+
+    /// <summary>Checks the start routine hands its modules to the CLI verb.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, NonParallelizable]
+    [Description("The start routine writes the process-wide exit code and the environment, so this test must not overlap other tests.")]
+    public async Task RunAsync_CliVerb_HandsModulesToDispatcher() {
+        RecordingModule module = new();
+
+        CliResult result = await CliInProcess.RunAsync(async () => {
+            await ServiceHost.RunAsync(["backfill-embeddings"], module);
+            return Environment.ExitCode;
+        });
+
+        Assert.That(result.StdErr, Does.Contain("event=cli.backfill-embeddings exitCode=0"), "the verb must have run, otherwise the module count proves nothing");
+        Assert.That(module.ServiceCalls, Is.EqualTo(1));
     }
 }

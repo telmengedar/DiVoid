@@ -219,18 +219,28 @@ public static class TeamsExtensions {
         }
         ITeamsSendService sends = context.RequestServices.GetRequiredService<ITeamsSendService>();
         await sends.AuthorizeSendAsync(context.User.GetDivoidUserId());
+        TeamsSendRequest request = ReadSendRequest(await ReadBody(context));
         try {
-            byte[] data = await ReadBody(context);
-            if (data == null)
-                throw new ArgumentException("Body exceeds the request limit.");
-            TeamsSendRequest request = Json.Read<TeamsSendRequest>(new UTF8Encoding(false, true).GetString(data));
             return Results.Ok(request?.Format == "file"
                 ? await context.RequestServices.GetRequiredService<ITeamsFileTransferService>().SendFileAsync(context.User.GetDivoidUserId(), request, context.RequestAborted)
                 : await sends.SendAsync(context.User.GetDivoidUserId(), request, context.RequestAborted));
         } catch (Exception exception) when (exception is JsonException or FormatException or ArgumentException) {
-            throw new Backend.Errors.Exceptions.MessageReplyException(System.Net.HttpStatusCode.BadRequest, "invalid-body", "The Teams send body is invalid.");
+            throw InvalidSendBody();
         }
     }
+
+    static TeamsSendRequest ReadSendRequest(byte[] data) {
+        if (data == null)
+            throw InvalidSendBody();
+        try {
+            return Json.Read<TeamsSendRequest>(new UTF8Encoding(false, true).GetString(data));
+        } catch (Exception) {
+            throw InvalidSendBody();
+        }
+    }
+
+    static Backend.Errors.Exceptions.MessageReplyException InvalidSendBody() =>
+        new(System.Net.HttpStatusCode.BadRequest, "invalid-body", "The Teams send body is invalid.");
 
     static async Task<byte[]> ReadBody(HttpContext context) {
         if (context.Request.ContentLength > MaximumBodyBytes)
