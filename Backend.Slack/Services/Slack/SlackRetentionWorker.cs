@@ -2,14 +2,15 @@ namespace Backend.Services.Slack;
 
 /// <summary>Runs the Slack retention in the background.</summary>
 /// <param name="scopes">The application service scopes.</param>
+/// <param name="clock">The source of the interval timer.</param>
 /// <param name="logger">The worker failure logger.</param>
-public sealed class SlackRetentionWorker(IServiceScopeFactory scopes, ILogger<SlackRetentionWorker> logger) : BackgroundService {
+public sealed class SlackRetentionWorker(IServiceScopeFactory scopes, TimeProvider clock, ILogger<SlackRetentionWorker> logger) : BackgroundService {
     static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         long cursor = 0;
-        using PeriodicTimer timer = new(Interval);
+        using PeriodicTimer timer = new(Interval, clock);
         do {
             try {
                 using IServiceScope scope = scopes.CreateScope();

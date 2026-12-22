@@ -1,8 +1,10 @@
 using System.Runtime.Serialization;
+using Pooshit.Reflection;
 
 namespace Backend.Models.Slack;
 
 /// <summary>The fields of a Slack user which DiVoid reads.</summary>
+[ReflectType]
 public sealed class SlackUser {
     /// <summary>The workspace of the user.</summary>
     [DataMember(Name = "team_id")]

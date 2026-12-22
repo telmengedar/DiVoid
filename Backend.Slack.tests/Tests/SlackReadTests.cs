@@ -64,10 +64,12 @@ public sealed class SlackReadTests {
         received["thread_ts"] = "1699999999.000001";
         await fixture.PostEventAsync(received);
         await fixture.PostEventAsync(fixture.Message());
+        await fixture.PostEventAsync(fixture.Message());
         long[] ids = (await fixture.RecordsAsync()).Select(record => record.MessageId).ToArray();
         string recipient = await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read");
         string other = await fixture.Database.AddApiKeyAsync(fixture.ListOwnerId, SlackFixture.Pepper, "read");
-        string address = ListOf(ids.Append(ids.Max() + 100)) + "&sort=messageid&descending=true&count=1";
+        string address = ListOf([ids[0], ids[1], ids[2] + 100], new QueryParameter("sort", "messageid"),
+            new QueryParameter("descending", "true"), new QueryParameter("count", "1"));
 
         HttpResponseMessage own = await fixture.GetAsync(address, recipient);
         HttpResponseMessage foreign = await fixture.GetAsync(address, other);
@@ -76,7 +78,7 @@ public sealed class SlackReadTests {
         Dictionary<string, object> page = Json.Read<Dictionary<string, object>>(await own.Content.ReadAsStringAsync());
         Assert.That(page["total"], Is.EqualTo(2));
         Dictionary<string, object> entry = (Dictionary<string, object>)((object[])page["result"]).Single();
-        Assert.That(entry["messageId"], Is.EqualTo(ids.Max()));
+        Assert.That(entry["messageId"], Is.EqualTo(ids[1]));
         Assert.That(entry["externalAuthorDisplayName"], Is.EqualTo("Ada Member"));
         Dictionary<string, object> slack = (Dictionary<string, object>)entry["slack"];
         Assert.That(new[] { slack["kind"], slack["replyable"], slack["conversationId"], slack["senderId"], slack["senderWorkspaceId"] },
@@ -99,6 +101,7 @@ public sealed class SlackReadTests {
 
     static string ActivityOf(long messageId) => Rest.Path(TestSetup.BaseUrl, "api/messages", messageId, "slack", "activity");
 
-    static string ListOf(IEnumerable<long> ids) =>
-        Rest.Path(TestSetup.BaseUrl, "api/slack/inbox-messages") + "?messageId=" + string.Join(",", ids);
+    static string ListOf(IEnumerable<long> ids, params QueryParameter[] further) =>
+        Rest.PathQuery(new QueryParameters([new QueryParameter("messageId", string.Join(",", ids)), .. further]),
+            TestSetup.BaseUrl, "api/slack/inbox-messages");
 }

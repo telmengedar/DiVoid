@@ -32,7 +32,8 @@ public sealed class SlackModuleTests {
 
         long tables = (long)(await database.EntityManager.DBClient.ScalarAsync(
             "SELECT COUNT(*) FROM sqlite_master WHERE name = 'slackinbound'"))!;
-        HttpResponseMessage list = await fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, "api/slack/inbox-messages") + "?messageId=1", key);
+        HttpResponseMessage list = await fixture.GetAsync(Rest.PathQuery(
+            new QueryParameters(new QueryParameter("messageId", "1")), TestSetup.BaseUrl, "api/slack/inbox-messages"), key);
         HttpResponseMessage activity = await fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, "api/messages", 1L, "slack", "activity"), key);
 
         string?[] routes = fixture.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()

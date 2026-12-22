@@ -22,12 +22,10 @@ public sealed class SlackDatabase : IDisposable {
     static readonly SemaphoreSlim postgresFixtures = new(1, 1);
     readonly string connectionString;
     readonly string? schema;
-    readonly string? sqlitePath;
 
-    SlackDatabase(string connectionString, string? schema, string? sqlitePath, IEntityManager entities) {
+    SlackDatabase(string connectionString, string? schema, IEntityManager entities) {
         this.connectionString = connectionString;
         this.schema = schema;
-        this.sqlitePath = sqlitePath;
         Entities = entities;
     }
 
@@ -40,7 +38,6 @@ public sealed class SlackDatabase : IDisposable {
     public static async Task<SlackDatabase> CreateAsync(bool postgres) {
         string connectionString;
         string? schema = null;
-        string? sqlitePath = null;
         IEntityManager entities;
         if (postgres) {
             string? supplied = Environment.GetEnvironmentVariable("POSTGRES_CONNECTION");
@@ -55,11 +52,12 @@ public sealed class SlackDatabase : IDisposable {
             connectionString = new NpgsqlConnectionStringBuilder(supplied) { SearchPath = schema, ApplicationName = schema }.ConnectionString;
             entities = new EntityManager(ClientFactory.Create(() => new NpgsqlConnection(connectionString), new PostgreInfo(), true));
         } else {
-            sqlitePath = Path.Combine(Path.GetTempPath(), "slack-" + Guid.NewGuid().ToString("N") + ".db3");
-            connectionString = new SqliteConnectionStringBuilder { DataSource = sqlitePath }.ConnectionString;
+            connectionString = new SqliteConnectionStringBuilder {
+                DataSource = TestRunDirectory.DatabasePath("slack-" + Guid.NewGuid().ToString("N"))
+            }.ConnectionString;
             entities = new EntityManager(ClientFactory.Create(() => new SqliteConnection(connectionString), new SQLiteInfo(), false, true));
         }
-        SlackDatabase database = new(connectionString, schema, sqlitePath, entities);
+        SlackDatabase database = new(connectionString, schema, entities);
         try {
             using Transaction? migration = postgres ? null : entities.Transaction();
             SchemaService schemas = new(entities.DBClient);
@@ -164,7 +162,6 @@ public sealed class SlackDatabase : IDisposable {
         } else {
             using SqliteConnection pool = new(connectionString);
             SqliteConnection.ClearPool(pool);
-            File.Delete(sqlitePath!);
         }
     }
 }

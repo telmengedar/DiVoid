@@ -73,7 +73,7 @@ public sealed class SlackIngestService : ISlackIngestService {
         using CancellationTokenSource budget = new(LookupBudget);
         SlackIdentityResponse own = await identity.GetAsync(budget.Token);
         if (own == null)
-            return false;
+            return Undetermined("auth.test");
         if (received.User == own.UserId)
             return Drop("not-human");
 
@@ -83,7 +83,7 @@ public sealed class SlackIngestService : ISlackIngestService {
             return Drop("sender-unknown");
         SlackUser sender = lookup is { Ok: true } ? lookup.User : null;
         if (sender?.TeamId == null || sender.IsBot == null)
-            return false;
+            return Undetermined("users.info");
         if (sender.IsBot == true || sender.IsWorkflowBot == true || sender.IsAgentforceBot == true || sender.Name == "slackbot")
             return Drop("not-human");
 
@@ -98,7 +98,7 @@ public sealed class SlackIngestService : ISlackIngestService {
             if (conversation?.Error is "channel_not_found" or "channel_is_limited_access")
                 return Drop("channel-closed");
             if (conversation is not { Ok: true, Channel: not null })
-                return false;
+                return Undetermined("conversations.info");
             if (conversation.Channel.IsMember != true || conversation.Channel.IsIm == true || conversation.Channel.IsMpim == true)
                 return Drop("channel-closed");
         }
@@ -138,6 +138,11 @@ public sealed class SlackIngestService : ISlackIngestService {
         } catch (Exception exception) when (UnitOfWorkRunner.IsUniqueViolation(exception)) {
             return true;
         }
+    }
+
+    bool Undetermined(string stage) {
+        logger.LogWarning("event=slack.origin.undetermined stage={Stage}", stage);
+        return false;
     }
 
     bool Drop(string category) {

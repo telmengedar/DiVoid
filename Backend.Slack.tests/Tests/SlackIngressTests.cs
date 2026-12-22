@@ -86,6 +86,40 @@ public sealed class SlackIngressTests {
     }
 
     [Test, Parallelizable]
+    [Description("Messages of two conversations with the same timestamp are two inbox messages.")]
+    public async Task PostEvent_SameTimestampInAnotherChannel_IsDeliveredToo() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> received = fixture.Message(channel: "C0FIRST");
+        Dictionary<string, object> elsewhere = new(received) { ["channel"] = "C0SECOND" };
+
+        await fixture.PostEventAsync(received);
+        await fixture.PostEventAsync(elsewhere);
+
+        Assert.That((await fixture.RecordsAsync()).Select(record => record.ConversationId), Is.EqualTo(new[] { "C0FIRST", "C0SECOND" }));
+    }
+
+    [Test, Parallelizable]
+    [Description("A sender without a display name is named by the next name Slack gives.")]
+    [TestCase("Jürgen Müller", "Juergen M", "account", "Jürgen Müller")]
+    [TestCase(null, "Juergen M", "account", "Juergen M")]
+    [TestCase(null, null, "account", "account")]
+    public async Task PostEvent_SenderWithoutDisplayName_IsNamedByTheNextName(string? profileName, string? userName, string account,
+        string expected) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        Dictionary<string, object> user = SlackFixture.User(SlackFixture.OwnTeam, "");
+        user["name"] = account;
+        if (userName != null)
+            user["real_name"] = userName;
+        if (profileName != null)
+            ((Dictionary<string, object>)user["profile"])["real_name"] = profileName;
+        fixture.Slack.Users[SlackFixture.Member] = user;
+
+        await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That((await fixture.RecordsAsync()).Single().SenderName, Is.EqualTo(expected));
+    }
+
+    [Test, Parallelizable]
     [Description("Public channels, private channels and group messages need no mention.")]
     [TestCase("channel", "C0PUBLIC")]
     [TestCase("group", "G0PRIVATE")]
@@ -103,16 +137,17 @@ public sealed class SlackIngressTests {
 
     [Test, Parallelizable]
     [Description("Shared files, thread broadcasts and /me messages of a person are delivered.")]
-    [TestCase("file_share", "see attached")]
-    [TestCase("file_share", "")]
-    [TestCase("thread_broadcast", "also here")]
-    [TestCase("me_message", "waves")]
-    public async Task PostEvent_HumanFileOrThreadBroadcast_IsDelivered(string subtype, string text) {
+    [TestCase("file_share", "see attached", null)]
+    [TestCase("file_share", "see attached", "")]
+    [TestCase("file_share", "", null)]
+    [TestCase("thread_broadcast", "also here", null)]
+    [TestCase("me_message", "waves", null)]
+    public async Task PostEvent_HumanFileOrThreadBroadcast_IsDelivered(string subtype, string text, string? botId) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
         Dictionary<string, object> received = fixture.Message();
         received["subtype"] = subtype;
         received["text"] = text;
-        received["bot_id"] = null!;
+        received["bot_id"] = botId!;
 
         HttpResponseMessage response = await fixture.PostEventAsync(received);
 

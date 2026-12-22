@@ -1,6 +1,9 @@
+using Pooshit.Reflection;
+
 namespace Backend.Models.Slack;
 
 /// <summary>The public Slack origin of one inbox message.</summary>
+[ReflectType]
 public sealed class SlackMessageMetadata {
     /// <summary>What was delivered.</summary>
     public string Kind { get; set; }

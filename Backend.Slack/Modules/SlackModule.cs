@@ -1,6 +1,7 @@
 using Backend.Extensions.Startup;
 using Backend.Models.Slack;
 using Backend.Services.Slack;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pooshit.Http;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Schemas;
@@ -26,6 +27,7 @@ public sealed class SlackModule : IServerModule {
         services.AddTransient<ISlackIngestService, SlackIngestService>();
         services.AddTransient<ISlackInboxService, SlackInboxService>();
         services.AddTransient<ISlackRetentionService, SlackRetentionService>();
+        services.TryAddSingleton(TimeProvider.System);
         services.AddHostedService<SlackRetentionWorker>();
         services.AddMvcCore().AddApplicationPart(typeof(SlackModule).Assembly);
     }

@@ -1,6 +1,9 @@
+using Pooshit.Reflection;
+
 namespace Backend.Models.Slack;
 
 /// <summary>The retained content of one delivered Slack message.</summary>
+[ReflectType]
 public sealed class SlackActivityDetails {
     /// <summary>The delivered inbox message identifier.</summary>
     public long MessageId { get; set; }

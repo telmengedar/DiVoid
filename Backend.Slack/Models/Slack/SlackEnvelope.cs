@@ -1,8 +1,10 @@
 using System.Runtime.Serialization;
+using Pooshit.Reflection;
 
 namespace Backend.Models.Slack;
 
 /// <summary>The outer body of a Slack event callback.</summary>
+[ReflectType]
 public sealed class SlackEnvelope {
     /// <summary>The Slack app identifier.</summary>
     [DataMember(Name = "api_app_id")]

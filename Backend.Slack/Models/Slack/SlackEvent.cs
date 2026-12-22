@@ -1,8 +1,10 @@
 using System.Runtime.Serialization;
+using Pooshit.Reflection;
 
 namespace Backend.Models.Slack;
 
 /// <summary>The fields of a Slack event which DiVoid reads.</summary>
+[ReflectType]
 public sealed class SlackEvent {
     /// <summary>The message subtype.</summary>
     public string Subtype { get; set; }

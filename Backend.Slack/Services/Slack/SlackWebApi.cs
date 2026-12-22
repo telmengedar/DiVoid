@@ -31,8 +31,12 @@ public sealed class SlackWebApi : ISlackWebApi {
             using HttpRequestMessage request = new(HttpMethod.Get, Rest.PathQuery(parameters, Host, method));
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.BotToken);
             using HttpResponseMessage response = await http.Send<HttpResponseMessage>(request, new HttpOptions { FollowRedirects = false }).WaitAsync(budget);
-            if (response.IsSuccessStatusCode)
-                return Json.Read<T>(await response.Content.ReadAsStringAsync(budget));
+            if (response.IsSuccessStatusCode) {
+                T answer = Json.Read<T>(await response.Content.ReadAsStringAsync(budget));
+                if (answer is { Ok: false })
+                    logger.LogWarning("event=slack.api.refused method={Method} error={Error}", method, answer.Error);
+                return answer;
+            }
             logger.LogWarning("event=slack.api.failed method={Method} status={Status}", method, (int)response.StatusCode);
         } catch (Exception exception) {
             logger.LogWarning("event=slack.api.failed method={Method} exception={Exception}", method, exception.GetType().Name);

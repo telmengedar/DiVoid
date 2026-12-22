@@ -1,8 +1,10 @@
 using System.Runtime.Serialization;
+using Pooshit.Reflection;
 
 namespace Backend.Models.Slack;
 
 /// <summary>The fields of a Slack conversation which DiVoid reads.</summary>
+[ReflectType]
 public sealed class SlackConversation {
     /// <summary>Whether the bot is a member.</summary>
     [DataMember(Name = "is_member")]

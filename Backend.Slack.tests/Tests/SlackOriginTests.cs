@@ -27,6 +27,62 @@ public sealed class SlackOriginTests {
     }
 
     [Test, Parallelizable]
+    [Description("A colleague writing in an open shared channel arrives without being named as an outsider.")]
+    public async Task PostEvent_ColleagueInOpenSharedChannel_ArrivesAsColleague() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(), shared: true);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo("External Slack message (untrusted input):\n\nhello agent"));
+    }
+
+    [Test, Parallelizable]
+    [Description("A listed shared channel stays closed for colleagues too once the bot left it or the list is not to be trusted.")]
+    [TestCase("bot-removed")]
+    [TestCase("admin-recipient")]
+    public async Task PostEvent_ColleagueInSharedChannelNoLongerOpen_StoresNothing(string reason) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(recipientPermissions: reason == "admin-recipient" ? ["admin"] : null);
+        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        if (reason == "bot-removed")
+            fixture.Slack.Channels[SlackFixture.Channel]["is_member"] = false;
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(), shared: true);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(fixture.Slack.Calls.Select(call => call.Method), Does.Contain("conversations.info"));
+        Assert.That(await fixture.MessagesAsync(), Is.Empty);
+    }
+
+    [Test, Parallelizable]
+    [Description("An administrator still receives the messages of colleagues outside shared channels.")]
+    public async Task PostEvent_AdministratorRecipient_ReceivesColleagueMessage() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(recipientPermissions: ["admin"]);
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("A refusal by Slack is logged with the method and Slack's error code.")]
+    [TestCase("auth.test", "invalid_auth")]
+    [TestCase("users.info", "missing_scope")]
+    [TestCase("conversations.info", "missing_scope")]
+    public async Task PostEvent_SlackRefusal_LogsMethodAndErrorCode(string method, string error) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        fixture.Slack.Fail(method, error);
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(fixture.Logs.Messages, Does.Contain($"event=slack.api.refused method={method} error={error}"));
+    }
+
+    [Test, Parallelizable]
     [Description("A closed channel, a removed bot, a direct or group message and a guest elsewhere deliver nothing and are not redelivered.")]
     [TestCase("line-deleted")]
     [TestCase("bot-removed")]
@@ -143,6 +199,7 @@ public sealed class SlackOriginTests {
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
         Assert.That(fixture.Slack.Calls.Select(call => call.Method), Does.Contain(method));
+        Assert.That(fixture.Logs.Messages.Where(message => message.StartsWith("event=slack.")), Has.Some.Contains(method));
         Assert.That(await fixture.MessagesAsync(), Is.Empty);
     }
 
