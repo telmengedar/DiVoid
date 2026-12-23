@@ -144,6 +144,35 @@ public sealed class TeamsRoutingDatabase : IDisposable {
         return Entities.Update<Node>().Set(node => node.Content == content, node => node.ContentType == "application/json").Where(node => node.Id == nodeId).ExecuteAsync();
     }
 
+    /// <summary>Adds a list of the users who may send freely.</summary>
+    /// <param name="content">The lines of the list.</param>
+    /// <param name="ownerId">The list owner, the administrator when null.</param>
+    /// <param name="access">The access everyone and the organization have.</param>
+    /// <param name="contentType">The content type.</param>
+    /// <returns>The node identifier.</returns>
+    public async Task<long> AddSenderListAsync(string content, long? ownerId = null, NodeAccess access = NodeAccess.Read,
+        string contentType = "text/markdown") {
+        long? typeId = await Entities.Load<NodeType>(type => type.Id).Where(type => type.Type == "teams-allowed-senders").ExecuteScalarAsync<long?>();
+        typeId ??= await Entities.Insert<NodeType>().Columns(type => type.Type).Values("teams-allowed-senders").ReturnID().ExecuteAsync();
+        long id = await Entities.Insert<Node>().Columns(node => node.TypeId, node => node.Name, node => node.OwnerId,
+            node => node.Access, node => node.SkipEmbedding, node => node.Created, node => node.LastUpdate, node => node.X, node => node.Y)
+            .Values(typeId.Value, "senders", ownerId ?? OtherId, access, true, DateTime.UtcNow, DateTime.UtcNow, 0d, 0d).ReturnID().ExecuteAsync();
+        await SetContentAsync(id, content, contentType);
+        return id;
+    }
+
+    /// <summary>Replaces the content of a node.</summary>
+    /// <param name="nodeId">The node.</param>
+    /// <param name="content">The text content.</param>
+    /// <param name="contentType">The content type.</param>
+    /// <param name="transaction">The transaction to write in, if any.</param>
+    /// <returns>The asynchronous write.</returns>
+    public Task SetContentAsync(long nodeId, string content, string contentType = "text/markdown", Transaction? transaction = null) {
+        byte[] bytes = Encoding.UTF8.GetBytes(content);
+        return Entities.Update<Node>().Set(node => node.Content == bytes, node => node.ContentType == contentType)
+            .Where(node => node.Id == nodeId).ExecuteAsync(transaction);
+    }
+
     /// <summary>Creates an independent connection to this disposable PostgreSQL schema.</summary>
     /// <returns>The unopened fixture-owned connection.</returns>
     public NpgsqlConnection CreatePostgresConnection() => schema == null
