@@ -6,10 +6,17 @@ namespace Backend.Services.Teams;
 
 /// <summary>Claims and sends caller-owned proactive Teams messages and keeps their receipts.</summary>
 public interface ITeamsSendService {
-    /// <summary>Requires an enabled explicitly allowed sender and an enabled Teams integration.</summary>
+    /// <summary>Whether an enabled user may send freely, by the operator list or, while none counts, by the configured senders.</summary>
+    /// <param name="callerId">The DiVoid actor.</param>
+    /// <param name="transaction">The transaction to read in, if any.</param>
+    /// <returns>Whether the user may send.</returns>
+    Task<bool> MaySendAsync(long callerId, Transaction transaction = null);
+
+    /// <summary>Requires a user who may send freely and an enabled Teams integration.</summary>
     /// <param name="callerId">The authenticated DiVoid actor.</param>
+    /// <param name="transaction">The transaction to read in, if any.</param>
     /// <returns>The authority check.</returns>
-    Task AuthorizeSendAsync(long callerId);
+    Task AuthorizeSendAsync(long callerId, Transaction transaction = null);
 
     /// <summary>Inspects one caller-owned receipt without creating or sending anything.</summary>
     /// <param name="callerId">The authenticated DiVoid actor.</param>
