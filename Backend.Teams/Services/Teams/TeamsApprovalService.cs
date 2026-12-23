@@ -285,7 +285,7 @@ public sealed class TeamsApprovalService : ITeamsApprovalService {
     async Task<TeamsApprovalBinding> ApprovalBinding(Transaction transaction = null) {
         TeamsApprovalBinding current = approvalOptions.Binding;
         if (!approvalOptions.Enabled || !options.Enabled || current.BotAppId != options.BotAppId ||
-            current.CredentialTenant != options.CredentialTenant || !options.AllowedSenderIds.Contains(current.HandlerUserId))
+            current.CredentialTenant != options.CredentialTenant || !await sends.MaySendAsync(current.HandlerUserId, transaction))
             return null;
         foreach ((long userId, long keyId, string permission) in new[] {
             (current.RegistrarUserId, current.RegistrarApiKeyId, "write"),

@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Net;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
+using Backend.Services.OperatorLists;
 using Backend.Services.Transactions;
 using Backend.Services.Users;
 using Microsoft.Teams.Apps;
@@ -21,6 +23,7 @@ public sealed class TeamsSendService : ITeamsSendService {
     readonly ConversationClient connector;
     readonly IUserService users;
     readonly ITeamsDirectoryService directory;
+    readonly IOperatorListReader lists;
     readonly ILogger<TeamsSendService> logger;
 
     /// <summary>Creates the proactive sends.</summary>
@@ -30,22 +33,38 @@ public sealed class TeamsSendService : ITeamsSendService {
     /// <param name="connector">The authenticated native Connector client.</param>
     /// <param name="users">The core user checks.</param>
     /// <param name="directory">The observed targets.</param>
+    /// <param name="lists">The operator lists.</param>
     /// <param name="logger">The application failure logger.</param>
     public TeamsSendService(IEntityManager database, UnitOfWorkRunner units, TeamsRoutingOptions options, ConversationClient connector, IUserService users,
-        ITeamsDirectoryService directory, ILogger<TeamsSendService> logger) {
+        ITeamsDirectoryService directory, IOperatorListReader lists, ILogger<TeamsSendService> logger) {
         this.database = database;
         this.units = units;
         this.options = options;
         this.connector = connector;
         this.users = users;
         this.directory = directory;
+        this.lists = lists;
         this.logger = logger;
     }
 
     /// <inheritdoc />
-    public async Task AuthorizeSendAsync(long callerId) {
-        if (callerId <= 0 || !options.AllowedSenderIds.Contains(callerId) ||
-            !await users.IsEnabled(callerId))
+    public async Task<bool> MaySendAsync(long callerId, Transaction transaction = null) {
+        (OperatorListState state, string[] lines) = await lists.ReadAsync("teams-allowed-senders", transaction);
+        bool listed = state switch {
+            OperatorListState.Present => lines.Contains(callerId.ToString(CultureInfo.InvariantCulture)),
+            OperatorListState.Absent => options.AllowedSenderIds.Contains(callerId),
+            _ => false
+        };
+        if (!listed || !await users.IsEnabled(callerId, transaction))
+            return false;
+        if (state == OperatorListState.Absent)
+            logger.LogWarning("event=teams.senders.fallback userId={UserId}", callerId);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public async Task AuthorizeSendAsync(long callerId, Transaction transaction = null) {
+        if (callerId <= 0 || !await MaySendAsync(callerId, transaction))
             throw TeamsOutbound.SendError(HttpStatusCode.Forbidden, "send-forbidden", "This caller is not allowed to use Teams free sends.");
         if (!options.Enabled)
             throw TeamsOutbound.SendError(HttpStatusCode.ServiceUnavailable, "teams-unavailable", "Teams is disabled.");
@@ -191,6 +210,7 @@ public sealed class TeamsSendService : ITeamsSendService {
 
     /// <inheritdoc />
     public async Task<bool> ClaimSend(TeamsSend row, string hash, Transaction transaction) {
+        await AuthorizeSendAsync(row.CallerId, transaction);
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (row.State == DeliveryState.Pending) {
             await database.Insert<TeamsSend>().Columns(saved => saved.Key, saved => saved.CallerId, saved => saved.SendId,

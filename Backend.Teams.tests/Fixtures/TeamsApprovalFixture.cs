@@ -49,9 +49,10 @@ public sealed class TeamsApprovalFixture : IDisposable {
     public TeamsApprovalStoreProbe StoreProbe { get; private set; } = null!;
 
     /// <summary>Creates qualified synthetic principals and a personal target through native ingress.</summary>
+    /// <param name="postgres">Whether to use the disposable PostgreSQL server.</param>
     /// <returns>The initialized fixture.</returns>
-    public static async Task<TeamsApprovalFixture> Create() {
-        TeamsApprovalFixture result = new() { Database = await TeamsRoutingDatabase.CreateAsync(false) };
+    public static async Task<TeamsApprovalFixture> Create(bool postgres = false) {
+        TeamsApprovalFixture result = new() { Database = await TeamsRoutingDatabase.CreateAsync(postgres) };
         try {
             using (TeamsRoutingFixture bootstrap = new(result.Database)) {
                 IApiKeyService keys = bootstrap.Host.Services.GetRequiredService<IApiKeyService>();
