@@ -191,7 +191,14 @@ public class TeamsSenderListTests {
     /// <summary>The worker stops a file transfer of a sender who was removed from the list.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task ProcessFileTransferAsync_SenderRemovedFromList_FailsWithoutNativeCall() {
+    public Task ProcessFileTransferAsync_SenderRemovedFromList_FailsWithoutNativeCall() => TransferAfterRightLost(false);
+
+    /// <summary>The worker stops a file transfer of a listed sender whose account was disabled.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public Task ProcessFileTransferAsync_ListedSenderDisabled_FailsWithoutNativeCall() => TransferAfterRightLost(true);
+
+    static async Task TransferAfterRightLost(bool disabled) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         await Seed(fixture);
@@ -200,10 +207,14 @@ public class TeamsSenderListTests {
         await Status(await Stage(fixture, id), HttpStatusCode.OK);
         await Status(await Send(fixture, Request(id, true)), HttpStatusCode.OK);
         ITeamsFileTransferService files = fixture.Host.Services.GetRequiredService<ITeamsFileTransferService>();
-        await database.SetContentAsync(list, Nobody);
+        if (disabled)
+            await Enable(database, false);
+        else
+            await database.SetContentAsync(list, Nobody);
 
         Assert.That(await files.ProcessFileTransferAsync(default), Is.True);
 
+        await Enable(database, true);
         await database.SetContentAsync(list, database.RecipientId.ToString());
         using HttpResponseMessage response = await Receipt(fixture, id);
         TeamsSendReceipt receipt = Json.Read<TeamsSendReceipt>(await response.Content.ReadAsStringAsync());
@@ -211,6 +222,9 @@ public class TeamsSenderListTests {
         Assert.That(receipt.File.ErrorCode, Is.EqualTo("authority-unavailable"));
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
     }
+
+    static Task<long> Enable(TeamsRoutingDatabase database, bool enabled) =>
+        database.Entities.Update<User>().Set(user => user.Enabled == enabled).Where(user => user.Id == database.RecipientId).ExecuteAsync();
 
     /// <summary>An approval whose handler is not on the list cannot be dispatched and a click on its sent card decides nothing.</summary>
     /// <param name="postgres">Whether to use PostgreSQL.</param>
