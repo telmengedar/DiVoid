@@ -58,10 +58,26 @@ public class TeamsRequestBodyTests {
         Assert.That(fixture.Host.Connector.Methods, Is.Empty);
     }
 
-    /// <summary>The recipient check answers before the payload is judged.</summary>
+    /// <summary>A reply body which cannot be read is the caller's mistake and reaches no Connector.</summary>
+    /// <param name="body">The raw request body.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase("{"), TestCase("[]"), TestCase("\"file\""), Parallelizable]
+    public async Task Reply_UnreadableBody_ReturnsBadRequest(string body) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        long id = await Receive(fixture);
+
+        HttpResponseMessage response = await Post(fixture, Rest.Path("api/messages", id, "reply"), Encoding.UTF8.GetBytes(body),
+            fixture.UserToken(database.RecipientId));
+
+        await Error(response, HttpStatusCode.BadRequest, "badparameter");
+        Assert.That(fixture.Host.Connector.Methods, Is.Empty);
+    }
+
+    /// <summary>A missing payload is judged before the recipient check.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task Reply_NullBodyFromNonRecipient_ReturnsNotFound() {
+    public async Task Reply_NullBodyFromNonRecipient_ReturnsBadRequest() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = Fixture(database);
         long id = await Receive(fixture);
@@ -69,7 +85,7 @@ public class TeamsRequestBodyTests {
         HttpResponseMessage response = await Post(fixture, Rest.Path("api/messages", id, "reply"), "null"u8.ToArray(),
             fixture.UserToken(database.OtherId));
 
-        await Error(response, HttpStatusCode.NotFound, "data_entitynotfound");
+        await Error(response, HttpStatusCode.BadRequest, "badparameter");
     }
 
     /// <summary>Every way the send body fails to deserialize answers invalid-body.</summary>

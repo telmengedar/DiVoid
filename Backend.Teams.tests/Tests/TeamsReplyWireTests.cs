@@ -168,7 +168,7 @@ public sealed class TeamsReplyWireTests {
             """400 {"code":"badparameter","text":"replyId must be a nonzero UUID. (Parameter 'value')"}""",
             """400 {"code":"badparameter","text":"A reply must contain nonblank text of at most 16 KiB UTF-8. (Parameter 'body')"}""",
             """400 {"code":"invalid-body","text":"Supply one supported markdown or Adaptive Card payload."}""",
-            """400 {"code":"badparameter","text":"Value cannot be null. (Parameter 'reply')"}""",
+            """400 {"code":"badparameter","text":"A request body is required"}""",
             """404 {"code":"data_entitynotfound","text":"'Message' with id '999' not found"}""",
             """400 {"code":"badparameter","text":"replyId must be a nonzero UUID. (Parameter 'value')"}""",
             """400 {"code":"badparameter","text":"replyId must be a nonzero UUID. (Parameter 'value')"}""",

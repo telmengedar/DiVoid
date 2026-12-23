@@ -62,6 +62,20 @@ public sealed class SlackSendTests {
     });
 
     [Test, Parallelizable]
+    [Description("A send body which is missing or cannot be read is refused before anything reaches Slack.")]
+    public async Task PostMessage_UnusableBody_Returns400([Values("", "null", "{", "[]", "\"file\"")] string body) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string key = await Key(fixture);
+
+        HttpResponseMessage response = await fixture.SendAsync(HttpMethod.Post, Sends(), key,
+            new StringContent(body, Encoding.UTF8, "application/json"));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), await response.Content.ReadAsStringAsync());
+        Assert.That((await Read(response))["code"], Is.EqualTo("badparameter"));
+        Assert.That(fixture.Slack.Posts, Is.Empty);
+    }
+
+    [Test, Parallelizable]
     [Description("A message to a conversation is posted there outside any thread and its receipt names it.")]
     [TestCase("C0OPEN")]
     [TestCase("G0PRIVATE")]

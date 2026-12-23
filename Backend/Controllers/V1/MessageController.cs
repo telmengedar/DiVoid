@@ -35,7 +35,7 @@ public class MessageController(ILogger<MessageController> logger, IMessageServic
     [ProducesResponseType(404)]
     public Task<MessageDetails> Create([FromBody] MessageDetails details) {
         long callerId = User.GetDivoidUserId();
-        logger.LogInformation("event=message.create author={CallerId} recipient={RecipientId}", callerId, details?.RecipientId);
+        logger.LogInformation("event=message.create author={CallerId} recipient={RecipientId}", callerId, details.RecipientId);
         return messageService.Create(callerId, details);
     }
 

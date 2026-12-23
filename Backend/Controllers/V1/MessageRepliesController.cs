@@ -48,7 +48,6 @@ public sealed class MessageRepliesController(IEnumerable<IMessageReplyChannel> c
     [ProducesResponseType(500, Type = typeof(ErrorResponse))]
     [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public async Task<MessageReplyDetails> Create(long messageId, [FromBody] MessageReplyRequest reply, CancellationToken cancellationToken) {
-        ArgumentNullException.ThrowIfNull(reply);
         long caller = User.GetDivoidUserId();
         Guid id = ParseId(reply.ReplyId);
         IMessageReplyChannel channel = await Channel(caller, messageId);
