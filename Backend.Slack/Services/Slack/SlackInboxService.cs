@@ -63,7 +63,7 @@ public sealed class SlackInboxService : ISlackInboxService {
                 SenderWorkspaceId = row.SenderWorkspaceId
             },
             ExpiresAt = row.ExpiresAt,
-            Attachments = Json.Read<SlackEnvelope>(row.Payload).Event.Files ?? [],
+            Attachments = Json.Read<SlackEnvelope>(row.Payload).Event?.Files ?? [],
             Payload = Json.Read<Dictionary<string, object>>(row.Payload)
         };
     }

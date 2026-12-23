@@ -35,7 +35,7 @@ public sealed class SlackReplyChannel(IEntityManager database, IUserService user
     public async Task<MessageReplyDetails> SendReplyAsync(long callerId, long messageId, Guid replyId, MessageReplyBody reply,
         CancellationToken cancellationToken) {
         SlackInbound origin = await AuthorizedOrigin(callerId, messageId);
-        string text = SlackPayload.Render(reply);
+        Dictionary<string, object> message = SlackPayload.Render(reply);
         SlackDelivery send = new() {
             MessageId = messageId,
             CallerId = callerId,
@@ -45,7 +45,7 @@ public sealed class SlackReplyChannel(IEntityManager database, IUserService user
         };
         if (await delivery.FindAsync(callerId, messageId, send.SendId) == null)
             send.ThreadTs = await ThreadOf(origin, cancellationToken);
-        return Receipt(await delivery.SendAsync(send, text, transaction => LockOrigin(callerId, messageId, transaction), cancellationToken));
+        return Receipt(await delivery.SendAsync(send, message, transaction => LockOrigin(callerId, messageId, transaction), cancellationToken));
     }
 
     /// <inheritdoc />
@@ -84,7 +84,9 @@ public sealed class SlackReplyChannel(IEntityManager database, IUserService user
     async Task<string> ThreadOf(SlackInbound origin, CancellationToken cancellationToken) {
         if (!string.IsNullOrEmpty(origin.ThreadTs))
             return origin.ThreadTs;
-        SlackEvent received = Json.Read<SlackEnvelope>(origin.Payload).Event;
+        SlackEvent received = origin.Kind == "submission"
+            ? new SlackEvent { Ts = Json.Read<SlackInteraction>(origin.Payload).Container.MessageTs }
+            : Json.Read<SlackEnvelope>(origin.Payload).Event;
         switch (received.ChannelType) {
             case "im" or "mpim":
                 return null;

@@ -125,6 +125,10 @@ host adoption. Tool names, arguments, reply destinations and receipt semantics s
 
 `divoid_slack_send` writes to a Slack person (`target={"userId": ...}`) or conversation (`target={"conversationId": ...}`) without a message to answer; Teams targets are written to with `divoid_teams_send` instead. `divoid_slack_people` and `divoid_slack_targets` find the ids; pass `continue` back as `continue_cursor`. The server allows only the senders on the `slack-allowed-senders` list in DiVoid. Save a nonzero UUID `send_id` and the exact request before the first attempt: the same pair returns the stored receipt (`divoid_get_slack_send`), a changed text or target is refused, `send_unavailable` means nothing was sent, and `unknown` is never sent again. Text rules are those of Slack replies.
 
+## Slack Block Kit and answers (0.28.0)
+
+`divoid_reply_message` (for a Slack message, with a saved `reply_id`) and `divoid_slack_send` accept `format="blockKit"` with `card={"blocks": [...], "text": ...}` and no body; `text` is the fallback shown in notifications. Teams takes no `blockKit`, Slack no Adaptive Card. Mentions are declared as for markdown and written as `<at>Name</at>` in the card text or in `mrkdwn`/`markdown` text, or as `<@id>` or a rich text `user` element; inside rich text only text, link, emoji, color, date, channel and declared users are allowed. A click on a button (link buttons and changes of a select or checkbox alone do not count) arrives as an inbox message of kind `submission` with the button and the form values; `divoid_slack_get_activity` reads the whole click. The clicked message's timestamp equals the send's `outboundActivityId`.
+
 ## Teams replies (0.21.0)
 
 The existing two reply tools now accept an optional nullable `reply_id`. Omitting it (or passing null) keeps the singular one-final-reply API unchanged. A supplied nonzero UUID selects the separate plural resource; this requires the compatible backend to be deployed first. A 404 from an older backend is an error: never retry by dropping the UUID or switching tools/modes.

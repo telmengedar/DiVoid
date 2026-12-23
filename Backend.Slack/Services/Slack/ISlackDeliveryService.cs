@@ -14,11 +14,11 @@ public interface ISlackDeliveryService {
 
     /// <summary>Claims one send and attempts it, or returns the receipt of an already confirmed one.</summary>
     /// <param name="send">The sender, UUID, payload digest and requested destination.</param>
-    /// <param name="text">The rendered text.</param>
+    /// <param name="message">The rendered message.</param>
     /// <param name="authorize">Refuses inside the claim transaction when the sender may no longer send.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>The record of the confirmed send.</returns>
-    Task<SlackDelivery> SendAsync(SlackDelivery send, string text, Func<Transaction, Task> authorize, CancellationToken cancellationToken);
+    Task<SlackDelivery> SendAsync(SlackDelivery send, Dictionary<string, object> message, Func<Transaction, Task> authorize, CancellationToken cancellationToken);
 
     /// <summary>Names the public state of a record; an attempt past its time limit is unknown.</summary>
     /// <param name="delivery">The record.</param>
