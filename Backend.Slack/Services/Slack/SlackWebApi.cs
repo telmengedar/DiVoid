@@ -13,6 +13,7 @@ public sealed class SlackWebApi : ISlackWebApi {
     /// <summary>The name of the HTTP client of the Web API.</summary>
     public const string ClientName = "SlackApi";
     const string Host = "https://slack.com/api";
+    const string FileHost = "files.slack.com";
     readonly IHttpService http;
     readonly SlackOptions options;
     readonly ILogger<SlackWebApi> logger;
@@ -55,5 +56,25 @@ public sealed class SlackWebApi : ISlackWebApi {
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.BotToken);
         request.Content = new StringContent(Json.WriteString(body), Encoding.UTF8, "application/json");
         return await http.Send<HttpResponseMessage>(request, new HttpOptions { FollowRedirects = false }).WaitAsync(limit);
+    }
+
+    /// <inheritdoc />
+    public async Task<HttpResponseMessage> UploadAsync(string address, Stream bytes, long length, CancellationToken limit) {
+        using HttpRequestMessage request = new(HttpMethod.Post, address);
+        request.Content = new StreamContent(bytes);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        request.Content.Headers.ContentLength = length;
+        return await http.Send<HttpResponseMessage>(request, new HttpOptions { FollowRedirects = false }).WaitAsync(limit);
+    }
+
+    /// <inheritdoc />
+    public async Task<HttpResponseMessage> DownloadAsync(string address, CancellationToken limit) {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out Uri url) || url.Scheme != Uri.UriSchemeHttps || url.Host != FileHost ||
+            !url.IsDefaultPort || url.UserInfo.Length > 0)
+            return null;
+        using HttpRequestMessage request = new(HttpMethod.Get, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.BotToken);
+        return await http.Send<HttpResponseMessage>(request,
+            new HttpOptions { FollowRedirects = false, CompletionOption = HttpCompletionOption.ResponseHeadersRead }).WaitAsync(limit);
     }
 }

@@ -1,5 +1,7 @@
 using Backend.Auth;
+using Backend.Models.Messages;
 using Backend.Models.Slack;
+using Backend.Services.ReplyChannels;
 using Backend.Services.Slack;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -74,6 +76,25 @@ public sealed class SlackController(ISlackInboxService inbox, ISlackSendService 
     [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public Task<SlackSendReceipt> Send([FromBody] SlackSendRequest request, CancellationToken ct) =>
         sends.SendAsync(User.GetDivoidUserId(), request, ct);
+
+    /// <summary>Stages the file of a later send without making it visible.</summary>
+    /// <param name="sendId">The saved send UUID.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>The description of the staged file.</returns>
+    [HttpPut("messages/{sendId:guid}/file"), Authorize(Policy = "write"), StreamingMultipart, RequestSizeLimit(FileStageEnvelope.MaxRequestBytes)]
+    [ProducesResponseType(200, Type = typeof(MessageFileDescriptor))]
+    [ProducesResponseType(400, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(401, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(403, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(409, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(413, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(429, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(500, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(502, Type = typeof(ErrorResponse))]
+    public Task<MessageFileDescriptor> Stage(Guid sendId, CancellationToken ct) {
+        long caller = User.GetDivoidUserId();
+        return FileStageEnvelope.ReadAsync(Request, (descriptor, bytes) => sends.StageFileAsync(caller, sendId, descriptor, bytes, ct), ct);
+    }
 
     /// <summary>Reads the receipt of one of the caller's own sends.</summary>
     /// <param name="sendId">The saved send UUID.</param>

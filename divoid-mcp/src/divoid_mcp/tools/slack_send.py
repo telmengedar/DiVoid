@@ -10,12 +10,28 @@ import mcp.server.fastmcp as fastmcp
 from .. import http_client
 from ..config import DivoidConfig
 from ..errors import make_error_content, map_http_error, map_unreachable
+from .teams_stage_file import stage
 
 _CODES = {
     "invalid-body", "mention-mismatch", "send_forbidden", "send_not_found", "send_conflict",
     "send_in_progress", "send_outcome_unknown", "send_failed", "send_rate_limited",
-    "send_unavailable",
+    "send_unavailable", "file_not_staged", "invalid-file", "file_too_large",
 }
+
+
+async def _send_file(send_id: str, config: DivoidConfig, request: dict[str, Any], file_path: str | None,
+                     file_name: str | None, file_content_type: str | None) -> dict[str, Any]:
+    try:
+        identifier = UUID(send_id)
+        if not identifier.int or file_path is None or "card" in request or "mentions" in request:
+            raise ValueError()
+    except (ValueError, TypeError, AttributeError):
+        return {"isError": True, "content": make_error_content(
+            "invalid-body", "A file send requires a saved nonzero send_id and file_path, and takes no card or mentions.")}
+    staged = await stage(f"slack/messages/{identifier}/file", file_path, file_name, file_content_type)
+    if staged.get("isError"):
+        return staged
+    return await _execute(send_id, config, {**request, "file": staged["file"]})
 
 
 async def _execute(send_id: str, config: DivoidConfig,
@@ -80,7 +96,10 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         "Save a nonzero UUID send_id and the exact request before the first attempt. target is "
         "exactly {conversationId: C.../G.../D...} or {userId: U.../W...}. Either body is markdown of "
         "at most 12000 characters, or format=blockKit with card={blocks: [...], text: fallback shown "
-        "in notifications} and no body, for buttons and form fields; no file or thread. Only users "
+        "in notifications} and no body, for buttons and form fields; no thread. For one file use "
+        "format=file with a contained file_path, optional file_name/file_content_type, optional body as "
+        "its description, no mentions, at most 62586880 bytes; it appears only when the send succeeds "
+        "and its receipt carries no outboundActivityId. Only users "
         "declared in mentions {id: Slack user id, name} are notified: in markdown with a matching "
         "literal <at>Name</at> tag, in blockKit with that tag in the card text or in mrkdwn/markdown "
         "text, or as <@id> or a rich text user element. Other text starting with <! or <@ and @here, "
@@ -97,11 +116,17 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
     async def divoid_slack_send(send_id: str, target: dict[str, str], body: str | None = None,
                                 mentions: list[dict[str, str]] | None = None,
                                 format: str | None = None,
-                                card: dict[str, Any] | None = None) -> dict[str, Any]:
+                                card: dict[str, Any] | None = None, file_path: str | None = None,
+                                file_name: str | None = None,
+                                file_content_type: str | None = None) -> dict[str, Any]:
         request: dict[str, Any] = {"target": target}
         for name, value in (("body", body), ("format", format), ("card", card), ("mentions", mentions)):
             if value is not None:
                 request[name] = value
+        if format == "file":
+            return await _send_file(send_id, config, request, file_path, file_name, file_content_type)
+        if any(value is not None for value in (file_path, file_name, file_content_type)):
+            return {"isError": True, "content": make_error_content("invalid-body", "File arguments require format=file.")}
         return await _execute(send_id, config, request)
 
     @mcp_server.tool(description=(

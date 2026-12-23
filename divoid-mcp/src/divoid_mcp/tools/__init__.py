@@ -24,6 +24,7 @@ def register_tools(mcp_server: fastmcp.FastMCP) -> None:
     from .teams_download_attachment import register as register_teams_download_attachment
     from .slack_activity import register as register_slack_activity
     from .slack_directory import register as register_slack_directory
+    from .slack_download_attachment import register as register_slack_download_attachment
     from .slack_send import register as register_slack_send
     from .search import register as register_search
     from .get_node import register as register_get_node
@@ -56,6 +57,7 @@ def register_tools(mcp_server: fastmcp.FastMCP) -> None:
     register_teams_download_attachment(mcp_server)
     register_slack_activity(mcp_server)
     register_slack_directory(mcp_server)
+    register_slack_download_attachment(mcp_server)
     register_slack_send(mcp_server)
     register_search(mcp_server)
     register_get_node(mcp_server)

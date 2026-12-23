@@ -1,4 +1,4 @@
-"""Stream retained private Teams bytes to one authorized atomic destination."""
+"""Stream the private bytes of a Teams or Slack attachment to one authorized atomic destination."""
 
 from __future__ import annotations
 
@@ -25,7 +25,8 @@ async def _bounded_body(response: httpx.Response) -> bytes:
     return bytes(body)
 
 
-async def _execute(message_id: int, index: int, path: str, config: DivoidConfig) -> dict[str, Any]:
+async def _execute(message_id: int, index: int, path: str, config: DivoidConfig,
+                   transport: str = "teams") -> dict[str, Any]:
     if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
         return {"isError": True, "content": make_error_content("invalid_message_id", "message_id must be a positive integer.")}
     if isinstance(index, bool) or not isinstance(index, int) or index < 0:
@@ -36,7 +37,7 @@ async def _execute(message_id: int, index: int, path: str, config: DivoidConfig)
     try:
         target = contained_files.prepare_destination(path)
         with target:
-            return await _download(message_id, index, target, config)
+            return await _download(message_id, index, target, config, transport)
     except InvariantViolation as exc:
         return {"isError": True, "content": make_error_content(exc.code, exc.message)}
     except contained_files.UnsupportedFilesystem:
@@ -51,15 +52,16 @@ async def _execute(message_id: int, index: int, path: str, config: DivoidConfig)
         return {"isError": True, "content": make_error_content("attachment_download_failed", "Attachment download did not complete.")}
 
 
-async def _download(message_id: int, index: int, target: Any, config: DivoidConfig) -> dict[str, Any]:
-    url = f"{http_client._base_url}/messages/{message_id}/teams/attachments/{index}/content"
+async def _download(message_id: int, index: int, target: Any, config: DivoidConfig,
+                    transport: str) -> dict[str, Any]:
+    url = f"{http_client._base_url}/messages/{message_id}/{transport}/attachments/{index}/content"
     async with http_client._assert_ready().stream("GET", url, follow_redirects=False) as response:
-        if response.status_code in (202, 409):
+        if transport == "teams" and response.status_code in (202, 409):
             body = await _bounded_body(response)
             return {"status": response.status_code, "attachment": json.loads(body)}
         if response.status_code != 200:
             body = await _bounded_body(response)
-            code, message = map_http_error(response.status_code, body[:65_536], config.api_key, "download Teams attachment")
+            code, message = map_http_error(response.status_code, body[:65_536], config.api_key, f"download {transport.title()} attachment")
             return {"isError": True, "content": make_error_content(code, message)}
         declared = int(response.headers.get("content-length", "-1"))
         digest = response.headers.get("x-content-sha256", "")

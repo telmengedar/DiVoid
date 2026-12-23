@@ -39,4 +39,43 @@ public sealed class SlackDelivery {
 
     /// <summary>The error code Slack answered.</summary>
     public string ErrorCode { get; set; }
+
+    /// <summary>The name of the sent file, absent for a send without a file.</summary>
+    [Size(200)]
+    public string FileName { get; set; }
+
+    /// <summary>The media type of the sent file.</summary>
+    public string FileType { get; set; }
+
+    /// <summary>The byte count of the sent file.</summary>
+    public long? FileSize { get; set; }
+
+    /// <summary>The SHA-256 digest of the sent file.</summary>
+    [Size(64)]
+    public string FileSha256 { get; set; }
+
+    /// <summary>The Slack identifier of the latest upload of the file.</summary>
+    public string FileId { get; set; }
+
+    /// <summary>Takes over the identity of a file.</summary>
+    /// <param name="file">The file, <c>null</c> for a send without one.</param>
+    /// <returns>This record.</returns>
+    public SlackDelivery With(MessageFileDescriptor file) {
+        FileName = file?.Name;
+        FileType = file?.ContentType;
+        FileSize = file?.Size;
+        FileSha256 = file?.Sha256;
+        return this;
+    }
+
+    /// <summary>Tells whether two records carry the same file, or both none.</summary>
+    /// <param name="other">The other record.</param>
+    /// <returns>Whether name, type, size and digest match.</returns>
+    public bool HasFileOf(SlackDelivery other) =>
+        FileName == other.FileName && FileType == other.FileType && FileSize == other.FileSize && FileSha256 == other.FileSha256;
+
+    /// <summary>Describes the file of this send.</summary>
+    /// <returns>The description, <c>null</c> for a send without a file.</returns>
+    public MessageFileDescriptor File() => FileName == null
+        ? null : new MessageFileDescriptor { Name = FileName, ContentType = FileType, Size = FileSize ?? 0, Sha256 = FileSha256 };
 }

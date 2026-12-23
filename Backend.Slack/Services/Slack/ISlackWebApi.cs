@@ -22,4 +22,18 @@ public interface ISlackWebApi {
     /// <param name="limit">The time the call may take.</param>
     /// <returns>Slack's response; a call without a response throws.</returns>
     Task<HttpResponseMessage> PostAsync(string method, Dictionary<string, object> body, CancellationToken limit);
+
+    /// <summary>Sends the bytes of a new file to its upload address, without the bot token.</summary>
+    /// <param name="address">The upload address Slack answered.</param>
+    /// <param name="bytes">The file bytes.</param>
+    /// <param name="length">The byte count.</param>
+    /// <param name="limit">The time the call may take.</param>
+    /// <returns>Slack's response; a call without a response throws.</returns>
+    Task<HttpResponseMessage> UploadAsync(string address, Stream bytes, long length, CancellationToken limit);
+
+    /// <summary>Asks for the bytes of a file with the bot token, only at Slack's file host over HTTPS and without redirects.</summary>
+    /// <param name="address">The private address of the file.</param>
+    /// <param name="limit">The time the call may take.</param>
+    /// <returns>The unread response, or <c>null</c> when the address is not Slack's file host and nothing was sent.</returns>
+    Task<HttpResponseMessage> DownloadAsync(string address, CancellationToken limit);
 }

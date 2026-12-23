@@ -1,3 +1,4 @@
+using Backend.Models.Messages;
 using Pooshit.Reflection;
 
 namespace Backend.Models.Slack;
@@ -22,4 +23,7 @@ public sealed class SlackSendReceipt {
 
     /// <summary>The error code Slack answered to an attempt which was not confirmed.</summary>
     public string SlackCode { get; set; }
+
+    /// <summary>The sent file, absent for a send without one.</summary>
+    public MessageFileDescriptor File { get; set; }
 }

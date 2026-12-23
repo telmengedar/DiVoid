@@ -539,19 +539,6 @@ public sealed class SlackReplyTests {
     }
 
     [Test, Parallelizable]
-    [Description("A file for a Slack message is refused and nothing is sent.")]
-    public async Task PutFile_SlackMessage_Returns400() {
-        using SlackFixture fixture = await SlackFixture.CreateAsync();
-        long messageId = await fixture.DeliverAsync(fixture.Message());
-
-        HttpResponseMessage response = await fixture.SendAsync(HttpMethod.Put,
-            Rest.Path(TestSetup.BaseUrl, "api/messages", messageId, "replies", Reply, "file"), await Key(fixture), Form());
-
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), await response.Content.ReadAsStringAsync());
-        Assert.That((await Read(response))["code"], Is.EqualTo("invalid-file"));
-    }
-
-    [Test, Parallelizable]
     [Description("The right to answer which is lost while the conversation is looked up ends the reply before its claim.")]
     [TestCase("disabled")]
     [TestCase("expired")]

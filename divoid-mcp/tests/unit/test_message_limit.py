@@ -241,6 +241,7 @@ _CHANGING_TOOLS = (
     "divoid_patch_node",
     "divoid_register_node_hook",
     "divoid_reply_message",
+    "divoid_slack_download_attachment",
     "divoid_send_message",
     "divoid_set_content",
     "divoid_set_status",

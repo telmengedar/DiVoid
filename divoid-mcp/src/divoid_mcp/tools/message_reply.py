@@ -97,7 +97,7 @@ async def _execute(
             if isinstance(refused, str) and 0 < len(refused) <= 64:
                 selected["refusedText"] = refused
                 message += f" Refused part of the text: {refused} Rewrite it and send again."
-            if formatted and fields.get("code") in {"invalid-body", "mention-mismatch", "teams-rejected", "teams-unavailable", "reply_conflict", "reply_outcome_unknown", "reply_unavailable", "reply_in_progress", "send-outcome-unknown", "reply_failed", "reply_rate_limited"}:
+            if formatted and fields.get("code") in {"invalid-body", "mention-mismatch", "teams-rejected", "teams-unavailable", "reply_conflict", "reply_outcome_unknown", "reply_unavailable", "reply_in_progress", "send-outcome-unknown", "reply_failed", "reply_rate_limited", "file_not_staged", "invalid-file", "file_too_large"}:
                 code = fields["code"]
         except (ValueError, TypeError, AttributeError):
             pass
@@ -119,7 +119,8 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         "the message's thread in channels and stays flat in direct and group messages outside a "
         "thread. Slack takes markdown of at most 12000 characters, or format blockKit for buttons and "
         "form fields: card={blocks: [...], text: fallback shown in notifications} and no body. Slack "
-        "takes no Adaptive Card and no file, and Teams takes no blockKit. Slack notifies only the "
+        "takes no Adaptive Card, and Teams takes no blockKit. A Slack file reply takes no mentions and "
+        "body is its optional description. Slack notifies only the "
         "users declared in mentions, with their Slack user id as id; in blockKit write them as "
         "<at>Name</at> in the card text or in mrkdwn/markdown text, or as <@id> or a rich text user "
         "element. A click on a button (not a link button, and not a select or checkbox change alone) "
@@ -135,7 +136,8 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         "explicit retry, never an automatic retry. Sending/Unknown may have been "
         "accepted externally: inspect status and reconcile, never resend automatically. "
         "For format=file require reply_id and contained file_path; optional file_name/file_content_type, max62586880bytes. "
-        "Personal native consent is separate from upload and final Connector acceptance; file failures never auto-replay. "
+        "In Teams, personal native consent is separate from upload and final Connector acceptance. In Slack the "
+        "file appears only when the reply is sent. File failures never auto-replay. "
         "Per #435, save message_id in authorized work before consuming/deleting the inbox item; "
         "its private return route remains eligible for 30 days after consumption."
     ))

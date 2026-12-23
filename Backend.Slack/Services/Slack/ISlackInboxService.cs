@@ -19,4 +19,12 @@ public interface ISlackInboxService {
     /// <param name="messageId">The inbox message identifier.</param>
     /// <returns>The content, marked untrusted.</returns>
     Task<SlackActivityDetails> GetActivityAsync(long callerId, long messageId);
+
+    /// <summary>Fetches one attached file of an original recipient's message from Slack.</summary>
+    /// <param name="callerId">The authenticated original recipient.</param>
+    /// <param name="messageId">The inbox message identifier.</param>
+    /// <param name="index">The zero-based position among the attachments.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>The complete bytes, whose stream the caller closes.</returns>
+    Task<SlackFileContent> OpenAttachmentAsync(long callerId, long messageId, int index, CancellationToken ct);
 }
