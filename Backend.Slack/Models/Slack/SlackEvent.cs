@@ -6,6 +6,9 @@ namespace Backend.Models.Slack;
 /// <summary>The fields of a Slack event which DiVoid reads.</summary>
 [ReflectType]
 public sealed class SlackEvent {
+    /// <summary>The event type.</summary>
+    public string Type { get; set; }
+
     /// <summary>The message subtype.</summary>
     public string Subtype { get; set; }
 

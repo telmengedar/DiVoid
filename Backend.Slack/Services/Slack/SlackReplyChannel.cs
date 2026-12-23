@@ -36,14 +36,14 @@ public sealed class SlackReplyChannel(IEntityManager database, IUserService user
         CancellationToken cancellationToken) {
         SlackInbound origin = await AuthorizedOrigin(callerId, messageId);
         Dictionary<string, object> message = SlackPayload.Render(reply);
-        SlackDelivery send = new() {
+        SlackDelivery send = new SlackDelivery {
             MessageId = messageId,
             CallerId = callerId,
             SendId = replyId.ToString("D"),
             BodyHash = SlackPayload.Fingerprint(reply),
             ConversationId = origin.ConversationId
-        };
-        if (await delivery.FindAsync(callerId, messageId, send.SendId) == null)
+        }.With(reply.File);
+        if (!await delivery.IsClaimedAsync(callerId, messageId, send.SendId))
             send.ThreadTs = await ThreadOf(origin, cancellationToken);
         return Receipt(await delivery.SendAsync(send, message, transaction => LockOrigin(callerId, messageId, transaction), cancellationToken));
     }
@@ -52,7 +52,8 @@ public sealed class SlackReplyChannel(IEntityManager database, IUserService user
     public async Task<MessageFileDescriptor> StageFileAsync(long callerId, long messageId, Guid replyId, MessageFileDescriptor descriptor,
         Stream bytes, CancellationToken cancellationToken) {
         await AuthorizedOrigin(callerId, messageId);
-        throw new MessageReplyException(HttpStatusCode.BadRequest, "invalid-file", "Slack replies do not take files.");
+        return await delivery.StageAsync(callerId, messageId, replyId.ToString("D"), descriptor, bytes,
+            transaction => LockOrigin(callerId, messageId, transaction), cancellationToken);
     }
 
     SlackReplyDetails Receipt(SlackDelivery send) => new() {
@@ -61,7 +62,8 @@ public sealed class SlackReplyChannel(IEntityManager database, IUserService user
         Transport = "slack",
         State = delivery.StateOf(send),
         OutboundActivityId = send.SlackTs,
-        SlackCode = send.ErrorCode
+        SlackCode = send.ErrorCode,
+        File = send.File()
     };
 
     async Task<SlackInbound> FindOrigin(long callerId, long messageId, Transaction transaction = null) {

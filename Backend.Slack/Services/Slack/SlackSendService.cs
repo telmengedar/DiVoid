@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 using Backend.Errors.Exceptions;
+using Backend.Models.Messages;
 using Backend.Models.Slack;
 using Backend.Services.OperatorLists;
 using Backend.Services.Users;
@@ -55,21 +56,31 @@ public sealed class SlackSendService : ISlackSendService {
             !Regex.IsMatch(target.ConversationId ?? target.UserId, target.UserId == null ? @"\A[CDG][A-Z0-9]+\z" : @"\A[UW][A-Z0-9]+\z"))
             throw Invalid("target takes exactly one Slack conversationId or one Slack userId.");
         Dictionary<string, object> message = SlackPayload.Render(request);
-        SlackDelivery send = new() {
+        SlackDelivery send = new SlackDelivery {
             CallerId = callerId,
             SendId = sendId.ToString("D"),
             BodyHash = SlackPayload.Fingerprint(request, target),
             ConversationId = target.ConversationId
-        };
-        if (target.UserId != null && await delivery.FindAsync(callerId, 0, send.SendId) == null) {
+        }.With(request.File);
+        if (target.UserId != null && !await delivery.IsClaimedAsync(callerId, 0, send.SendId)) {
             try {
                 send.ConversationId = await OpenAsync(target.UserId, cancellationToken);
             } catch (SlackSendException) {
-                if (await delivery.FindAsync(callerId, 0, send.SendId) == null)
+                if (!await delivery.IsClaimedAsync(callerId, 0, send.SendId))
                     throw;
             }
         }
         return Receipt(await delivery.SendAsync(send, message, transaction => AuthorizeAsync(callerId, transaction), cancellationToken));
+    }
+
+    /// <inheritdoc />
+    public async Task<MessageFileDescriptor> StageFileAsync(long callerId, Guid sendId, MessageFileDescriptor descriptor, Stream bytes,
+        CancellationToken cancellationToken) {
+        await AuthorizeAsync(callerId);
+        if (sendId == Guid.Empty)
+            throw Invalid("sendId must be a nonzero UUID.");
+        return await delivery.StageAsync(callerId, 0, sendId.ToString("D"), descriptor, bytes,
+            transaction => AuthorizeAsync(callerId, transaction), cancellationToken);
     }
 
     /// <inheritdoc />
@@ -87,7 +98,8 @@ public sealed class SlackSendService : ISlackSendService {
         State = delivery.StateOf(send),
         ConversationId = send.ConversationId,
         OutboundActivityId = send.SlackTs,
-        SlackCode = send.ErrorCode
+        SlackCode = send.ErrorCode,
+        File = send.File()
     };
 
     async Task<string> OpenAsync(string userId, CancellationToken cancellationToken) {

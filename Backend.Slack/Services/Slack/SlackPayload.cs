@@ -5,6 +5,8 @@ using System.Text.RegularExpressions;
 using Backend.Errors.Exceptions;
 using Backend.Models.Messages;
 using Backend.Models.Slack;
+using Backend.Services.ReplyChannels;
+using Microsoft.Net.Http.Headers;
 using Pooshit.Json;
 
 namespace Backend.Services.Slack;
@@ -13,6 +15,8 @@ namespace Backend.Services.Slack;
 static class SlackPayload {
     const int MaximumTextLength = 12000;
     const string BlockKitFormat = "blockKit";
+    const string FileFormat = "file";
+    const int MaximumFileNameLength = 200;
     const string Tag = "<at>((?>(?:(?!</?at>).)*))</at>";
     const string TagRemnant = @"</?at(?![\w:.-])";
     const string BroadcastWord = @"@(?<![\w-[_]]_*@|\.@)(here|channel|everyone)(?!_*[\w-[_]])";
@@ -29,9 +33,11 @@ static class SlackPayload {
 
     /// <summary>Renders the mention tags and checks the finished message.</summary>
     /// <param name="reply">The requested payload.</param>
-    /// <returns>The <c>text</c> and <c>blocks</c> to post.</returns>
+    /// <returns>The <c>text</c> and <c>blocks</c> to post, or the <c>initial_comment</c> of a file.</returns>
     internal static Dictionary<string, object> Render(MessageReplyBody reply) {
         ArgumentNullException.ThrowIfNull(reply);
+        if (reply.Format == FileFormat)
+            return FileComment(reply);
         bool blockKit = reply.Format == BlockKitFormat;
         if (reply.File != null || (blockKit
                 ? reply.Body != null || reply.Card == null
@@ -62,6 +68,8 @@ static class SlackPayload {
             fields["conversationId"] = target.ConversationId;
             fields["userId"] = target.UserId;
         }
+        if (reply.Format == FileFormat)
+            fields["file"] = new object[] { reply.File.Name, reply.File.ContentType, reply.File.Size, reply.File.Sha256 };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Json.WriteString(fields))));
     }
 
@@ -75,6 +83,45 @@ static class SlackPayload {
         if (threadTs != null)
             request["thread_ts"] = threadTs;
         return request;
+    }
+
+    /// <summary>Builds the request of <c>files.completeUploadExternal</c>.</summary>
+    /// <param name="delivery">The claimed send with its uploaded file and destination.</param>
+    /// <param name="message">The rendered description.</param>
+    /// <returns>The request fields.</returns>
+    internal static Dictionary<string, object> Completion(SlackDelivery delivery, Dictionary<string, object> message) {
+        Dictionary<string, object> request = new(message) {
+            ["files"] = new object[] { new Dictionary<string, object> { ["id"] = delivery.FileId, ["title"] = delivery.FileName } },
+            ["channel_id"] = delivery.ConversationId
+        };
+        if (delivery.ThreadTs != null)
+            request["thread_ts"] = delivery.ThreadTs;
+        return request;
+    }
+
+    /// <summary>Refuses a file description which cannot be staged.</summary>
+    /// <param name="file">The declared file identity.</param>
+    internal static void CheckFile(MessageFileDescriptor file) {
+        if (file == null || string.IsNullOrWhiteSpace(file.Name) || file.Name.Length > MaximumFileNameLength || file.Name is "." or ".." ||
+            file.Name.Any(c => char.IsControl(c) || c is '/' or '\\') ||
+            !MediaTypeHeaderValue.TryParse(file.ContentType, out MediaTypeHeaderValue mime) || mime.MediaType.Value.Contains('*') ||
+            file.Size <= 0 || file.Sha256?.Length != 64 || file.Sha256.Any(c => !char.IsAsciiHexDigitLower(c)))
+            throw Refused("invalid-file", "Supply a basename, MIME type, positive size and lowercase SHA256.");
+        if (file.Size > FileStageEnvelope.MaxFileBytes)
+            throw new MessageReplyException(HttpStatusCode.RequestEntityTooLarge, "file_too_large",
+                $"A file takes at most {FileStageEnvelope.MaxFileBytes} bytes.");
+    }
+
+    static Dictionary<string, object> FileComment(MessageReplyBody reply) {
+        if (reply.File == null || reply.Card != null || reply.Mentions is { Length: > 0 } || reply.Body?.Length > MaximumTextLength)
+            throw Refused("invalid-body", "A file takes its descriptor and an optional description of at most 12000 characters.");
+        CheckFile(reply.File);
+        Dictionary<string, string> nobody = new();
+        Finish(reply.File.Name, nobody, false);
+        Dictionary<string, object> message = new();
+        if (!string.IsNullOrWhiteSpace(reply.Body))
+            message["initial_comment"] = Finish(reply.Body, nobody, false);
+        return message;
     }
 
     static Dictionary<string, object> Markdown(string body, Dictionary<string, string> ids) {

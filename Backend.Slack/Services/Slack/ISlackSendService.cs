@@ -1,3 +1,4 @@
+using Backend.Models.Messages;
 using Backend.Models.Slack;
 using Pooshit.Ocelot.Clients;
 
@@ -16,6 +17,16 @@ public interface ISlackSendService {
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>The receipt of the confirmed send.</returns>
     Task<SlackSendReceipt> SendAsync(long callerId, SlackSendRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Stages the file of a later send, for allowed senders.</summary>
+    /// <param name="callerId">The sending user.</param>
+    /// <param name="sendId">The UUID of the send.</param>
+    /// <param name="descriptor">The declared file identity.</param>
+    /// <param name="bytes">The unread file bytes.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>The description of the staged file.</returns>
+    Task<MessageFileDescriptor> StageFileAsync(long callerId, Guid sendId, MessageFileDescriptor descriptor, Stream bytes,
+        CancellationToken cancellationToken);
 
     /// <summary>Reads the receipt of one of the caller's own sends.</summary>
     /// <param name="callerId">The sending user.</param>

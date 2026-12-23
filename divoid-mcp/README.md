@@ -58,6 +58,7 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 | `divoid_slack_targets` | List, live from Slack, the conversations the app is in |
 | `divoid_slack_people` | List, live from Slack, the active people of the workspace |
 | `divoid_slack_send` | Initiate an authorized explicit Slack send under a saved UUID and exact request |
+| `divoid_slack_download_attachment` | Save one file of a received Slack message to a contained local path |
 | `divoid_get_slack_send` | Inspect that caller-owned saved Slack send receipt without sending |
 
 ## Answer size limit (0.26.1)
@@ -128,6 +129,10 @@ host adoption. Tool names, arguments, reply destinations and receipt semantics s
 ## Slack Block Kit and answers (0.28.0)
 
 `divoid_reply_message` (for a Slack message, with a saved `reply_id`) and `divoid_slack_send` accept `format="blockKit"` with `card={"blocks": [...], "text": ...}` and no body; `text` is the fallback shown in notifications. Teams takes no `blockKit`, Slack no Adaptive Card. Mentions are declared as for markdown and written as `<at>Name</at>` in the card text or in `mrkdwn`/`markdown` text, or as `<@id>` or a rich text `user` element; inside rich text only text, link, emoji, color, date, channel and declared users are allowed. A click on a button (link buttons and changes of a select or checkbox alone do not count) arrives as an inbox message of kind `submission` with the button and the form values; `divoid_slack_get_activity` reads the whole click. The clicked message's timestamp equals the send's `outboundActivityId`.
+
+## Slack files (0.29.0)
+
+`divoid_reply_message` and `divoid_slack_send` accept `format="file"` with `file_path` (optional `file_name`, `file_content_type`), at most 62586880 bytes; `body` is the optional description and no mentions are taken. The bytes are staged first and become visible only when the send succeeds; a file receipt carries no `outboundActivityId`. Repeating the same call under the same UUID returns the stored receipt. `divoid_slack_download_attachment(message_id, index, path)` saves a received file, with `index` counting the `attachments` of `divoid_slack_get_activity`.
 
 ## Teams replies (0.21.0)
 

@@ -1,4 +1,4 @@
-"""Freeze a contained local file into a caller-owned logical Teams operation."""
+"""Freeze a contained local file into a caller-owned logical Teams or Slack operation."""
 
 from __future__ import annotations
 
@@ -16,6 +16,13 @@ from .. import contained_files, http_client
 from ..errors import InvariantViolation, make_error_content
 
 MAX_BYTES = 62_586_880
+
+
+def _code(body: bytearray) -> Any:
+    try:
+        return json.loads(body).get("code")
+    except (ValueError, AttributeError):
+        return None
 
 
 async def stage(route: str, file_path: str, name: str | None, content_type: str | None) -> dict[str, Any]:
@@ -79,6 +86,8 @@ async def stage(route: str, file_path: str, name: str | None, content_type: str 
                     if len(body) + len(chunk) > 65_536:
                         raise ValueError("Oversize stage response")
                     body.extend(chunk)
+                if response.status_code == 409 and _code(body) == "file_claimed":
+                    return {"file": descriptor}
                 if response.status_code != 200:
                     return {"isError": True, "http_status": response.status_code,
                             "content": make_error_content("file-stage-failed", "File staging was not accepted; no native send was requested.")}
