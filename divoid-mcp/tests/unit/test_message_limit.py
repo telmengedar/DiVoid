@@ -103,6 +103,10 @@ _OVERSIZED_READS = [
      _page({"id": 1, "body": _HUGE}), "continue_offset"),
     ("divoid_teams_targets", {}, _page({"name": _HUGE}), "continue_offset"),
     ("divoid_teams_people", {}, _page({"name": _HUGE}), "continue_offset"),
+    ("divoid_slack_targets", {}, _page({"name": _HUGE}), "continue_cursor"),
+    ("divoid_slack_people", {}, _page({"name": _HUGE}), "continue_cursor"),
+    ("divoid_get_slack_send", {"send_id": "7d6f1c1e-1111-4222-8333-444455556666"},
+     httpx.Response(200, json={"slackCode": _HUGE}), "no paging"),
     ("divoid_list_node_hooks", {}, httpx.Response(200, json=[{"tag": _HUGE}]), "node_id"),
     ("divoid_slack_get_activity", {"message_id": 1},
      httpx.Response(200, json={"text": _HUGE}), "no paging"),
@@ -240,6 +244,7 @@ _CHANGING_TOOLS = (
     "divoid_send_message",
     "divoid_set_content",
     "divoid_set_status",
+    "divoid_slack_send",
     "divoid_teams_download_attachment",
     "divoid_teams_send",
     "divoid_unlink_nodes",
@@ -267,6 +272,9 @@ _READ_ADVICE = {
     "divoid_teams_get_activity": ("no paging",),
     "divoid_teams_get_attachment": ("no paging",),
     "divoid_slack_get_activity": ("no paging",),
+    "divoid_slack_targets": ("smaller count", "continue_cursor"),
+    "divoid_slack_people": ("smaller count", "continue_cursor"),
+    "divoid_get_slack_send": ("no paging",),
 }
 
 
@@ -288,6 +296,14 @@ def test_changing_tool_is_never_presented_as_safe_to_repeat(tool: str) -> None:
 
     assert "may have taken effect. Do not repeat it" in text
     assert "repeating the call" not in text
+
+
+def test_slack_send_is_checked_through_its_receipt_not_through_nodes() -> None:
+    text = _advice("divoid_slack_send")
+
+    assert "divoid_get_slack_send(send_id)" in text
+    assert "never use a new send_id" in text
+    assert "divoid_get_node" not in text
 
 
 @pytest.mark.parametrize("tool", _READ_ADVICE)

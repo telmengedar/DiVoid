@@ -27,6 +27,7 @@ _BODY_BY_NODE = (
     "divoid_download_content(node_id, path) and read the file in parts."
 )
 _TEAMS_PAGING = "Ask for a smaller count and page on with continue_offset."
+_SLACK_PAGING = "Ask for a smaller count and page on with continue_cursor."
 
 _HOW_TO_GET_LESS = {
     "divoid_list": (
@@ -53,6 +54,8 @@ _HOW_TO_GET_LESS = {
     "divoid_list_node_hooks": "Filter by node_id or user_id.",
     "divoid_teams_targets": _TEAMS_PAGING,
     "divoid_teams_people": _TEAMS_PAGING,
+    "divoid_slack_targets": _SLACK_PAGING,
+    "divoid_slack_people": _SLACK_PAGING,
 }
 
 _NO_PAGING = "This tool has no paging; repeating the call gives the same result."
@@ -65,13 +68,22 @@ _READ_WITHOUT_PAGING = frozenset(
         "divoid_teams_get_activity",
         "divoid_teams_get_attachment",
         "divoid_slack_get_activity",
+        "divoid_get_slack_send",
     }
 )
 
 _ALREADY_EXECUTED = (
     "The call was already processed and may have taken effect. Do not repeat it before "
-    "checking the current state, for example with divoid_get_node or divoid_list."
+    "checking "
 )
+
+_CHECK_STATE = "the current state, for example with divoid_get_node or divoid_list."
+
+_HOW_TO_CHECK = {
+    "divoid_slack_send": (
+        "the saved receipt with divoid_get_slack_send(send_id), and never use a new send_id."
+    ),
+}
 
 
 def bound_tool_results(server: Server) -> None:
@@ -106,7 +118,10 @@ def wire_size(result: types.ServerResult, request_id: RequestId) -> int:
 def _too_large(name: str, size: int) -> types.ServerResult:
     advice = _HOW_TO_GET_LESS.get(name)
     if advice is None:
-        advice = _NO_PAGING if name in _READ_WITHOUT_PAGING else _ALREADY_EXECUTED
+        advice = (
+            _NO_PAGING if name in _READ_WITHOUT_PAGING
+            else _ALREADY_EXECUTED + _HOW_TO_CHECK.get(name, _CHECK_STATE)
+        )
     text = (
         f"result_too_large: the answer of {name[:100]} would be {size} bytes on the wire; "
         f"the limit is {MAX_MESSAGE_BYTES}, kept below the size at which a client drops the "

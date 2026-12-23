@@ -68,7 +68,10 @@ public sealed class SlackFixture : IDisposable {
             ["DIVOID_KEY_PEPPER"] = Pepper
         };
         foreach (KeyValuePair<string, string?> item in overrides)
-            configuration[item.Key] = item.Value;
+            if (item.Value == null)
+                configuration.Remove(item.Key);
+            else
+                configuration[item.Key] = item.Value;
         factory = TestSetup.CreateTestFactory<Backend.Host.Program>(databasePath: ":memory:", configuration: configuration,
             configureServices: services => {
                 services.RemoveAll<IHostedService>();
@@ -99,18 +102,20 @@ public sealed class SlackFixture : IDisposable {
     /// <summary>The bound recipient.</summary>
     public long RecipientId { get; }
 
-    /// <summary>The administrator who owns the partner list.</summary>
+    /// <summary>The administrator who owns the operator lists.</summary>
     public long ListOwnerId { get; }
 
-    /// <summary>Creates a bound recipient, a member, a partner and an open-capable channel without any partner list.</summary>
+    /// <summary>Creates a bound recipient who may send freely, a member, a partner and an open-capable channel without any partner list.</summary>
     /// <param name="postgres">Whether to run on PostgreSQL.</param>
     /// <param name="overrides">Configuration which replaces the defaults.</param>
     /// <param name="bind">Whether the app is bound to the recipient.</param>
     /// <param name="recipientPermissions">The account permissions of the recipient.</param>
     /// <param name="configureServices">Further replacements of application services.</param>
+    /// <param name="allowSender">Whether the trusted sender list names the recipient.</param>
     /// <returns>The running fixture.</returns>
     public static async Task<SlackFixture> CreateAsync(bool postgres = false, Dictionary<string, string?>? overrides = null,
-        bool bind = true, string[]? recipientPermissions = null, Action<IServiceCollection>? configureServices = null) {
+        bool bind = true, string[]? recipientPermissions = null, Action<IServiceCollection>? configureServices = null,
+        bool allowSender = true) {
         SlackDatabase database = await SlackDatabase.CreateAsync(postgres);
         long recipient = await database.AddUserAsync(recipientPermissions ?? ["read", "write"]);
         long listOwner = await database.AddUserAsync("read", "write", "admin");
@@ -120,6 +125,8 @@ public sealed class SlackFixture : IDisposable {
         fixture.Slack.Users[Member] = User(OwnTeam, "Ada Member");
         fixture.Slack.Users[Partner] = User(PartnerTeam, "Pat Partner");
         fixture.Slack.Channels[Channel] = new Dictionary<string, object> { ["is_member"] = true };
+        if (allowSender)
+            await fixture.AddSenderListAsync(recipient.ToString());
         return fixture;
     }
 
@@ -137,6 +144,12 @@ public sealed class SlackFixture : IDisposable {
     /// <returns>The node identifier.</returns>
     public Task<long> AddPartnerListAsync(string content) =>
         Database.AddNodeAsync("slack-partner-channels", "partners", ListOwnerId, NodeAccess.Read, content);
+
+    /// <summary>Adds the trusted sender list.</summary>
+    /// <param name="content">The lines of the list.</param>
+    /// <returns>The node identifier.</returns>
+    public Task<long> AddSenderListAsync(string content) =>
+        Database.AddNodeAsync("slack-allowed-senders", "senders", ListOwnerId, NodeAccess.Read, content);
 
     /// <summary>Builds the event of a human message with a fresh timestamp.</summary>
     /// <param name="user">The writing user.</param>

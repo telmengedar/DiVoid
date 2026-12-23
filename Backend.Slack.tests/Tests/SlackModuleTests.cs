@@ -78,6 +78,24 @@ public sealed class SlackModuleTests {
     }
 
     [Test, Parallelizable]
+    [Description("A leftover sender setting neither stops the start nor allows the named user to send.")]
+    [TestCase("Slack:AllowedSenderIds:0", "1")]
+    [TestCase("Slack:AllowedSenderIds:0", "0")]
+    [TestCase("Slack:AllowedSenderIds:0", "nobody")]
+    [TestCase("Slack:AllowedSenderIds", "1")]
+    public async Task ConfigureServices_FormerSenderKeySet_IsIgnored(string setting, string value) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(
+            overrides: new Dictionary<string, string?> { [setting] = value }, allowSender: false);
+        Assert.That(fixture.RecipientId, Is.EqualTo(1));
+        string key = await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read");
+
+        HttpResponseMessage response = await fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, "api/slack/people"), key);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden), await response.Content.ReadAsStringAsync());
+        Assert.That(fixture.Slack.Calls, Is.Empty);
+    }
+
+    [Test, Parallelizable]
     [Description("A leftover list owner setting neither stops the start nor lets the list of the named user open a channel.")]
     [TestCase("3")]
     [TestCase("0")]

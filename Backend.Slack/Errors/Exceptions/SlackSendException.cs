@@ -4,7 +4,7 @@ using Pooshit.AspNetCore.Services.Errors;
 
 namespace Backend.Errors.Exceptions;
 
-/// <summary>A send which Slack did not confirm.</summary>
+/// <summary>A send or list which Slack did not confirm.</summary>
 public sealed class SlackSendException : MessageReplyException {
     /// <summary>Creates the failure.</summary>
     /// <param name="status">The public HTTP status.</param>

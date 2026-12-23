@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using Backend.Models.Slack;
@@ -27,7 +28,8 @@ public sealed class SlackWebApi : ISlackWebApi {
     }
 
     /// <inheritdoc />
-    public async Task<T> GetAsync<T>(string method, QueryParameters parameters, CancellationToken budget) where T : SlackResponse {
+    public async Task<T> GetAsync<T>(string method, QueryParameters parameters, CancellationToken budget,
+        Action<int?> rateLimited = null) where T : SlackResponse {
         try {
             using HttpRequestMessage request = new(HttpMethod.Get, Rest.PathQuery(parameters, Host, method));
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.BotToken);
@@ -39,6 +41,8 @@ public sealed class SlackWebApi : ISlackWebApi {
                 return answer;
             }
             logger.LogWarning("event=slack.api.failed method={Method} status={Status}", method, (int)response.StatusCode);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                rateLimited?.Invoke((int?)response.Headers.RetryAfter?.Delta?.TotalSeconds);
         } catch (Exception exception) {
             logger.LogWarning("event=slack.api.failed method={Method} exception={Exception}", method, exception.GetType().Name);
         }

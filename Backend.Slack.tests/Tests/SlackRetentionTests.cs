@@ -63,6 +63,24 @@ public sealed class SlackRetentionTests {
     }
 
     [Test, Parallelizable]
+    [Description("The record of a send which answers no message outlives the retention pass, so its UUID never sends again.")]
+    public async Task CleanupAsync_FreeSend_KeepsItsRecord([Values(false, true)] bool postgres) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(postgres);
+        long expired = await fixture.DeliverAsync(fixture.Message());
+        foreach (long id in new[] { expired, 0L })
+            await fixture.Database.Entities.Insert<SlackDelivery>()
+                .Columns(row => row.MessageId, row => row.CallerId, row => row.SendId)
+                .Values(id, fixture.RecipientId, Guid.NewGuid().ToString("D")).ExecuteAsync();
+        await fixture.Database.Entities.Update<SlackInbound>().Set(row => row.ExpiresAt == 1L)
+            .Where(row => row.MessageId == expired).ExecuteAsync();
+        using IServiceScope scope = fixture.Services.CreateScope();
+
+        await scope.ServiceProvider.GetRequiredService<ISlackRetentionService>().CleanupAsync();
+
+        Assert.That((await fixture.DeliveriesAsync()).Select(delivery => delivery.MessageId), Is.EqualTo(new[] { 0L }));
+    }
+
+    [Test, Parallelizable]
     [Description("The background worker starts the expiry without being asked.")]
     public async Task StartAsync_DeletedMessage_SetsTheExpiry() {
         using SlackFixture fixture = await SlackFixture.CreateAsync();

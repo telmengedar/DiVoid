@@ -1,0 +1,109 @@
+"""Explicit idempotent free Slack sends and side-effect-free receipt inspection."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import mcp.server.fastmcp as fastmcp
+
+from .. import http_client
+from ..config import DivoidConfig
+from ..errors import make_error_content, map_http_error, map_unreachable
+
+_CODES = {
+    "invalid-body", "mention-mismatch", "send_forbidden", "send_not_found", "send_conflict",
+    "send_in_progress", "send_outcome_unknown", "send_failed", "send_rate_limited",
+    "send_unavailable",
+}
+
+
+async def _execute(send_id: str, config: DivoidConfig,
+                   body: dict[str, Any] | None = None) -> dict[str, Any]:
+    try:
+        identifier = UUID(send_id)
+        if not identifier.int:
+            raise ValueError("zero UUID")
+    except (ValueError, TypeError, AttributeError):
+        return {"isError": True, "content": make_error_content(
+            "invalid_send_id", "send_id must be a saved nonzero UUID.")}
+    key = str(identifier)
+    context = "send saved Slack message" if body is not None else "inspect Slack send receipt"
+    try:
+        response = await http_client.post_json("slack/messages", {"sendId": key, **body}) \
+            if body is not None else await http_client.get(f"slack/messages/{key}")
+    except http_client.DiVoidUnreachable as exc:
+        code, message = map_unreachable(exc, config.api_key, context)
+        if body is not None:
+            message += (" The send outcome may be unknown. Inspect the saved send_id receipt; "
+                        "never generate a replacement key or retry automatically.")
+        return {"isError": True, "content": make_error_content(code, message)}
+    if response.ok:
+        return response.json()
+    code, message = map_http_error(response.status, response.body, config.api_key, context)
+    selected: dict[str, Any] = {}
+    try:
+        fields = response.json()
+        if fields.get("code") in _CODES:
+            code = fields["code"]
+        if code == "send_not_found":
+            message = (f"{context}: no send is recorded under this send_id. Sending the saved "
+                       "request with divoid_slack_send under the same send_id is safe.")
+        upstream = fields.get("slackCode")
+        if isinstance(upstream, str) and 0 < len(upstream) <= 128 \
+                and all(c.isascii() and (c.isalnum() or c in "_.-") for c in upstream):
+            selected["slackCode"] = upstream
+        if isinstance(fields.get("retryAfter"), int) and not isinstance(fields["retryAfter"], bool):
+            selected["retryAfter"] = fields["retryAfter"]
+        refused = fields.get("refusedText")
+        if isinstance(refused, str) and 0 < len(refused) <= 64:
+            selected["refusedText"] = refused
+            message += f" Refused part of the text: {refused} Rewrite it and send again."
+    except (ValueError, TypeError, AttributeError):
+        pass
+    if body is not None and response.status >= 500 and code != "send_unavailable":
+        message += " Inspect the saved receipt; do not retry automatically or change the send_id."
+    return {"isError": True, "content": make_error_content(code, message),
+            "http_status": response.status, **selected}
+
+
+def register(mcp_server: fastmcp.FastMCP) -> None:
+    """Register the Slack free send and receipt tools."""
+    config: DivoidConfig = mcp_server.config  # type: ignore[attr-defined]
+
+    @mcp_server.tool(description=(
+        "Send one explicitly authorized SLACK message which answers nothing. Use this for people "
+        "and channels in Slack (ids from divoid_slack_people / divoid_slack_targets); use "
+        "divoid_teams_send only for Microsoft Teams targets, which have other ids. To answer a "
+        "received Slack message use divoid_reply_message with a reply_id, not this tool. "
+        "Requires an enabled caller with write permission on the server's Slack sender list. "
+        "Save a nonzero UUID send_id and the exact request before the first attempt. target is "
+        "exactly {conversationId: C.../G.../D...} or {userId: U.../W...}. body is markdown of at "
+        "most 12000 characters; no card, file or thread. Only users declared in mentions "
+        "{id: Slack user id, name} with a matching literal <at>Name</at> tag are notified; other "
+        "text starting with <! or <@ and @here, @channel, @everyone are refused, also in code. "
+        "The same send_id and request returns the stored receipt without sending; a changed text "
+        "or target under it is refused (send_conflict). send_unavailable means nothing was sent "
+        "and the send_id stays usable. send_failed and send_rate_limited permit only an "
+        "understood explicit retry with the same send_id. sending/unknown "
+        "(send_outcome_unknown) may have been posted: inspect divoid_get_slack_send, never "
+        "resend or generate a new send_id."
+    ))
+    async def divoid_slack_send(send_id: str, target: dict[str, str], body: str,
+                                mentions: list[dict[str, str]] | None = None) -> dict[str, Any]:
+        request: dict[str, Any] = {"target": target, "body": body}
+        if mentions is not None:
+            request["mentions"] = mentions
+        return await _execute(send_id, config, request)
+
+    @mcp_server.tool(description=(
+        "Inspect this caller's receipt of one divoid_slack_send by its saved send_id, without "
+        "sending anything. This is for Slack sends; Teams sends are read with "
+        "divoid_get_teams_send and replies with divoid_get_message_reply. Requires read "
+        "permission and the server's Slack sender list. Returns sendId, transport, state, "
+        "conversationId, the confirmed outboundActivityId and the slackCode of an attempt which "
+        "was not confirmed. sending/unknown never permit a resend. A missing receipt is 404 and "
+        "creates nothing."
+    ))
+    async def divoid_get_slack_send(send_id: str) -> dict[str, Any]:
+        return await _execute(send_id, config)

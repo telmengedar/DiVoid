@@ -31,6 +31,8 @@ public sealed class SlackModule : IServerModule {
         services.TryAddSingleton(TimeProvider.System);
         services.AddTransient<ISlackDeliveryService, SlackDeliveryService>();
         services.AddTransient<IMessageReplyChannel, SlackReplyChannel>();
+        services.AddTransient<ISlackSendService, SlackSendService>();
+        services.AddTransient<ISlackDirectoryService, SlackDirectoryService>();
         services.AddHostedService<SlackRetentionWorker>();
         services.AddMvcCore().AddApplicationPart(typeof(SlackModule).Assembly);
     }

@@ -16,7 +16,7 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 
 (Windows: `%USERPROFILE%\.divoid-mcp\venv`, `\Scripts\python.exe`, `\Scripts\divoid-mcp.exe`.) Registering the console script by absolute path, rather than `python -m divoid_mcp`, is deliberate — see `docs/install.md` Step 1 for why.
 
-## Tools (35)
+## Tools (39)
 
 | Tool | What it does |
 |---|---|
@@ -55,6 +55,10 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 | `divoid_teams_get_attachment` | Read one original zero-based attachment descriptor and explicit byte availability |
 | `divoid_teams_download_attachment` | Stream one completed retained attachment to a contained atomic local destination |
 | `divoid_slack_get_activity` | Read the original recipient's retained, untrusted content of one Slack message |
+| `divoid_slack_targets` | List, live from Slack, the conversations the app is in |
+| `divoid_slack_people` | List, live from Slack, the active people of the workspace |
+| `divoid_slack_send` | Initiate an authorized explicit Slack send under a saved UUID and exact request |
+| `divoid_get_slack_send` | Inspect that caller-owned saved Slack send receipt without sending |
 
 ## Answer size limit (0.26.1)
 
@@ -72,7 +76,7 @@ divoid-mcp --inbox-events
 ```
 
 This separate package mode uses the existing credential configuration and opens one authenticated
-`GET /api/v1/messagechanges`. Default MCP operation remains JSON-RPC with the same 35 tools and
+`GET /api/v1/messagechanges`. Default MCP operation remains JSON-RPC with the same 39 tools and
 resources. The child does not list, process or delete messages, reconnect, or fall back to polling.
 It flushes only fixed NDJSON records: a backend-confirmed `ready` with version 1, coverage
 `postgres-database`, `replay=false`, `resyncRequired=true`, then `{"event":"invalidate"}` hints.
@@ -116,6 +120,10 @@ host adoption. Tool names, arguments, reply destinations and receipt semantics s
 ## Slack replies (0.26.0)
 
 `divoid_reply_message` also answers Slack messages. It needs a saved `reply_id` for them; a call without one is answered 404. The reply goes into the message's thread in channels and stays flat in direct and group messages outside a thread. Slack takes markdown of at most 12000 characters, without card or file. Only users declared in `mentions` are notified, with their Slack user id as `id` and a matching `<at>Name</at>` tag; other text starting with `<!` or `<@` and `@here`, `@channel`, `@everyone` are refused, also inside code, and `refusedText` names the part to rewrite. An error carries `slackCode` and, after a rate limit, `retryAfter`. The rules for `reply_id` under Teams replies apply unchanged.
+
+## Slack free sends and lists (0.27.0)
+
+`divoid_slack_send` writes to a Slack person (`target={"userId": ...}`) or conversation (`target={"conversationId": ...}`) without a message to answer; Teams targets are written to with `divoid_teams_send` instead. `divoid_slack_people` and `divoid_slack_targets` find the ids; pass `continue` back as `continue_cursor`. The server allows only the senders on the `slack-allowed-senders` list in DiVoid. Save a nonzero UUID `send_id` and the exact request before the first attempt: the same pair returns the stored receipt (`divoid_get_slack_send`), a changed text or target is refused, `send_unavailable` means nothing was sent, and `unknown` is never sent again. Text rules are those of Slack replies.
 
 ## Teams replies (0.21.0)
 
