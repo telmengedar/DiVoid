@@ -63,7 +63,7 @@ public class Startup
     /// <param name="options">options to modify</param>
     void ConfigureMvc(MvcOptions options)
     {
-        options.InputFormatters.Insert(0, new JsonInputFormatter());
+        options.InputFormatters.Insert(0, new JsonInputFormatter { RequireBody = true });
         options.OutputFormatters.Insert(0, new JsonOutputFormatter());
         options.OutputFormatters.Insert(0, new JsonStreamOutputFormatter());
     }

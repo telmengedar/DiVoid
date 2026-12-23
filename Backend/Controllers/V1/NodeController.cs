@@ -207,7 +207,7 @@ namespace Backend.Controllers.V1
         [Authorize(Policy = "write")]
         public Task<NodeDetails> PatchContent(long nodeId, [FromBody] ContentEdit[] edits, CancellationToken ct)
         {
-            logger.LogInformation("Editing content of node '{nodeId}' with {count} edit(s)", nodeId, edits?.Length ?? 0);
+            logger.LogInformation("Editing content of node '{nodeId}' with {count} edit(s)", nodeId, edits.Length);
             (long callerId, bool isAdmin) = ResolveCaller();
             return nodeService.PatchContent(nodeId, edits, callerId, isAdmin, ct);
         }

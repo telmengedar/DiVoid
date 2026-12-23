@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Net;
 using Backend.Hosting;
 using Backend.Modules;
 using Microsoft.AspNetCore.Hosting;
@@ -71,9 +72,23 @@ public static class TestSetup
     /// <param name="configuration">settings applied after the defaults, overriding them</param>
     /// <returns>host which the caller starts and disposes</returns>
     public static IHost CreateTestHost(IServerModule[] modules, Action<IServiceCollection> configureServices, IReadOnlyDictionary<string, string?> configuration)
-        => new HostBuilder().ConfigureWebHost(web => web
-            .UseTestServer()
-            .ConfigureAppConfiguration((_, config) => {
+        => CreateHost(web => web.UseTestServer(), modules, configureServices, configuration);
+
+    /// <summary>
+    /// creates a host on a real Kestrel server listening on a free loopback port, which composes the given modules and no entry point:
+    /// the configuration names the SQLite database file, no external dependencies
+    /// </summary>
+    /// <param name="modules">modules composed into the application</param>
+    /// <param name="configureServices">replacement of registrations after the application registered its own</param>
+    /// <param name="configuration">settings applied after the defaults, overriding them</param>
+    /// <returns>host which the caller starts and disposes</returns>
+    public static IHost CreateKestrelHost(IServerModule[] modules, Action<IServiceCollection> configureServices, IReadOnlyDictionary<string, string?> configuration)
+        => CreateHost(web => web.UseKestrel(options => options.Listen(IPAddress.Loopback, 0)), modules, configureServices, configuration);
+
+    static IHost CreateHost(Action<IWebHostBuilder> server, IServerModule[] modules, Action<IServiceCollection> configureServices, IReadOnlyDictionary<string, string?> configuration)
+        => new HostBuilder().ConfigureWebHost(web => {
+            server(web);
+            web.ConfigureAppConfiguration((_, config) => {
                 config.AddInMemoryCollection(new Dictionary<string, string?> {
                     ["Database:Type"] = "Sqlite",
                     ["Database:Source"] = ":memory:"
@@ -81,7 +96,8 @@ public static class TestSetup
                 config.AddInMemoryCollection(configuration);
             })
             .UseDiVoid(modules)
-            .ConfigureTestServices(configureServices)).Build();
+            .ConfigureTestServices(configureServices);
+        }).Build();
 
     /// <summary>
     /// wraps the test server's <see cref="System.Net.Http.HttpMessageHandler"/> in an
