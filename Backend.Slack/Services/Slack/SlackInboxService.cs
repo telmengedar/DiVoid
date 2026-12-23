@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using Backend.Errors.Exceptions;
@@ -24,8 +23,6 @@ namespace Backend.Services.Slack;
 
 /// <inheritdoc />
 public sealed class SlackInboxService : ISlackInboxService {
-    const int MentionCandidates = 10;
-    static readonly TimeSpan LookupLimit = TimeSpan.FromSeconds(10);
     static readonly TimeSpan DownloadLimit = TimeSpan.FromSeconds(100);
     readonly IEntityManager database;
     readonly IUserService users;
@@ -64,7 +61,6 @@ public sealed class SlackInboxService : ISlackInboxService {
     /// <inheritdoc />
     public async Task<SlackActivityDetails> GetActivityAsync(long callerId, long messageId) {
         SlackInbound row = await Retained(callerId, messageId);
-        using CancellationTokenSource limit = new(LookupLimit);
         return new SlackActivityDetails {
             MessageId = messageId,
             Untrusted = true,
@@ -78,7 +74,7 @@ public sealed class SlackInboxService : ISlackInboxService {
                 SenderWorkspaceId = row.SenderWorkspaceId
             },
             ExpiresAt = row.ExpiresAt,
-            Attachments = await AttachmentsOf(row, limit.Token),
+            Attachments = AttachmentsOf(row),
             Payload = Json.Read<Dictionary<string, object>>(row.Payload)
         };
     }
@@ -88,7 +84,7 @@ public sealed class SlackInboxService : ISlackInboxService {
         SlackInbound row = await Retained(callerId, messageId);
         using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(DownloadLimit);
-        SlackFile[] attachments = await AttachmentsOf(row, limit.Token);
+        SlackFile[] attachments = AttachmentsOf(row);
         if (index < 0 || index >= attachments.Length)
             throw Gone();
         SlackFileResponse answer = await api.GetAsync<SlackFileResponse>("files.info",
@@ -115,7 +111,7 @@ public sealed class SlackInboxService : ISlackInboxService {
             }
             spool = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), FileMode.CreateNew, FileAccess.ReadWrite,
                 FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
-            string digest = await Spool(response, spool, file.Size, limit.Token);
+            string digest = await Spool(messageId, response, spool, file.Size, limit.Token);
             spool.Position = 0;
             SlackFileContent content = new(spool,
                 MediaTypeHeaderValue.TryParse(file.Mimetype, out _) ? file.Mimetype : "application/octet-stream", file.Name, digest);
@@ -138,46 +134,28 @@ public sealed class SlackInboxService : ISlackInboxService {
         return row;
     }
 
-    async Task<SlackFile[]> AttachmentsOf(SlackInbound row, CancellationToken budget) {
-        SlackEvent received = Json.Read<SlackEnvelope>(row.Payload).Event;
-        if (received?.Files != null)
-            return received.Files;
-        return received?.Type == "app_mention" ? await MentionedFiles(received, budget) : [];
-    }
+    static SlackFile[] AttachmentsOf(SlackInbound row) => Json.Read<SlackEnvelope>(row.Payload).Event?.Files ?? [];
 
-    async Task<SlackFile[]> MentionedFiles(SlackEvent mention, CancellationToken budget) {
-        long until = (long)decimal.Parse(mention.Ts, CultureInfo.InvariantCulture) + 1;
-        SlackFileListResponse listed = await api.GetAsync<SlackFileListResponse>("files.list", new QueryParameters(
-            new QueryParameter("channel", mention.Channel), new QueryParameter("user", mention.User),
-            new QueryParameter("ts_to", until.ToString(CultureInfo.InvariantCulture)),
-            new QueryParameter("count", MentionCandidates.ToString(CultureInfo.InvariantCulture))), budget);
-        List<SlackHostedFile> shown = new();
-        foreach (SlackHostedFile file in listed?.Files ?? []) {
-            Dictionary<string, Dictionary<string, SlackShare[]>> shares = file.Shares ?? (await api.GetAsync<SlackFileResponse>(
-                "files.info", new QueryParameters(new QueryParameter("file", file.Id)), budget))?.File?.Shares;
-            if (shares?.Values.Any(kind => kind.GetValueOrDefault(mention.Channel)?.Any(share => share.Ts == mention.Ts) == true) == true)
-                shown.Add(file);
-        }
-        return shown.OrderBy(file => file.Id, StringComparer.Ordinal)
-            .Select(file => new SlackFile { Id = file.Id, Name = file.Name, Mimetype = file.Mimetype, Size = file.Size })
-            .ToArray();
-    }
-
-    static async Task<string> Spool(HttpResponseMessage response, Stream spool, long? size, CancellationToken limit) {
+    async Task<string> Spool(long messageId, HttpResponseMessage response, Stream spool, long? size, CancellationToken limit) {
         using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using Stream body = await response.Content.ReadAsStreamAsync(limit);
+        byte[] buffer = new byte[81920];
         long count = 0;
-        try {
-            await using Stream body = await response.Content.ReadAsStreamAsync(limit);
-            byte[] buffer = new byte[81920];
-            int read;
-            while ((read = await body.ReadAsync(buffer, limit)) != 0 && (count += read) <= size) {
-                digest.AppendData(buffer, 0, read);
-                await spool.WriteAsync(buffer.AsMemory(0, read), limit);
-            }
-        } catch (IOException) {
-            throw Mismatch();
+        int read;
+        while ((read = await Receive(messageId, body, buffer, limit)) != 0 && (count += read) <= size) {
+            digest.AppendData(buffer, 0, read);
+            await spool.WriteAsync(buffer.AsMemory(0, read), limit);
         }
         return count == size ? Convert.ToHexStringLower(digest.GetHashAndReset()) : throw Mismatch();
+    }
+
+    async Task<int> Receive(long messageId, Stream body, byte[] buffer, CancellationToken limit) {
+        try {
+            return await body.ReadAsync(buffer, limit);
+        } catch (IOException exception) {
+            logger.LogWarning("event=slack.download.broken messageId={MessageId} exception={Exception}", messageId, exception.GetType().Name);
+            throw Mismatch();
+        }
     }
 
     static MessageReplyException Gone() => new(HttpStatusCode.NotFound, "file_not_found", "This message has no such file, or Slack no longer holds it.");

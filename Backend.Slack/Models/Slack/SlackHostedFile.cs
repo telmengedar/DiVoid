@@ -3,7 +3,7 @@ using Pooshit.Reflection;
 
 namespace Backend.Models.Slack;
 
-/// <summary>A file as Slack's file lookups describe it.</summary>
+/// <summary>A file as Slack's file lookup describes it.</summary>
 [ReflectType]
 public sealed class SlackHostedFile {
     /// <summary>The Slack file identifier.</summary>
@@ -32,7 +32,4 @@ public sealed class SlackHostedFile {
     /// <summary>The download form of that address.</summary>
     [DataMember(Name = "url_private_download")]
     public string UrlPrivateDownload { get; set; }
-
-    /// <summary>The messages which show the file, by kind of conversation and conversation.</summary>
-    public Dictionary<string, Dictionary<string, SlackShare[]>> Shares { get; set; }
 }

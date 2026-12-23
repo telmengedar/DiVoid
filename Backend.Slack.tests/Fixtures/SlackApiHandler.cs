@@ -100,7 +100,6 @@ public sealed class SlackApiHandler : HttpMessageHandler {
                 ["ok"] = true, ["files"] = new object[] { new Dictionary<string, object> { ["id"] = "F1" } }
             }),
             "files.info" => Found("file", Files, argument, "file_not_found"),
-            "files.list" => Answer(new Dictionary<string, object> { ["ok"] = true, ["files"] = Array.Empty<object>() }),
             "auth.test" => Answer(new Dictionary<string, object> { ["ok"] = true, ["team_id"] = SlackFixture.OwnTeam, ["user_id"] = SlackFixture.BotUser }),
             "users.info" => Found("user", Users, argument, "user_not_found"),
             "conversations.info" => Found("channel", Channels, argument, "channel_not_found"),

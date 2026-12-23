@@ -3,6 +3,7 @@ using Backend.Models.Slack;
 using Backend.Services.Slack;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Pooshit.AspNetCore.Services.Errors;
 
 namespace Backend.Controllers.V1;
 
@@ -26,12 +27,13 @@ public sealed class MessageSlackController(ISlackInboxService inbox) : Controlle
     /// <returns>The untrusted file bytes.</returns>
     [HttpGet("attachments/{index:int}/content")]
     [ProducesResponseType(200)]
-    [ProducesResponseType(401)]
-    [ProducesResponseType(403)]
-    [ProducesResponseType(404)]
-    [ProducesResponseType(409)]
-    [ProducesResponseType(413)]
-    [ProducesResponseType(502)]
+    [ProducesResponseType(401, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(403, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(404, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(409, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(413, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(500, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public async Task<IActionResult> Content(long messageId, int index, CancellationToken ct) {
         SlackFileContent file = await inbox.OpenAttachmentAsync(User.GetDivoidUserId(), messageId, index, ct);
         Response.Headers.CacheControl = "no-store";

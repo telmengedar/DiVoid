@@ -2,9 +2,12 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using Backend.Models.Slack;
 using Backend.tests.Fixtures;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
+using Pooshit.Ocelot.Entities;
+using Pooshit.Ocelot.Tokens;
 
 namespace Backend.tests.Tests;
 
@@ -451,6 +454,12 @@ public sealed class SlackFileTests {
     [Test, Parallelizable]
     [Description("An address which is not Slack's file host over HTTPS gets no request and so no token.")]
     [TestCase("https://evil.example/files.slack.com/report.txt", false)]
+    [TestCase("https://evilslack.com/report.txt", false)]
+    [TestCase("https://evilfiles.slack.com/report.txt", false)]
+    [TestCase("https://slack.com/report.txt", false)]
+    [TestCase("https://other.slack.com/report.txt", false)]
+    [TestCase("https://www.files.slack.com/report.txt", false)]
+    [TestCase("https://files.slack.com./report.txt", false)]
     [TestCase("https://files.slack.com.evil.example/report.txt", false)]
     [TestCase("http://files.slack.com/report.txt", false)]
     [TestCase("https://files.slack.com:8443/report.txt", false)]
@@ -541,54 +550,166 @@ public sealed class SlackFileTests {
     }
 
     [Test, Parallelizable]
-    [Description("A mention which arrives without its files gets exactly the files Slack shows on that message.")]
-    public async Task GetActivity_MentionWithoutFiles_FindsThemInTheFileList() {
+    [Description("A message whose event holds no file has no attachments, and Slack is not asked for any.")]
+    [TestCase("message")]
+    [TestCase("app_mention")]
+    public async Task GetActivity_MessageWithoutFiles_AsksSlackForNone(string type) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
         string key = await Key(fixture);
-        Dictionary<string, object> received = fixture.Message(type: "app_mention");
-        string ts = (string)received["ts"];
-        long message = await fixture.DeliverAsync(received);
-        static Dictionary<string, object> SharedAt(string shared) => new() {
-            ["public"] = new Dictionary<string, object> {
-                [SlackFixture.Channel] = new object[] { new Dictionary<string, object> { ["ts"] = shared } }
-            }
-        };
-        Dictionary<string, object> listed = Hosted(Content().Length);
-        listed["shares"] = SharedAt(ts);
-        Dictionary<string, object> looked = Hosted(Content().Length);
-        looked["shares"] = SharedAt(ts);
-        fixture.Slack.Files["F8"] = looked;
-        fixture.Slack.Files["F7"] = listed;
-        fixture.Slack.Overrides["files.list"] = _ => Task.FromResult(SlackApiHandler.Answer(new Dictionary<string, object> {
-            ["ok"] = true,
-            ["files"] = new object[] {
-                new Dictionary<string, object> { ["id"] = "F8", ["name"] = "looked-up.txt" },
-                listed,
-                new Dictionary<string, object> { ["id"] = "F9", ["name"] = "earlier.txt", ["shares"] = SharedAt("1600000000.000001") }
-            }
-        }));
-        Serve(fixture, Content());
+        long message = await fixture.DeliverAsync(fixture.Message(type: type));
 
         HttpResponseMessage activity = await fixture.GetAsync(Rest.Path(TestSetup.BaseUrl, "api/messages", message, "slack", "activity"), key);
         HttpResponseMessage content = await Fetch(fixture, key, message);
 
-        object[] attachments = (object[])(await Read(activity))["attachments"];
-        Assert.That(attachments.Cast<Dictionary<string, object>>().Select(file => file["id"]), Is.EqualTo(new object[] { "F7", "F8" }));
-        Assert.That(fixture.Slack.Calls.First(call => call.Method == "files.list").Query,
-            Does.Contain("channel=" + SlackFixture.Channel).And.Contain("user=" + SlackFixture.Member).And.Contain("ts_to=1700000001"));
-        Assert.That(await content.Content.ReadAsByteArrayAsync(), Is.EqualTo(Content()));
+        Assert.That(activity.StatusCode, Is.EqualTo(HttpStatusCode.OK), await activity.Content.ReadAsStringAsync());
+        Assert.That((object[])(await Read(activity))["attachments"], Is.Empty);
+        Assert.That(content.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), await content.Content.ReadAsStringAsync());
+        Assert.That(fixture.Slack.Calls.Select(call => call.Method), Has.None.StartsWith("files."));
     }
 
     [Test, Parallelizable]
-    [Description("A plain message without files asks Slack for none.")]
-    public async Task GetActivity_MessageWithoutFiles_AsksSlackForNone() {
+    [Description("An index keeps naming its file: one which is gone or cannot be looked up is never replaced by the next.")]
+    [TestCase("deleted", HttpStatusCode.NotFound)]
+    [TestCase("limited", HttpStatusCode.BadGateway)]
+    public async Task GetContent_EarlierFileUnavailable_ServesNoOtherFile(string state, HttpStatusCode status) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        long message = await fixture.DeliverAsync(fixture.Message());
+        string key = await Key(fixture);
+        Dictionary<string, object> received = fixture.Message(type: "app_mention");
+        received["files"] = new object[] {
+            new Dictionary<string, object> { ["id"] = "F7" }, new Dictionary<string, object> { ["id"] = "F8" }
+        };
+        long message = await fixture.DeliverAsync(received);
+        fixture.Slack.Files["F8"] = Hosted(Content().Length);
+        Serve(fixture, Content());
+        if (state == "limited")
+            fixture.Slack.Overrides["files.info"] = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
 
-        HttpResponseMessage activity = await fixture.GetAsync(
-            Rest.Path(TestSetup.BaseUrl, "api/messages", message, "slack", "activity"), await Key(fixture));
+        HttpResponseMessage first = await Fetch(fixture, key, message);
 
-        Assert.That((object[])(await Read(activity))["attachments"], Is.Empty);
-        Assert.That(fixture.Slack.Calls.Select(call => call.Method), Has.None.StartsWith("files."));
+        Assert.That(first.StatusCode, Is.EqualTo(status), await first.Content.ReadAsStringAsync());
+        Assert.That(fixture.Slack.Calls.Single(call => call.Method == "files.info").Query, Is.EqualTo("file=F7"));
+        Assert.That(fixture.Slack.Requests.Select(request => request.Address.Host), Has.None.EqualTo("files.slack.com"));
+        fixture.Slack.Overrides.Clear();
+        HttpResponseMessage second = await Fetch(fixture, key, message, 1);
+        Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.OK), await second.Content.ReadAsStringAsync());
+        Assert.That(await second.Content.ReadAsByteArrayAsync(), Is.EqualTo(Content()));
+    }
+
+    [Test, Parallelizable]
+    [Description("A body which breaks off while it is read is not served.")]
+    public async Task GetContent_BodyBreaksOff_Returns409() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        long message = await FileMessage(fixture);
+        fixture.Slack.FileHost = _ => new HttpResponseMessage(HttpStatusCode.OK) {
+            Content = new StreamContent(new BrokenStream(Content()[..5]))
+        };
+
+        HttpResponseMessage response = await Fetch(fixture, await Key(fixture), message);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict), await response.Content.ReadAsStringAsync());
+        Assert.That((await Read(response))["code"], Is.EqualTo("file_length_mismatch"));
+        Assert.That(fixture.Logs.Messages, Has.Some.Contains("event=slack.download.broken"));
+    }
+
+    [Test, Parallelizable]
+    [Description("Under one UUID a file differing only in digest, size, type or name is another payload, before and after the send.")]
+    public async Task PostReply_OtherFileUnderSameUuid_Returns409(
+        [Values("digest", "size", "contentType", "name")] string difference, [Values(false, true)] bool sent) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string key = await Key(fixture);
+        long message = await ChannelMessage(fixture);
+        byte[] bytes = Content();
+        Dictionary<string, object> other = Descriptor();
+        switch (difference) {
+            case "digest":
+                bytes[0] = (byte)'T';
+                other = Descriptor(bytes);
+                break;
+            case "size":
+                other["size"] = bytes.Length + 1;
+                break;
+            case "contentType":
+                other["contentType"] = "text/csv";
+                break;
+            default:
+                other["name"] = "other.txt";
+                break;
+        }
+        await Stage(fixture, key, ReplyFile(message));
+        if (sent)
+            Assert.That((await Reply(fixture, key, message)).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        HttpResponseMessage replied = await Reply(fixture, key, message, descriptor: other);
+        HttpResponseMessage staged = await Stage(fixture, key, ReplyFile(message), other, bytes);
+
+        Assert.That(replied.StatusCode, Is.EqualTo(HttpStatusCode.Conflict), await replied.Content.ReadAsStringAsync());
+        Assert.That((await Read(replied))["code"], Is.EqualTo("reply_conflict"));
+        Assert.That(staged.StatusCode, Is.EqualTo(HttpStatusCode.Conflict), await staged.Content.ReadAsStringAsync());
+        Assert.That((await Read(staged))["code"], Is.EqualTo(sent ? "file_claimed" : "reply_conflict"));
+        Assert.That(fixture.Slack.Completions, Has.Length.EqualTo(sent ? 1 : 0));
+        Assert.That(fixture.Slack.Uploads, Has.Length.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("A send which claims the UUID while the file goes up again keeps its upload.")]
+    public async Task PutFile_SendClaimedDuringUpload_Returns409() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string key = await Key(fixture);
+        long message = await ChannelMessage(fixture);
+        await Stage(fixture, key, ReplyFile(message));
+        HttpStatusCode? sent = null;
+        fixture.Slack.Overrides["file-host"] = async _ => {
+            sent = (await Reply(fixture, key, message)).StatusCode;
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+
+        HttpResponseMessage response = await Stage(fixture, key, ReplyFile(message));
+
+        Assert.That(sent, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict), await response.Content.ReadAsStringAsync());
+        Assert.That((await Read(response))["code"], Is.EqualTo("file_claimed"));
+        Assert.That((await fixture.DeliveriesAsync()).Single().FileId, Is.EqualTo("F1"));
+    }
+
+    [Test, Parallelizable]
+    [Description("Of two first stagings of different files under one UUID the one saved first holds it.")]
+    public async Task PutFile_OtherFileStagedDuringUpload_Returns409() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string key = await Key(fixture);
+        long message = await ChannelMessage(fixture);
+        byte[] other = Encoding.UTF8.GetBytes("other");
+        HttpStatusCode? winner = null;
+        fixture.Slack.Overrides["file-host"] = async _ => {
+            fixture.Slack.Overrides.Clear();
+            winner = (await Stage(fixture, key, ReplyFile(message), Descriptor(other), other)).StatusCode;
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+
+        HttpResponseMessage response = await Stage(fixture, key, ReplyFile(message));
+
+        Assert.That(winner, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict), await response.Content.ReadAsStringAsync());
+        Assert.That((await Read(response))["code"], Is.EqualTo("reply_conflict"));
+        SlackDelivery held = (await fixture.DeliveriesAsync()).Single();
+        Assert.That(new[] { held.FileId, held.FileSha256 }, Is.EqualTo(new[] { "F2", (string)Descriptor(other)["sha256"] }));
+    }
+
+    [Test, Parallelizable]
+    [Description("The right to answer which is lost while a reply file goes up leaves nothing staged.")]
+    public async Task PutFile_MessageExpiredDuringUpload_Returns404() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string key = await Key(fixture);
+        long message = await ChannelMessage(fixture);
+        fixture.Slack.Overrides["file-host"] = async _ => {
+            await fixture.Database.Entities.Update<SlackInbound>().Set(row => row.ExpiresAt == 1L)
+                .Where(row => row.MessageId == message).ExecuteAsync();
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+
+        HttpResponseMessage response = await Stage(fixture, key, ReplyFile(message));
+
+        Assert.That(fixture.Slack.Uploads, Has.Length.EqualTo(1));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), await response.Content.ReadAsStringAsync());
+        Assert.That(await fixture.DeliveriesAsync(), Is.Empty);
     }
 }

@@ -68,7 +68,9 @@ public sealed class MessageRepliesController(IEnumerable<IMessageReplyChannel> c
     [ProducesResponseType(404, Type = typeof(ErrorResponse))]
     [ProducesResponseType(409, Type = typeof(ErrorResponse))]
     [ProducesResponseType(413, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(429, Type = typeof(ErrorResponse))]
     [ProducesResponseType(500, Type = typeof(ErrorResponse))]
+    [ProducesResponseType(502, Type = typeof(ErrorResponse))]
     public async Task<MessageFileDescriptor> Stage(long messageId, Guid replyId, CancellationToken cancellationToken) {
         long caller = User.GetDivoidUserId();
         if (replyId == Guid.Empty)
