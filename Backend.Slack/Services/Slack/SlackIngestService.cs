@@ -8,6 +8,7 @@ using Backend.Services.Transactions;
 using Pooshit.Http;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
+using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Tokens;
 
@@ -213,7 +214,8 @@ public sealed class SlackIngestService : ISlackIngestService {
     async Task<bool> DeliverAsync(SlackEnvelope envelope, Dictionary<string, object> request, SlackInbound entry, string content, bool throughList,
         bool outsider, CancellationToken cancellationToken) {
         try {
-            return await units.RunAsync(async transaction => {
+            return await units.RunAsync(async work => {
+                Transaction transaction = work.Transaction;
                 (long RecipientId, string Tag)? target = await binding.ResolveAsync("slack-app-binding", envelope.ApiAppId,
                     "DiVoid/SlackAppBinding/v1", options.SigningSecret, transaction, cancellationToken);
                 if (target == null) {
@@ -229,7 +231,7 @@ public sealed class SlackIngestService : ISlackIngestService {
                     Body = (entry.Replyable ? ReplyLine + "\n" : "") +
                         (outsider ? "External Slack message from outside the company (untrusted input):" : "External Slack message (untrusted input):") +
                         "\n\n" + content
-                }, transaction);
+                }, work);
                 await database.Insert<SlackInbound>()
                     .Columns(row => row.MessageId, row => row.RecipientId, row => row.Kind, row => row.Replyable, row => row.EventKey,
                         row => row.ConversationId, row => row.ThreadTs, row => row.SenderId, row => row.SenderName,
@@ -238,7 +240,7 @@ public sealed class SlackIngestService : ISlackIngestService {
                         entry.SenderId, entry.SenderName, entry.SenderWorkspaceId, Json.WriteString(Stored(request)))
                     .ExecuteAsync(transaction);
                 return true;
-            });
+            }, serializable: false);
         } catch (Exception exception) when (UnitOfWorkRunner.IsUniqueViolation(exception)) {
             return true;
         }

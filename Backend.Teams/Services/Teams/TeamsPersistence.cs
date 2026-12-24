@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using Backend.Services.Transactions;
-using Pooshit.Ocelot.Clients;
 
 namespace Backend.Services.Teams;
 
@@ -35,11 +34,11 @@ static class TeamsPersistence {
     /// <param name="action">The observation writes.</param>
     /// <param name="cancellationToken">The request cancellation.</param>
     /// <returns>The result of the committed attempt.</returns>
-    internal static async Task<T> ObserveTransaction<T>(UnitOfWorkRunner units, Func<Transaction, Task<T>> action, CancellationToken cancellationToken) {
+    internal static async Task<T> ObserveTransaction<T>(UnitOfWorkRunner units, Func<UnitOfWork, Task<T>> action, CancellationToken cancellationToken) {
         for (int attempt = 0; ; ++attempt) {
             cancellationToken.ThrowIfCancellationRequested();
             try {
-                T result = await units.RunAsync(action);
+                T result = await units.RunAsync(action, serializable: false);
                 TeamsAttachmentCaptureWorker.Wake();
                 return result;
             } catch (Exception exception) when (attempt < 3 &&

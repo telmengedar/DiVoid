@@ -4,7 +4,7 @@ using Backend.Models.Messages;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.Services.Embeddings;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Nodes;
 using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
@@ -61,7 +61,7 @@ public class CliLayoutNodesHookTests {
         await new DatabaseModelService(entities, NullLogger<DatabaseModelService>.Instance, [], new ConfigurationBuilder().Build()).StartAsync(CancellationToken.None);
         long userId = await entities.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.Permissions, u => u.CreatedAt)
             .Values("layout-subscriber", true, "[\"read\",\"write\"]", DateTime.UtcNow).ReturnID().ExecuteAsync();
-        NodeService nodes = new(entities, new EmbeddingCapability(false), new UnitOfWorkRunner(entities, new NodeChangeFeed(), []));
+        NodeService nodes = new(entities, new EmbeddingCapability(false), new UnitOfWorkRunner(entities, new ChangeHub(), []));
         long nodeId = (await nodes.CreateNode(new NodeDetails { Name = "unpositioned" }, userId)).Id;
         await nodes.RegisterHook(new NodeHook { NodeId = nodeId, UserId = userId, Tag = "cli-layout" }, userId, false);
         return (userId, nodeId);

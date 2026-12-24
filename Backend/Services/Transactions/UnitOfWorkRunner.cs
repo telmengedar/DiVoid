@@ -1,3 +1,4 @@
+using Backend.Services.ChangeStreams;
 using Backend.Services.NodeChanges;
 using Microsoft.Data.Sqlite;
 using Npgsql;
@@ -10,16 +11,16 @@ namespace Backend.Services.Transactions;
 /// <summary>Runs database work as units of work with retry, observation and change publication.</summary>
 public sealed class UnitOfWorkRunner {
     readonly IEntityManager database;
-    readonly NodeChangeFeed feed;
+    readonly ChangeHub hub;
     readonly IEnumerable<INodeChangeObserver> observers;
 
     /// <summary>Creates a new <see cref="UnitOfWorkRunner"/>.</summary>
     /// <param name="database">The application database.</param>
-    /// <param name="feed">The committed change publication boundary.</param>
+    /// <param name="hub">The hub serving the change streams of this process.</param>
     /// <param name="observers">The registered in-transaction node observers.</param>
-    public UnitOfWorkRunner(IEntityManager database, NodeChangeFeed feed, IEnumerable<INodeChangeObserver> observers) {
+    public UnitOfWorkRunner(IEntityManager database, ChangeHub hub, IEnumerable<INodeChangeObserver> observers) {
         this.database = database;
-        this.feed = feed;
+        this.hub = hub;
         this.observers = observers;
     }
 
@@ -28,16 +29,22 @@ public sealed class UnitOfWorkRunner {
     /// <param name="action">The work to run in the transaction.</param>
     /// <returns>The result of the action.</returns>
     public Task<T> RunAsync<T>(Func<Transaction, Task<T>> action) =>
-        ExecuteAsync(work => action(work.Transaction), false, false, default);
+        ExecuteAsync(work => action(work.Transaction), false, default);
 
-    internal Task<T> RunAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, CancellationToken ct = default) =>
-        ExecuteAsync(action, serializable, true, ct);
+    /// <summary>Runs <paramref name="action"/> as one unit of work whose recorded changes are published when it commits.</summary>
+    /// <typeparam name="T">The result type of the action.</typeparam>
+    /// <param name="action">The work to run in the transaction.</param>
+    /// <param name="serializable">Whether PostgreSQL runs the transaction with serializable isolation.</param>
+    /// <param name="ct">The cancellation of the work.</param>
+    /// <returns>The result of the action.</returns>
+    public Task<T> RunAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, CancellationToken ct = default) =>
+        ExecuteAsync(action, serializable, ct);
 
     internal Task RunAsync(Func<UnitOfWork, Task> action, bool serializable, CancellationToken ct = default) =>
         ExecuteAsync(async work => {
             await action(work);
             return true;
-        }, serializable, true, ct);
+        }, serializable, ct);
 
     /// <summary>Identifies a unique-key conflict of either database.</summary>
     /// <param name="exception">The observed failure.</param>
@@ -57,7 +64,7 @@ public sealed class UnitOfWorkRunner {
         return false;
     }
 
-    async Task<T> ExecuteAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, bool publish, CancellationToken ct) {
+    async Task<T> ExecuteAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, CancellationToken ct) {
         for (int attempt = 0; ; attempt++) {
             ct.ThrowIfCancellationRequested();
             bool commitConfirmed = false;
@@ -68,14 +75,9 @@ public sealed class UnitOfWorkRunner {
                 try {
                     UnitOfWork work = new(database, transaction, observers);
                     T result = await action(work);
-                    void Commit() {
-                        transaction.Commit();
-                        commitConfirmed = true;
-                    }
-                    if (publish)
-                        await feed.CommitAsync(Commit, work.Changes, work.UserId, work.KeyId, ct);
-                    else
-                        Commit();
+                    ct.ThrowIfCancellationRequested();
+                    await CommitAsync(transaction, work.Changes);
+                    commitConfirmed = true;
                     return result;
                 }
                 catch (Exception exception) {
@@ -83,7 +85,7 @@ public sealed class UnitOfWorkRunner {
                     throw;
                 }
                 finally {
-                    await CloseAsync(transaction, connection, failure != null, publish);
+                    Close(transaction, connection, failure != null);
                 }
             }
             catch (Exception exception) when (attempt < 7 && !commitConfirmed && SerializationFailure(exception)) {
@@ -105,7 +107,27 @@ public sealed class UnitOfWorkRunner {
         }
     }
 
-    async Task CloseAsync(Transaction transaction, NpgsqlConnection connection, bool failed, bool publish) {
+    async Task CommitAsync(Transaction transaction, IReadOnlyList<ChangeRecord> changes) {
+        if (changes.Count == 0) {
+            transaction.Commit();
+            return;
+        }
+        if (database.DBClient.DBInfo is PostgreInfo) {
+            await PostgresChangeChannel.NotifyAsync(database, transaction, changes);
+            transaction.Commit();
+            return;
+        }
+        try {
+            transaction.Commit();
+        }
+        catch {
+            hub.Reset();
+            throw;
+        }
+        hub.Publish(changes);
+    }
+
+    static void Close(Transaction transaction, NpgsqlConnection connection, bool failed) {
         try {
             transaction.Dispose();
         }
@@ -113,10 +135,6 @@ public sealed class UnitOfWorkRunner {
             // Pooshit.Ocelot 0.25.0-preview.1 rolls back completed Npgsql transactions during disposal (#24312).
             transaction.DbTransaction.Dispose();
             connection.Dispose();
-        }
-        catch when (publish) {
-            await feed.ResetAsync();
-            throw;
         }
     }
 }

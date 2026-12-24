@@ -1,4 +1,4 @@
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using Backend.Init;
 using Backend.tests.Fixtures;
@@ -41,8 +41,8 @@ public class ApiKeyLastUsedWriteTests
                 ["Auth:Enabled"] = "true"
             })
             .Build();
-        IApiKeyService keySvc = new ApiKeyService(entityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(entityManager, new NodeChangeFeed(), []));
-        UserDetails user = await new UserService(entityManager, new UnitOfWorkRunner(entityManager, new NodeChangeFeed(), [])).CreateUser(new UserParameters { Name = "U" });
+        IApiKeyService keySvc = new ApiKeyService(entityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(entityManager, new ChangeHub(), []));
+        UserDetails user = await new UserService(entityManager, new UnitOfWorkRunner(entityManager, new ChangeHub(), [])).CreateUser(new UserParameters { Name = "U" });
         ApiKeyDetails created = await keySvc.CreateApiKey(new ApiKeyParameters { UserId = user.Id, Permissions = ["read"] });
 
         gate.Arm();

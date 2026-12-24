@@ -1,4 +1,4 @@
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using System.Collections.Generic;
 using System.IO;
@@ -274,7 +274,7 @@ public class NodeListInlineLinkDetailsHttpTests
     public async Task ListPaged_WithLinkDetailsField_SelfLoopRow_IsExcluded()
     {
         using DatabaseFixture fixture = new();
-        NodeService svc = new(fixture.EntityManager, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService svc = new(fixture.EntityManager, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
 
         NodeDetails self = await svc.CreateNode(new NodeDetails { Type = "task", Name = "SelfLoopLinkDetails" }, callerId: 0);
 

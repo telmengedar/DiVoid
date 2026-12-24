@@ -1,4 +1,4 @@
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using System.Linq;
 using System.Linq.Expressions;
@@ -79,7 +79,7 @@ public class SemanticSearchFilterCompositionTests
     /// enabled embedding capability (no real Postgres needed — we only build the
     /// operation tree and render SQL via <see cref="OperationPreparator"/>).
     /// </summary>
-    static NodeService CreateService(IEntityManager em) => new(em, EnabledCapability, new UnitOfWorkRunner(em, new NodeChangeFeed(), []));
+    static NodeService CreateService(IEntityManager em) => new(em, EnabledCapability, new UnitOfWorkRunner(em, new ChangeHub(), []));
 
     /// <summary>
     /// renders a <see cref="LoadOperation{T}"/> to SQL text via
@@ -395,7 +395,7 @@ public class SemanticSearchFilterCompositionTests
     public void SF7a_ListPaged_TypeFilter_WithQuery_OnSqlite_ThrowsCorrectGuardException()
     {
         using DatabaseFixture fixture = new();
-        NodeService svc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService svc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
 
         Assert.ThrowsAsync<SemanticSearchUnavailableException>(
             () => svc.ListPaged(new NodeFilter { Query = "hivemind", Type = ["task"], Count = 10 }, callerId: 0, isAdmin: true),
@@ -407,7 +407,7 @@ public class SemanticSearchFilterCompositionTests
     public void SF7b_ListPaged_StatusFilter_WithQuery_OnSqlite_ThrowsCorrectGuardException()
     {
         using DatabaseFixture fixture = new();
-        NodeService svc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService svc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
 
         Assert.ThrowsAsync<SemanticSearchUnavailableException>(
             () => svc.ListPaged(new NodeFilter { Query = "open work", Status = ["open"], Count = 10 }, callerId: 0, isAdmin: true),
@@ -418,7 +418,7 @@ public class SemanticSearchFilterCompositionTests
     public void SF7c_ListPaged_LinkedToFilter_WithQuery_OnSqlite_ThrowsCorrectGuardException()
     {
         using DatabaseFixture fixture = new();
-        NodeService svc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService svc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
 
         Assert.ThrowsAsync<SemanticSearchUnavailableException>(
             () => svc.ListPaged(new NodeFilter { Query = "linked", LinkedTo = [42L], Count = 10 }, callerId: 0, isAdmin: true),
@@ -429,7 +429,7 @@ public class SemanticSearchFilterCompositionTests
     public void SF7d_ListPagedByPath_WithQuery_OnSqlite_ThrowsCorrectGuardException()
     {
         using DatabaseFixture fixture = new();
-        NodeService svc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService svc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
 
         Assert.ThrowsAsync<SemanticSearchUnavailableException>(
             () => svc.ListPagedByPath(

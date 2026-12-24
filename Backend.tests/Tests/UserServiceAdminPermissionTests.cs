@@ -1,6 +1,6 @@
 using Backend.Models.Auth;
 using Backend.Models.Users;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using Backend.Services.Users;
 using Backend.tests.Fixtures;
@@ -20,7 +20,7 @@ public class UserServiceAdminPermissionTests {
     [TestCase(null, "[\"admin\"]", false, false)]
     public async Task HoldsAdminPermission_AccountAndKey_ReadsBoth(string? account, string? key, bool keyEnabled, bool expected) {
         using DatabaseFixture fixture = new();
-        IUserService users = new UserService(fixture.EntityManager, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        IUserService users = new UserService(fixture.EntityManager, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
         long userId = await fixture.EntityManager.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.Permissions, u => u.CreatedAt)
             .Values("U", true, account, DateTime.UtcNow).ReturnID().ExecuteAsync();
         if (key != null)
@@ -35,7 +35,7 @@ public class UserServiceAdminPermissionTests {
     [Description("Only enabled accounts which hold the permission themselves are listed, keys grant nothing here.")]
     public async Task ListAdminAccounts_MixedUsers_ReturnsEnabledAdminAccounts() {
         using DatabaseFixture fixture = new();
-        IUserService users = new UserService(fixture.EntityManager, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        IUserService users = new UserService(fixture.EntityManager, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
         Task<long> Add(bool enabled, string? permissions) => fixture.EntityManager.Insert<User>()
             .Columns(u => u.Name, u => u.Enabled, u => u.Permissions, u => u.CreatedAt)
             .Values("U", enabled, permissions, DateTime.UtcNow).ReturnID().ExecuteAsync();

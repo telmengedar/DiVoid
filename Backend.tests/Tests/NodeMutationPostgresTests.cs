@@ -1,4 +1,4 @@
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using System.Text;
 using System.Data;
@@ -36,12 +36,12 @@ public class NodeMutationPostgresTests {
     [Description("Overlapping writes to distinct nodes all commit content and its immediately searchable vector.")]
     public async Task UploadContent_ConcurrentDistinctNodes_AllBodiesAndSearchVectorsCommit() {
         using EmbeddingPostgresDatabase database = await CreateDatabase();
-        NodeService setup = new(database.Entities, new EmbeddingCapability(true, new HashedWordEmbeddingProducer()), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
+        NodeService setup = new(database.Entities, new EmbeddingCapability(true, new HashedWordEmbeddingProducer()), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
         string[] words = ["bicycle", "gardening", "astronomy"];
         List<NodeDetails> nodes = [];
         foreach (string word in words) nodes.Add(await setup.CreateNode(new NodeDetails { Name = word, Type = "documentation" }, 0));
         using BarrierEmbeddingProducer producer = new(3);
-        NodeService service = new(database.Entities, new EmbeddingCapability(true, producer), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
+        NodeService service = new(database.Entities, new EmbeddingCapability(true, producer), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
         byte[][] bodies = words.Select(word => Encoding.UTF8.GetBytes(string.Join(' ', Enumerable.Repeat(word, 220)))).ToArray();
 
         await Task.WhenAll(nodes.Select((node, index) => Task.Run(async () => {
@@ -81,7 +81,7 @@ public class NodeMutationPostgresTests {
     [Description("Only serialization aborts replay, at most eight attempts, with failed writes rolled back.")]
     public async Task UploadContent_DatabaseFailure_RetriesOnlySerializationAbort(string sqlState, int failures, long expectedAttempts, bool succeeds, bool atCommit) {
         using EmbeddingPostgresDatabase database = await CreateDatabase();
-        NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
+        NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
         long nodeId = (await service.CreateNode(new NodeDetails { Name = "failure guard" }, 0)).Id;
         using MemoryStream initial = new("original"u8.ToArray());
         await service.UploadContent(nodeId, "text/plain", initial, 0, true);
@@ -172,7 +172,7 @@ public class NodeMutationPostgresTests {
     [Description("A cancelled mutation does not change the stored content.")]
     public async Task UploadContent_CancelledToken_LeavesContentUnchanged() {
         using EmbeddingPostgresDatabase database = await CreateDatabase();
-        NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
+        NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
         long nodeId = (await service.CreateNode(new NodeDetails { Name = "cancel guard" }, 0)).Id;
         using MemoryStream data = new("cancelled"u8.ToArray());
         using CancellationTokenSource cancellation = new();
@@ -190,7 +190,7 @@ public class NodeMutationPostgresTests {
     [Description("A completed transaction closes its connection and preserves the primary failure without replay.")]
     public async Task UploadContent_CompletedTransactionFailure_ClosesConnectionAndPreservesPrimary(bool committed) {
         using EmbeddingPostgresDatabase database = await CreateDatabase();
-        NodeService setup = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
+        NodeService setup = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
         long nodeId = (await setup.CreateNode(new NodeDetails { Name = "cleanup guard" }, 0)).Id;
         Transaction? transaction = null;
         NpgsqlConnection? connection = null;
@@ -213,7 +213,7 @@ public class NodeMutationPostgresTests {
             else transaction!.DbTransaction.Rollback();
             throw primary;
         });
-        NodeService service = new(entities.Object, new EmbeddingCapability(true, producer.Object), new UnitOfWorkRunner(entities.Object, new NodeChangeFeed(), []));
+        NodeService service = new(entities.Object, new EmbeddingCapability(true, producer.Object), new UnitOfWorkRunner(entities.Object, new ChangeHub(), []));
         using MemoryStream data = new("cleanup body"u8.ToArray());
 
         Exception observed = Assert.CatchAsync(() => service.UploadContent(nodeId, "text/plain", data, 0, true))!;

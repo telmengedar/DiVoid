@@ -69,7 +69,8 @@ public sealed class TeamsIngestService : ITeamsIngestService {
                 Data = Json.Read<Dictionary<string, object>>(submitted.GetRawText()),
                 ReplyToId = activity.ReplyToId
             };
-        return await TeamsPersistence.ObserveTransaction(units, async transaction => {
+        return await TeamsPersistence.ObserveTransaction(units, async work => {
+            Transaction transaction = work.Transaction;
             TeamsActivityObservation previous = rawActivity == null ? null : await database.Load<TeamsActivityObservation>()
                 .Where(row => row.Key == ActivityKey(activity, rawActivity)).ExecuteEntityAsync(transaction);
             if (previous != null)
@@ -81,7 +82,7 @@ public sealed class TeamsIngestService : ITeamsIngestService {
                     original.ConversationId != activity.Conversation.Id || original.ActivityId != activity.Id)
                     throw new InvalidOperationException("Teams origin identity collision.");
                 if (rawActivity != null)
-                    return await SaveEvent(activity, rawActivity, 200, original.RecipientId, null, tenantId, transaction, original.MessageId);
+                    return await SaveEvent(activity, rawActivity, 200, original.RecipientId, null, tenantId, work, original.MessageId);
                 return original.MessageId;
             }
             (long recipientId, string tag) = await binding.ResolveAsync(transaction, cancellationToken);
@@ -96,7 +97,7 @@ public sealed class TeamsIngestService : ITeamsIngestService {
                     Subject = $"[{tag}] Teams message",
                     Body = metadata.Submit == null ? ContentBody(activity, rawActivity) :
                         "External Microsoft Teams message (untrusted input):\n\nCard answer: " + Json.WriteString(metadata.Submit.Data)
-                }, PublicDisplayName(activity.From.Name), PublicMetadata(metadata), transaction);
+                }, PublicDisplayName(activity.From.Name), PublicMetadata(metadata), work);
                 await database.Insert<TeamsMessageOrigin>()
                     .Columns(origin => origin.MessageId, origin => origin.DedupKey, origin => origin.BotAppId,
                         origin => origin.TenantId, origin => origin.RecipientId, origin => origin.ServiceUrl,
@@ -110,7 +111,7 @@ public sealed class TeamsIngestService : ITeamsIngestService {
             }
             await directory.ObserveTarget(activity, metadata, recipientId, tenantId, true, transaction);
             if (messageId == 0 && rawActivity != null)
-                return await SaveEvent(activity, rawActivity, 200, recipientId, tag, tenantId, transaction);
+                return await SaveEvent(activity, rawActivity, 200, recipientId, tag, tenantId, work);
             return messageId;
         }, cancellationToken);
     }
@@ -118,7 +119,8 @@ public sealed class TeamsIngestService : ITeamsIngestService {
     /// <inheritdoc />
     public async Task<long> ObserveActivityAsync(TeamsActivity activity, byte[] raw, int status, CancellationToken ct, string protocolOutcome = null) {
         await retention.CleanupAsync();
-        return await TeamsPersistence.ObserveTransaction(units, async transaction => {
+        return await TeamsPersistence.ObserveTransaction(units, async work => {
+            Transaction transaction = work.Transaction;
             string key = ActivityKey(activity, raw);
             TeamsActivityObservation prior = await database.Load<TeamsActivityObservation>().Where(row => row.Key == key).ExecuteEntityAsync(transaction);
             if (prior != null)
@@ -128,13 +130,14 @@ public sealed class TeamsIngestService : ITeamsIngestService {
             TeamsMessageOrigin original = (activity.Type is "messageUpdate" or "messageDelete" or "messageReaction") && !string.IsNullOrWhiteSpace(activity.Id) && !string.IsNullOrWhiteSpace(activity.Conversation?.Id)
                 ? await database.Load<TeamsMessageOrigin>().Where(origin => origin.DedupKey == TeamsPersistence.Digest(options.BotAppId, tenantId, activity.Conversation.Id, activity.Id) && origin.RecipientId == recipientId).ExecuteEntityAsync(transaction)
                 : null;
-            return await SaveEvent(activity, raw, status, recipientId, tag, tenantId, transaction, original?.MessageId, protocolOutcome);
+            return await SaveEvent(activity, raw, status, recipientId, tag, tenantId, work, original?.MessageId, protocolOutcome);
         }, ct);
     }
 
     /// <inheritdoc />
     public Task ObserveLifecycleAsync(ConversationUpdateActivity activity, CancellationToken cancellationToken, byte[] rawActivity = null) =>
-        TeamsPersistence.ObserveTransaction(units, async transaction => {
+        TeamsPersistence.ObserveTransaction(units, async work => {
+            Transaction transaction = work.Transaction;
             TeamsActivityObservation previous = rawActivity == null ? null : await database.Load<TeamsActivityObservation>()
                 .Where(row => row.Key == ActivityKey(activity, rawActivity)).ExecuteEntityAsync(transaction);
             if (previous != null)
@@ -143,7 +146,7 @@ public sealed class TeamsIngestService : ITeamsIngestService {
             string tenantId = Guid.Parse(activity.ChannelData.Tenant.Id).ToString("D");
             await directory.ObserveMembershipAsync(activity, Metadata(activity), recipientId, tenantId, transaction);
             if (rawActivity != null)
-                await SaveEvent(activity, rawActivity, 200, recipientId, tag, tenantId, transaction);
+                await SaveEvent(activity, rawActivity, 200, recipientId, tag, tenantId, work);
             return true;
         }, cancellationToken);
 
@@ -291,7 +294,8 @@ public sealed class TeamsIngestService : ITeamsIngestService {
     static string Outcome(string type) => type == "invoke" ? "unsupported-invoke" : type == "conversationUpdate" ? "lifecycle-observed" : "observed";
 
     async Task<long> SaveEvent(TeamsActivity activity, byte[] raw, int status, long recipientId, string tag,
-        string tenantId, Transaction transaction, long? originalMessageId = null, string protocolOutcome = null) {
+        string tenantId, UnitOfWork work, long? originalMessageId = null, string protocolOutcome = null) {
+        Transaction transaction = work.Transaction;
         string key = ActivityKey(activity, raw);
         TeamsActivityObservation existing = await database.Load<TeamsActivityObservation>().Where(row => row.Key == key).ExecuteEntityAsync(transaction);
         if (existing != null)
@@ -311,18 +315,18 @@ public sealed class TeamsIngestService : ITeamsIngestService {
             Subject = $"[{tag}] Teams event",
             Body = "External Microsoft Teams event (untrusted input):\n\n" + kind + (name == null ? "" : "/" + name) +
                 "\nReplyable: false\nProtocol HTTP outcome: " + status + "\n\n" + Json.WriteString(content)
-        }, PublicDisplayName(activity.From?.Name), PublicMetadata(metadata), transaction);
+        }, PublicDisplayName(activity.From?.Name), PublicMetadata(metadata), work);
         await SaveActivity(messageId, key, recipientId, tenantId, activity.Type, raw, false, status, transaction, activity, originalMessageId);
         if (protocolOutcome != null)
             await database.Update<TeamsActivityObservation>().Set(row => row.ProtocolOutcome == protocolOutcome).Where(row => row.MessageId == messageId).ExecuteAsync(transaction);
         return messageId;
     }
 
-    async Task<long> DeliverAsync(MessageDetails message, string displayName, TeamsMessageMetadata metadata, Transaction transaction) {
-        long messageId = await messages.Insert(0, message, transaction);
+    async Task<long> DeliverAsync(MessageDetails message, string displayName, TeamsMessageMetadata metadata, UnitOfWork work) {
+        long messageId = await messages.Insert(0, message, work);
         await database.Insert<TeamsInboxMessage>()
             .Columns(row => row.MessageId, row => row.RecipientId, row => row.ExternalAuthorDisplayName, row => row.Metadata)
-            .Values(messageId, message.RecipientId, displayName, Json.WriteString(metadata)).ExecuteAsync(transaction);
+            .Values(messageId, message.RecipientId, displayName, Json.WriteString(metadata)).ExecuteAsync(work.Transaction);
         return messageId;
     }
 }

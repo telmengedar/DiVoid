@@ -1,12 +1,12 @@
 using System.Net;
 using Microsoft.AspNetCore.Hosting;
-using Npgsql;
 using Backend.Models.Auth;
 using Backend.Models.Users;
 using Backend.Models.Nodes;
 using Backend.Services.Auth;
 using Backend.Services.Messages;
 using Backend.Services.MessageChanges;
+using Backend.Services.Transactions;
 using Microsoft.Extensions.DependencyInjection;
 using Pooshit.Http;
 using Pooshit.Json;
@@ -62,10 +62,11 @@ public class MessageChangeFeedTests {
     }
 
     /// <summary>Checks a sender's outbox cannot wake another recipient's stream and deletion does wake it.</summary>
+    /// <param name="postgres">Whether PostgreSQL is selected.</param>
     /// <returns>The asynchronous check.</returns>
-    [Test, Parallelizable]
-    public async Task InboxChanges_OwnRecipientAndDelete_AllTagsNoOutboxLeak() {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task InboxChanges_OwnRecipientAndDelete_AllTagsNoOutboxLeak(bool postgres) {
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
         long other = await fixture.AddUserAsync();
         await using NodeChangeFeedConnection stream = await Open(fixture);
         Task<string> pending = stream.Frame();
@@ -80,11 +81,14 @@ public class MessageChangeFeedTests {
         Assert.That(await stream.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
     }
 
-    /// <summary>Checks direct node-hook inserts join the same database producer without app callbacks.</summary>
+    /// <summary>Checks the message a node hook writes wakes its recipient without a database trigger.</summary>
+    /// <param name="postgres">Whether PostgreSQL is selected.</param>
     /// <returns>The asynchronous check.</returns>
-    [Test, Parallelizable]
-    public async Task InboxChanges_DirectNodeHookProducer_WakesRecipient() {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task InboxChanges_NodeHookMessage_WakesRecipient(bool postgres) {
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
+        if (postgres)
+            Assert.That(fixture.PostgresScalar<long>("SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal"), Is.Zero);
         long node = await fixture.MemberAsync();
         await fixture.Nodes.RegisterHook(new NodeHook { NodeId = node, UserId = fixture.OwnerId, Tag = "private-tag" }, fixture.OwnerId, false);
         await using NodeChangeFeedConnection stream = await Open(fixture);
@@ -93,48 +97,36 @@ public class MessageChangeFeedTests {
         Assert.That(await Count(fixture), Is.EqualTo(1));
     }
 
-    /// <summary>Checks an insert inside a caller-supplied transaction wakes the recipient only when the outer transaction commits.</summary>
+    /// <summary>Checks an insert inside a caller-supplied unit of work wakes the recipient only when that unit commits.</summary>
+    /// <param name="postgres">Whether PostgreSQL is selected.</param>
     /// <returns>The asynchronous check.</returns>
-    [Test, Parallelizable]
-    public async Task Insert_OuterTransaction_WakesRecipientOnlyAtCommit() {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task Insert_OuterUnitOfWork_WakesRecipientOnlyAtCommit(bool postgres) {
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
         await using NodeChangeFeedConnection stream = await Open(fixture);
         Task<string> pending = stream.Frame();
-        using Transaction transaction = fixture.Database.Transaction();
-        long id = await fixture.Host.Services.GetRequiredService<IMessageService>().Insert(fixture.OwnerId,
-            new MessageDetails { RecipientId = fixture.OwnerId, Subject = "[test] outer", Body = "private" }, transaction);
+        long id = await fixture.Host.Services.GetRequiredService<UnitOfWorkRunner>().RunAsync(async work => {
+            long inserted = await fixture.Host.Services.GetRequiredService<IMessageService>().Insert(fixture.OwnerId,
+                new MessageDetails { RecipientId = fixture.OwnerId, Subject = "[test] outer", Body = "private" }, work);
+            await Task.Delay(150);
+            Assert.That(pending.IsCompleted, Is.False);
+            Assert.That(await Count(fixture), Is.Zero);
+            return inserted;
+        }, serializable: false);
         Assert.That(id, Is.GreaterThan(0));
-        await Task.Delay(150);
-        Assert.That(pending.IsCompleted, Is.False);
-        Assert.That(await Count(fixture), Is.Zero);
-        transaction.Commit();
         Assert.That(await pending, Is.EqualTo("event:invalidate\ndata:{}"));
         Assert.That(await Count(fixture), Is.EqualTo(1));
     }
 
-    /// <summary>Checks cross-process authority writes close idle streams without another inbox operation.</summary>
-    /// <param name="change">The independent database authority mutation.</param>
+    /// <summary>Checks the inbox stream serves SQLite and names its process-local coverage.</summary>
     /// <returns>The asynchronous check.</returns>
-    [TestCase("key-disable"), TestCase("key-delete"), TestCase("key-owner"), TestCase("key-permissions"), TestCase("key-hash")]
-    [TestCase("user-disable"), TestCase("user-delete"), TestCase("user-permissions"), TestCase("key-expiry"), Parallelizable]
-    public async Task InboxChanges_AuthorityDatabaseWrites_CloseIdle(string change) {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
-        await using NodeChangeFeedConnection stream = await Open(fixture);
-        switch (change) {
-            case "key-disable": await fixture.Database.Update<ApiKey>().Set(row => row.Enabled == false).Where(row => row.Id == fixture.Key.Id).ExecuteAsync(); break;
-            case "key-delete": await fixture.Database.Delete<ApiKey>().Where(row => row.Id == fixture.Key.Id).ExecuteAsync(); break;
-            case "key-owner": await fixture.Database.Update<ApiKey>().Set(row => row.UserId == 999).Where(row => row.Id == fixture.Key.Id).ExecuteAsync(); break;
-            case "key-permissions": await fixture.Database.Update<ApiKey>().Set(row => row.Permissions == "[]").Where(row => row.Id == fixture.Key.Id).ExecuteAsync(); break;
-            case "key-hash":
-                byte[] changedHash = new byte[32];
-                await fixture.Database.Update<ApiKey>().Set(row => row.KeyHash == changedHash).Where(row => row.Id == fixture.Key.Id).ExecuteAsync();
-                break;
-            case "key-expiry": await fixture.Database.Update<ApiKey>().Set(row => row.ExpiresAt == DateTime.UtcNow.AddHours(1)).Where(row => row.Id == fixture.Key.Id).ExecuteAsync(); break;
-            case "user-disable": await fixture.Database.Update<User>().Set(row => row.Enabled == false).Where(row => row.Id == fixture.OwnerId).ExecuteAsync(); break;
-            case "user-delete": await fixture.Database.Delete<User>().Where(row => row.Id == fixture.OwnerId).ExecuteAsync(); break;
-            case "user-permissions": await fixture.Database.Update<User>().Set(row => row.Permissions == "[\"admin\"]").Where(row => row.Id == fixture.OwnerId).ExecuteAsync(); break;
-        }
-        Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
+    [Test, Parallelizable]
+    public async Task InboxChanges_Sqlite_ServesThisProcessCoverage() {
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
+        await using NodeChangeFeedConnection stream = await NodeChangeFeedConnection.OpenAsync(fixture.Host, Path(), fixture.Key.PlaintextKey);
+        Assert.That(await stream.Frame(), Is.EqualTo("event:ready\ndata:{\"version\":1,\"coverage\":\"this-process\",\"replay\":false,\"resyncRequired\":true}"));
+        await fixture.Host.Services.GetRequiredService<MessageService>().Create(fixture.OwnerId, new MessageDetails { RecipientId = fixture.OwnerId, Subject = "sqlite", Body = "private" });
+        Assert.That(await stream.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
     }
 
     /// <summary>Checks idle keepalives perform no authority or inbox reads and LastUsedAt does not revoke.</summary>
@@ -165,12 +157,12 @@ public class MessageChangeFeedTests {
         Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
     }
 
-    /// <summary>Checks provider and authentication boundaries fail safely before ready.</summary>
+    /// <summary>Checks authentication and protocol boundaries fail safely before ready.</summary>
     /// <param name="scenario">The rejected request.</param>
     /// <returns>The asynchronous check.</returns>
-    [TestCase("sqlite"), TestCase("jwt"), TestCase("query"), TestCase("cursor"), Parallelizable]
+    [TestCase("jwt"), TestCase("query"), TestCase("cursor"), Parallelizable]
     public async Task InboxChanges_RejectedRequest_NoReady(string scenario) {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: scenario != "sqlite");
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
         if (scenario == "jwt")
             await fixture.Database.Update<User>().Set(row => row.Permissions == "[\"read\"]").Where(row => row.Id == fixture.OwnerId).ExecuteAsync();
         string path = scenario == "query" ? Rest.PathQuery(new QueryParameters("recipientId", 999), TestSetup.BaseUrl, "api", "v1", "messagechanges") : Path();
@@ -179,13 +171,11 @@ public class MessageChangeFeedTests {
         if (scenario == "cursor")
             request.Headers.Add("Last-Event-ID", "unsupported");
         using HttpResponseMessage response = await fixture.HttpService().Send<HttpResponseMessage>(request, null);
-        Assert.That(response.StatusCode, Is.EqualTo(scenario switch { "sqlite" => HttpStatusCode.ServiceUnavailable, "jwt" => HttpStatusCode.Unauthorized, _ => HttpStatusCode.BadRequest }));
+        Assert.That(response.StatusCode, Is.EqualTo(scenario switch { "jwt" => HttpStatusCode.Unauthorized, _ => HttpStatusCode.BadRequest }));
         Assert.That(response.Content.Headers.ContentType!.MediaType, Is.Not.EqualTo("text/event-stream"));
-        if (scenario == "sqlite")
-            Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("inbox_changes_provider_unsupported"));
     }
 
-    /// <summary>Checks per-key capacity and cancellation release the actual dedicated-session slot.</summary>
+    /// <summary>Checks per-key capacity and cancellation release the actual stream slot.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task InboxChanges_CapacityAndCancellation_ReleasesSlot() {
@@ -202,37 +192,10 @@ public class MessageChangeFeedTests {
         Assert.That(await replacement.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
     }
 
-    /// <summary>Checks owner privileges, serialized idempotency, native LISTEN and denied DDL rollback.</summary>
-    /// <returns>The asynchronous check.</returns>
-    [Test, Parallelizable]
-    public async Task InboxChanges_ProviderBootstrap_NonsuperuserOwnerAndDeniedRole() {
-        await using InboxPostgresOwnerFixture fixture = new();
-        await fixture.StartAsync();
-        await Task.WhenAll(Install(fixture.Entities), Install(fixture.Entities));
-        await using NpgsqlConnection listener = await MessageChangeSchema.OpenAsync(fixture.Entities, default);
-        await using (NpgsqlCommand role = new("SELECT rolsuper FROM pg_roles WHERE rolname=current_user", listener))
-            Assert.That(await role.ExecuteScalarAsync(), Is.False);
-        MessageChangeTable table = await MessageChangeSchema.ResolveAsync<Message>(fixture.Entities, listener);
-        string channel = MessageChangeSchema.Channel("message", table.Oid, 1);
-        await using (NpgsqlCommand listen = new("LISTEN " + MessageChangeSchema.Quote(channel), listener))
-            await listen.ExecuteNonQueryAsync();
-        string? payload = null;
-        listener.Notification += (_, notification) => payload = notification.Payload;
-        long id = await fixture.Entities.Insert<Message>().Columns(row => row.AuthorId, row => row.RecipientId, row => row.Subject, row => row.Body, row => row.CreatedAt)
-            .Values(0L, 1L, "owner insert", "private body", DateTime.UtcNow).ReturnID().ExecuteAsync();
-        Assert.That(id, Is.GreaterThan(0));
-        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
-        await listener.WaitAsync(timeout.Token);
-        Assert.That(payload, Is.EqualTo(""));
-        PostgresException? denied = Assert.ThrowsAsync<PostgresException>(() => Install(fixture.DeniedEntities));
-        Assert.That(denied!.SqlState, Is.EqualTo(PostgresErrorCodes.InsufficientPrivilege));
-        await MessageChangeSchema.RequireInstalledAsync(listener, [table]);
-    }
-
     /// <summary>Checks fixed per-process capacity independently from the per-key bound.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task InboxChanges_GlobalCapacity_UsesAtMostEightSessions() {
+    public async Task InboxChanges_GlobalCapacity_RejectsNinthStream() {
         NodeChangeDisconnectSignal disconnected = new();
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true, configureServices: services => services.AddSingleton<IStartupFilter>(disconnected));
         List<NodeChangeFeedConnection> streams = [];
@@ -245,7 +208,6 @@ public class MessageChangeFeedTests {
             ApiKeyDetails ninth = await fixture.AddKeyAsync(fixture.OwnerId, ["read"]);
             using HttpResponseMessage denied = await fixture.HttpService().Get<HttpResponseMessage>(Path(), fixture.Options(ninth));
             Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
-            Assert.That(Sessions(fixture), Is.EqualTo(8));
         } finally {
             foreach (NodeChangeFeedConnection stream in streams)
                 await stream.DisposeAsync();
@@ -254,23 +216,7 @@ public class MessageChangeFeedTests {
         await using NodeChangeFeedConnection replacement = await Open(fixture);
     }
 
-    /// <summary>Checks native listener failure closes continuity without a hidden reconnect.</summary>
-    /// <returns>The asynchronous check.</returns>
-    [Test, Parallelizable]
-    public async Task InboxChanges_ListenerFailure_RequiresFreshReady() {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
-        await using (NodeChangeFeedConnection stream = await Open(fixture)) {
-            Assert.That(Sessions(fixture), Is.EqualTo(1));
-            Assert.That(fixture.PostgresScalar<bool>("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND application_name='divoid-inbox-events'"), Is.True);
-            Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
-        }
-        Assert.That(Sessions(fixture), Is.Zero);
-        await fixture.Host.Services.GetRequiredService<MessageService>().Create(fixture.OwnerId, new MessageDetails { RecipientId = fixture.OwnerId, Subject = "gap", Body = "durable" });
-        await using NodeChangeFeedConnection fresh = await Open(fixture);
-        Assert.That(await Count(fixture), Is.EqualTo(1));
-    }
-
-    /// <summary>Checks a blocked network write cannot block a commit or database-triggered revocation.</summary>
+    /// <summary>Checks a blocked network write cannot block a commit or a revocation.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task InboxChanges_BlockedWriter_DoesNotBlockCommitOrRevocation() {
@@ -283,7 +229,7 @@ public class MessageChangeFeedTests {
         await barrier.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await messages.Create(fixture.OwnerId, new MessageDetails { RecipientId = fixture.OwnerId, Subject = "not blocked", Body = "private" }).WaitAsync(TimeSpan.FromSeconds(2));
         Assert.That(await Count(fixture), Is.EqualTo(2));
-        await fixture.Database.Update<ApiKey>().Set(row => row.Enabled == false).Where(row => row.Id == fixture.Key.Id).ExecuteAsync();
+        await fixture.Keys.DeleteApiKey(fixture.Key.Id);
         Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
     }
 
@@ -311,29 +257,18 @@ public class MessageChangeFeedTests {
         await using InboxPostgresOwnerFixture second = new();
         await first.StartAsync();
         await second.StartAsync(first.Schema);
-        await using NpgsqlConnection one = await MessageChangeSchema.OpenAsync(first.Entities, default);
-        await using NpgsqlConnection two = await MessageChangeSchema.OpenAsync(second.Entities, default);
-        MessageChangeTable a = await MessageChangeSchema.ResolveAsync<Message>(first.Entities, one);
-        MessageChangeTable b = await MessageChangeSchema.ResolveAsync<Message>(second.Entities, two);
-        string channelA = MessageChangeSchema.Channel("message", a.Oid, 1);
-        string channelB = MessageChangeSchema.Channel("message", b.Oid, 1);
-        Assert.That(a.Oid, Is.Not.EqualTo(b.Oid));
-        Assert.That(channelA, Is.Not.EqualTo(channelB));
-        await using (NpgsqlCommand listen = new("LISTEN " + MessageChangeSchema.Quote(channelA), one))
-            await listen.ExecuteNonQueryAsync();
-        await using (NpgsqlCommand listen = new("LISTEN " + MessageChangeSchema.Quote(channelB), two))
-            await listen.ExecuteNonQueryAsync();
-        List<string> observed = [];
-        one.Notification += (_, notification) => {
-            Assert.That(notification.Payload, Is.Empty);
-            observed.Add(notification.Channel);
-        };
-        await Insert(second.Entities, 1);
-        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
-        await two.WaitAsync(timeout.Token);
-        await Insert(first.Entities, 1);
-        await one.WaitAsync(timeout.Token);
-        Assert.That(observed, Is.EqualTo(new[] { channelA }));
+        await using InboxPostgresProcess one = await InboxPostgresProcess.StartAsync(first.Entities);
+        await using InboxPostgresProcess two = await InboxPostgresProcess.StartAsync(second.Entities);
+        Assert.That(one.UserId, Is.EqualTo(two.UserId));
+        await using MessageChangeSubscription a = await one.SubscribeAsync();
+        await using MessageChangeSubscription b = await two.SubscribeAsync();
+        await two.SendAsync();
+        Assert.That(await b.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+        await Task.Delay(150);
+        Assert.That(a.Reader.TryRead(out _), Is.False);
+        await one.SendAsync();
+        Assert.That(await a.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+        Assert.That(b.Closed, Is.False);
     }
 
     /// <summary>Checks real deferred serialization aborts discard message notifications and only commit wakes.</summary>
@@ -377,17 +312,15 @@ public class MessageChangeFeedTests {
         Assert.That(await stream.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
     }
 
-    static Task<long> Insert(IEntityManager database, long recipient) => database.Insert<Message>()
-        .Columns(row => row.AuthorId, row => row.RecipientId, row => row.Subject, row => row.Body, row => row.CreatedAt)
-        .Values(0L, recipient, "private subject", "private body", DateTime.UtcNow).ReturnID().ExecuteAsync();
-
-    /// <summary>Checks committed LISTEN precedes fresh HMAC reads and queued setup changes cannot be lost.</summary>
+    /// <summary>Checks stream registration precedes fresh HMAC reads and queued setup changes cannot be lost.</summary>
+    /// <param name="postgres">Whether PostgreSQL is selected.</param>
     /// <param name="pauseAt">The initial or ready admission authority read.</param>
     /// <param name="revoke">Whether the independently committed change rotates the key instead of inserting work.</param>
     /// <returns>The asynchronous check.</returns>
-    [TestCase(2, false), TestCase(2, true), TestCase(3, true), Parallelizable]
-    public async Task InboxChanges_ListenThenFreshHmac_SetupCommitCannotEscape(int pauseAt, bool revoke) {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
+    [TestCase(false, 2, false), TestCase(false, 2, true), TestCase(false, 3, true)]
+    [TestCase(true, 2, false), TestCase(true, 2, true), TestCase(true, 3, true), Parallelizable]
+    public async Task InboxChanges_ListenThenFreshHmac_SetupCommitCannotEscape(bool postgres, int pauseAt, bool revoke) {
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int reads = 0;
@@ -406,12 +339,11 @@ public class MessageChangeFeedTests {
         Task<HttpResponseMessage> opening = http.Get<HttpResponseMessage>(Path(), options);
         try {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.That(Sessions(fixture), Is.EqualTo(1));
             if (revoke) {
                 byte[] changed = new byte[32];
                 await fixture.Database.Update<ApiKey>().Set(row => row.KeyHash == changed).Where(row => row.Id == fixture.Key.Id).ExecuteAsync();
             } else
-                await Insert(fixture.Database, fixture.OwnerId);
+                await fixture.Host.Services.GetRequiredService<MessageService>().Create(fixture.OwnerId, new MessageDetails { RecipientId = fixture.OwnerId, Subject = "during setup", Body = "private" });
         } finally {
             release.TrySetResult();
         }
@@ -424,38 +356,17 @@ public class MessageChangeFeedTests {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             using StreamReader reader = new(await response.Content.ReadAsStreamAsync(timeout.Token));
             Assert.That(await reader.ReadLineAsync(timeout.Token), Is.EqualTo("event:ready"));
-            Assert.That(await reader.ReadLineAsync(timeout.Token), Does.Contain("postgres-database"));
+            Assert.That(await reader.ReadLineAsync(timeout.Token), Does.Contain(fixture.Coverage));
             Assert.That(await reader.ReadLineAsync(timeout.Token), Is.Empty);
             Assert.That(await reader.ReadLineAsync(timeout.Token), Is.EqualTo("event:invalidate"));
             Assert.That(await reader.ReadLineAsync(timeout.Token), Is.EqualTo("data:{}"));
         }
     }
 
-    /// <summary>Checks missing producer installation fails closed without retaining a listener session.</summary>
-    /// <returns>The asynchronous check.</returns>
-    [Test, Parallelizable]
-    public async Task InboxChanges_MissingProducer_IsSafeUnavailable() {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
-        await fixture.Database.DBClient.NonQueryAsync("DROP TRIGGER divoid_inbox_v1 ON message");
-        using HttpResponseMessage response = await fixture.HttpService().Get<HttpResponseMessage>(Path(), fixture.Options());
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
-        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("inbox_changes_unavailable"));
-        Assert.That(Sessions(fixture), Is.Zero);
-    }
-
-    static long Sessions(NodeChangeFeedFixture fixture) => fixture.PostgresScalar<long>("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND application_name='divoid-inbox-events'");
-
     static async Task<NodeChangeFeedConnection> Open(NodeChangeFeedFixture fixture, ApiKeyDetails? key = null) {
         NodeChangeFeedConnection stream = await NodeChangeFeedConnection.OpenAsync(fixture.Host, Path(), (key ?? fixture.Key).PlaintextKey);
-        Assert.That(await stream.Frame(), Is.EqualTo("event:ready\ndata:{\"version\":1,\"coverage\":\"postgres-database\",\"replay\":false,\"resyncRequired\":true}"));
+        Assert.That(await stream.Frame(), Is.EqualTo("event:ready\ndata:{\"version\":1,\"coverage\":\"" + fixture.Coverage + "\",\"replay\":false,\"resyncRequired\":true}"));
         return stream;
-    }
-
-    static async Task Install(IEntityManager database) {
-        using Transaction transaction = database.Transaction();
-        await MessageChangeSchema.LockAsync(database, transaction);
-        await MessageChangeSchema.InstallAsync(database, transaction);
-        transaction.Commit();
     }
 
     static string Path() => Rest.Path(TestSetup.BaseUrl, "api", "v1", "messagechanges");

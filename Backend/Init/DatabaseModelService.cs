@@ -1,7 +1,6 @@
 using Backend.Models;
 using Backend.Modules;
 using Backend.Models.Organizations;
-using Backend.Services.MessageChanges;
 using Backend.Models.Auth;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
@@ -45,7 +44,7 @@ public class DatabaseModelService : IHostedService {
 
         ISchemaService schemaService = new SchemaService(database.DBClient);
         using Transaction transaction = database.Transaction();
-        await MessageChangeSchema.LockAsync(database, transaction);
+        await SchemaLock.AcquireAsync(database, transaction);
 
         await schemaService.CreateOrUpdateSchema<ApiKey>(transaction);
         await schemaService.CreateOrUpdateSchema<Organization>(transaction);
@@ -58,8 +57,6 @@ public class DatabaseModelService : IHostedService {
         await schemaService.CreateOrUpdateSchema<Metadata>(transaction);
         foreach (IServerModule module in modules)
             await module.CreateSchemaAsync(schemaService, transaction, configuration);
-
-        await MessageChangeSchema.InstallAsync(database, transaction);
 
         DateTime backfillNow = DateTime.UtcNow;
         await database.Update<Node>()

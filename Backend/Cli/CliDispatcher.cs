@@ -7,9 +7,9 @@ using Backend.Extensions.Startup;
 using Backend.Models.Auth;
 using Backend.Modules;
 using Backend.Services.Auth;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Embeddings;
 using Backend.Services.Layout;
-using Backend.Services.Messages;
 using Backend.Services.Nodes;
 using Backend.Services.Transactions;
 using Microsoft.Extensions.Configuration;
@@ -296,8 +296,7 @@ public static class CliDispatcher {
     /// <returns>exit code of the verb, 1 if the schema could not be initialised</returns>
     static async Task<int> RunWithContainerAsync(Action<IServiceCollection, IConfiguration> register, Func<IServiceProvider, Task<int>> job) {
         IServiceCollection services = new ServiceCollection();
-        services.AddSingleton<NodeChangeFeed>();
-        services.AddTransient<MessageService>();
+        services.AddSingleton<ChangeHub>();
         services.AddTransient<INodeChangeObserver, NodeHookNotifier>();
         services.AddTransient<UnitOfWorkRunner>();
 

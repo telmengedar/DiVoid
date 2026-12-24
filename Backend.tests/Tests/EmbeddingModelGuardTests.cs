@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Configuration;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using Backend.Init;
 using Backend.Models;
@@ -48,7 +48,7 @@ public class EmbeddingModelGuardTests
 
     static async Task<long> SeedNodeWithVector(DatabaseFixture fixture)
     {
-        NodeService service = new(fixture.EntityManager, Disabled, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService service = new(fixture.EntityManager, Disabled, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
         NodeDetails node = await service.CreateNode(new NodeDetails { Type = "doc", Name = "vectored" }, callerId: 0);
         await fixture.EntityManager.DBClient.NonQueryAsync("UPDATE node SET embedding = x'00000000' WHERE id = @1", node.Id);
         return node.Id;
@@ -70,7 +70,7 @@ public class EmbeddingModelGuardTests
     public async Task Absent_NodesWithoutVectors_LocalProducer_InsertsConfigured()
     {
         using DatabaseFixture fixture = new();
-        NodeService service = new(fixture.EntityManager, Disabled, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService service = new(fixture.EntityManager, Disabled, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
         await service.CreateNode(new NodeDetails { Type = "doc", Name = "unembedded" }, callerId: 0);
 
         Assert.DoesNotThrowAsync(() => MakeGuard(fixture.EntityManager).EnsureAsync(Gemma));
@@ -251,7 +251,7 @@ public class EmbeddingModelGuardTests
     public async Task Backfill_Mismatch_RefusesBeforeAnyWrite()
     {
         using DatabaseFixture fixture = new();
-        NodeService service = new(fixture.EntityManager, Disabled, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService service = new(fixture.EntityManager, Disabled, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
         NodeDetails node = await service.CreateNode(new NodeDetails { Type = "doc", Name = "candidate" }, callerId: 0);
         await Record(fixture.EntityManager, Gemma);
         EmbeddingBackfillService backfill = MakeBackfill(fixture);

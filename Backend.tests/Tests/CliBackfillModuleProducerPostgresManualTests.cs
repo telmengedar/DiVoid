@@ -1,7 +1,7 @@
 using Backend.Cli;
 using Backend.Models.Nodes;
 using Backend.Services.Embeddings;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Nodes;
 using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
@@ -32,7 +32,7 @@ public class CliBackfillModuleProducerPostgresManualTests {
 
     static async Task<long> SeedNode(EmbeddingPostgresDatabase database) {
         await database.Start();
-        NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
+        NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
         return (await service.CreateNode(new NodeDetails { Type = "documentation", Name = "backfilled node" }, callerId: 0)).Id;
     }
 

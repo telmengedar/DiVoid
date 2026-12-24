@@ -2,11 +2,13 @@ using Backend.Models.Auth;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.Services.Auth;
+using Backend.Services.ChangeStreams;
 using Backend.Services.NodeChanges;
 using Backend.Services.Nodes;
 using Backend.Services.Users;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Pooshit.AspNetCore.Services.Patches;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Http;
 using Pooshit.Ocelot.Entities;
@@ -47,8 +49,11 @@ public sealed class NodeChangeFeedFixture : IDisposable {
     /// <summary>The synthetic read/write credential for the owner.</summary>
     public ApiKeyDetails Key { get; private set; } = null!;
 
-    /// <summary>The shared process-local publication boundary.</summary>
-    public NodeChangeFeed Feed => Host.Services.GetRequiredService<NodeChangeFeed>();
+    /// <summary>The hub serving the change streams of the host.</summary>
+    public ChangeHub Hub => Host.Services.GetRequiredService<ChangeHub>();
+
+    /// <summary>The coverage both change streams announce on the selected provider.</summary>
+    public string Coverage => postgres == null ? "this-process" : "postgres-database";
 
     /// <summary>The actual node producer.</summary>
     public INodeService Nodes => Host.Services.GetRequiredService<INodeService>();
@@ -121,6 +126,21 @@ public sealed class NodeChangeFeedFixture : IDisposable {
     public async Task<long> MemberAsync(string type = "configuration") => (await Nodes.CreateNode(new NodeDetails {
         Name = "private-value-canary", Type = type, RootNodeId = RootId, Access = NodeAccess.None
     }, OwnerId)).Id;
+
+    /// <summary>Waits until every change committed so far has reached the hub of the host.</summary>
+    /// <returns>The asynchronous wait.</returns>
+    public async Task SettleAsync() {
+        if (postgres == null)
+            return;
+        long user = await AddUserAsync();
+        ApiKeyDetails key = await AddKeyAsync(user, ["read"]);
+        long root = (await Nodes.CreateNode(new NodeDetails { Name = "settle" }, user)).Id;
+        await using NodeChangeSubscription sentinel = await Hub.SubscribeNodesAsync(Database, key.Id, user, new NodeChangeFilter { RootNodeId = root, Id = [root] }, default);
+        await Nodes.Patch(root, [new PatchOperation { Op = "replace", Path = "/name", Value = "settled" }], user, false, default);
+        Assert.That(await sentinel.Reader.WaitToReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+    }
+
+    internal string PostgresConnection => postgres!.ConnectionString;
 
     internal T PostgresScalar<T>(string sql, params (string Name, object Value)[] parameters) => postgres!.Scalar<T>(sql, parameters);
 

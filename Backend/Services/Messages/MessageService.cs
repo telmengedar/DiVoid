@@ -1,11 +1,11 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Pooshit.Ocelot.Clients;
 using Backend.Extensions;
 using Backend.Errors.Exceptions;
 using Backend.Models.Messages;
 using Backend.Models.Users;
+using Backend.Services.Transactions;
 using Pooshit.AspNetCore.Services.Errors.Exceptions;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
@@ -21,13 +21,16 @@ namespace Backend.Services.Messages;
 /// <inheritdoc />
 public class MessageService : IMessageService {
     readonly IEntityManager database;
+    readonly UnitOfWorkRunner units;
 
     /// <summary>
     /// creates a new <see cref="MessageService"/>
     /// </summary>
     /// <param name="database">access to database</param>
-    public MessageService(IEntityManager database) {
+    /// <param name="units">runs writes and publishes the inbox changes they commit</param>
+    public MessageService(IEntityManager database, UnitOfWorkRunner units) {
         this.database = database;
+        this.units = units;
     }
 
 
@@ -38,7 +41,11 @@ public class MessageService : IMessageService {
     }
 
     /// <inheritdoc />
-    public async Task<long> Insert(long callerId, MessageDetails details, Transaction transaction = null) {
+    public Task<long> Insert(long callerId, MessageDetails details, UnitOfWork work = null) => work == null
+        ? units.RunAsync(own => InsertAsync(database, callerId, details, own), serializable: false)
+        : InsertAsync(database, callerId, details, work);
+
+    internal static async Task<long> InsertAsync(IEntityManager database, long callerId, MessageDetails details, UnitOfWork work) {
         if (details.RecipientId <= 0)
             throw new ArgumentException("RecipientId must be a valid user id", nameof(details));
 
@@ -52,7 +59,7 @@ public class MessageService : IMessageService {
 
         long recipientExists = await database.Load<User>(DB.Count())
                                               .Where(u => u.Id == details.RecipientId && u.Enabled)
-                                              .ExecuteScalarAsync<long>(transaction);
+                                              .ExecuteScalarAsync<long>(work.Transaction);
         if (recipientExists == 0)
             throw new NotFoundException<User>(details.RecipientId);
 
@@ -61,8 +68,8 @@ public class MessageService : IMessageService {
                                 .Columns(m => m.AuthorId, m => m.RecipientId, m => m.Subject, m => m.Body, m => m.CreatedAt)
                                 .Values(callerId, details.RecipientId, subject, details.Body, now)
                                 .ReturnID()
-                                .ExecuteAsync(transaction);
-
+                                .ExecuteAsync(work.Transaction);
+        work.RecordMessage(details.RecipientId);
         return id;
     }
 
@@ -141,15 +148,17 @@ public class MessageService : IMessageService {
 
 
     /// <inheritdoc />
-    public async Task Delete(long callerId, bool isAdmin, long id) {
+    public Task Delete(long callerId, bool isAdmin, long id) => units.RunAsync(async work => {
+        Message message = await database.Load<Message>(m => m.RecipientId).Where(m => m.Id == id).ExecuteEntityAsync(work.Transaction);
         DeleteOperation<Message> operation = database.Delete<Message>();
         if (isAdmin)
             operation.Where(message => message.Id == id);
         else
             operation.Where(message => message.Id == id && message.RecipientId == callerId);
-        if (await operation.ExecuteAsync() == 0)
+        if (await operation.ExecuteAsync(work.Transaction) == 0)
             throw new NotFoundException<Message>(id);
-    }
+        work.RecordMessage(message.RecipientId);
+    }, serializable: false);
 
 
     /// <inheritdoc />
