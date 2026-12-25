@@ -34,6 +34,19 @@ public sealed class SlackIngressTests {
     }
 
     [Test, Parallelizable]
+    [Description("A text with a NUL is refused on PostgreSQL, which cannot hold it, and delivered on SQLite.")]
+    public async Task PostEvent_NulInText_IsRefusedOnlyWhereUnstorable([Values(false, true)] bool postgres) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(postgres);
+        Dictionary<string, object> received = fixture.Message();
+        received["text"] = "a\0b";
+
+        HttpResponseMessage response = await fixture.PostEventAsync(received);
+
+        Assert.That(response.StatusCode, Is.EqualTo(postgres ? HttpStatusCode.BadRequest : HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(postgres ? 0 : 1));
+    }
+
+    [Test, Parallelizable]
     [Description("Without a valid, current signature over the sent body nothing is read or delivered.")]
     [TestCase("secret")]
     [TestCase("old")]

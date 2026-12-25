@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text;
 using Backend.Auth;
+using Backend.Errors;
 using Backend.Services.Slack;
 using Microsoft.AspNetCore.WebUtilities;
 using Pooshit.Json;
@@ -81,7 +82,7 @@ public static class SlackEndpoints {
         try {
             bool settled = await receive(context.RequestServices.GetRequiredService<ISlackIngestService>());
             return settled ? Results.Ok() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        } catch (Exception exception) when (IsDatabaseFailure(exception)) {
+        } catch (Exception exception) when (IsDatabaseFailure(exception) && UnstorableText.Describe(exception) == null) {
             context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SlackEndpoints))
                 .LogError(exception, "event=slack.database.failed");
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
