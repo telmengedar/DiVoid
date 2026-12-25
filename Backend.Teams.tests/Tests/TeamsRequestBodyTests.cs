@@ -150,6 +150,9 @@ public class TeamsRequestBodyTests {
 
         HttpResponseMessage response = await Send(fixture, Encoding.UTF8.GetBytes(Json.WriteString(request)));
 
+        string wire = await response.Content.ReadAsStringAsync();
+        Assert.That(wire, Does.Not.Contain("teamstarget").IgnoreCase);
+        Assert.That(Json.Read<Dictionary<string, object>>(wire)["text"], Does.StartWith("An unexpected error occurred. Error id: "));
         await Error(response, HttpStatusCode.InternalServerError, "unhandled");
     }
 

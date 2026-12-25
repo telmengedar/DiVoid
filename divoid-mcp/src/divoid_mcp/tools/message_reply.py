@@ -80,7 +80,7 @@ async def _execute(
             message += " The external outcome may be unknown. Inspect reply status; do not resend automatically."
         return {"isError": True, "content": make_error_content(code, message)}
     if not response.ok:
-        code, message = map_http_error(response.status, b"" if formatted else response.body, config.api_key, context,
+        code, message = map_http_error(response.status, b"" if formatted and response.status != 500 else response.body, config.api_key, context,
             not_found_explanation=_NOT_FOUND if key is not None
             else f"{_NOT_FOUND} A Slack message is answered only with a saved reply_id.")
         selected: dict[str, Any] = {}

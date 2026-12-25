@@ -93,6 +93,19 @@ async def test_staging_failure_never_posts_and_does_not_follow_redirect(server, 
 
 
 @respx.mock
+async def test_unexpected_staging_error_shows_the_error_id(server, tmp_path):
+    source = tmp_path / "file.md"; source.write_bytes(b"hello")
+    key = str(uuid4())
+    respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(return_value=httpx.Response(
+        500, json={"code": "unhandled", "text": "An unexpected error occurred. Error id: 0HNABC:00000001"}))
+
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+
+    assert result["isError"]
+    assert "Error id: 0HNABC:00000001" in str(result["content"])
+
+
+@respx.mock
 async def test_file_reply_requires_saved_uuid_before_read(server, tmp_path):
     result = await server._tool_manager.call_tool("divoid_reply_message", {"message_id": 7, "format": "file", "file_path": str(tmp_path / "missing.md")})
     assert result["isError"] and not respx.calls

@@ -93,6 +93,7 @@ public class Startup
         services.AddTransient<IErrorHandler, ChangeStreamExceptionHandler>();
         services.AddTransient<IErrorHandler, AuthorizationFailedExceptionHandler>();
         services.AddTransient<IErrorHandler, MessageReplyExceptionHandler>();
+        services.AddTransient<IErrorHandler, UnhandledExceptionHandler>();
         services.AddLogging(options =>
         {
             options.ClearProviders();

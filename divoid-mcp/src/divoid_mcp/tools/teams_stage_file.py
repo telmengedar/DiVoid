@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 
 from .. import contained_files, http_client
-from ..errors import InvariantViolation, make_error_content
+from ..errors import InvariantViolation, backend_error_text, make_error_content
 
 MAX_BYTES = 62_586_880
 
@@ -89,8 +89,11 @@ async def stage(route: str, file_path: str, name: str | None, content_type: str 
                 if response.status_code == 409 and _code(body) == "file_claimed":
                     return {"file": descriptor}
                 if response.status_code != 200:
+                    message = "File staging was not accepted; no native send was requested."
+                    if response.status_code == 500:
+                        message = f"{message} {backend_error_text(bytes(body))}".rstrip()
                     return {"isError": True, "http_status": response.status_code,
-                            "content": make_error_content("file-stage-failed", "File staging was not accepted; no native send was requested.")}
+                            "content": make_error_content("file-stage-failed", message)}
                 if not streamed_complete or contained_files.fingerprint(stream) != before:
                     raise ValueError("Source stream was not completely verified")
                 result = json.loads(body)
