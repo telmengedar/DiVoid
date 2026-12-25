@@ -9,4 +9,9 @@ public static class MetadataKeys {
     /// owner: embedding model guard. the model that produced every non-null <c>node.embedding</c>, as the producer's model identity
     /// </summary>
     public const string EmbeddingModel = "embedding.model";
+
+    /// <summary>
+    /// owner: onboarding service. id of the node whose content is the onboarding page
+    /// </summary>
+    public const string OnboardingNode = "onboarding.node";
 }
