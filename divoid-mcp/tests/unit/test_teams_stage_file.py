@@ -76,7 +76,7 @@ async def test_refused_sources_never_stage_or_send(server, tmp_path, kind):
         source = tmp_path
     elif kind == "filename":
         name = "../bad.md"
-    result = await stage("teams/messages/key/file", str(source), name, None)
+    result = await stage("teams/messages/key/file", str(source), name, None, "dummy")
     assert result["isError"]
     assert not respx.calls
 
@@ -90,6 +90,48 @@ async def test_staging_failure_never_posts_and_does_not_follow_redirect(server, 
     result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
     assert result["isError"] and route.call_count == 1 and len(respx.calls) == 1
     assert "private" not in str(result) and "untrusted" not in str(result)
+
+
+@respx.mock
+async def test_unexpected_staging_error_shows_the_error_id(server, tmp_path):
+    source = tmp_path / "file.md"; source.write_bytes(b"hello")
+    key = str(uuid4())
+    respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(return_value=httpx.Response(
+        500, json={"code": "unhandled", "text": "An unexpected error occurred. Error id: 0HNABC:00000001"}))
+
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+
+    assert result["isError"]
+    assert "Error id: 0HNABC:00000001" in str(result["content"])
+
+
+@respx.mock
+async def test_unexpected_staging_error_bounds_and_redacts_the_server_text(server, tmp_path):
+    source = tmp_path / "file.md"; source.write_bytes(b"hello")
+    key = str(uuid4())
+    respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(return_value=httpx.Response(
+        500, json={"code": "unhandled", "text": "leaked dummy " + "y" * 60000}))
+
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+
+    text = result["content"][0]["text"]
+    assert "leaked ***" in text
+    assert "dummy" not in text
+    assert len(text) < 400
+
+
+@pytest.mark.parametrize("status", [400, 409, 502, 503])
+@respx.mock
+async def test_refused_staging_does_not_show_the_server_text(server, tmp_path, status):
+    source = tmp_path / "file.md"; source.write_bytes(b"hello")
+    key = str(uuid4())
+    route = respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(return_value=httpx.Response(
+        status, json={"code": "refused", "text": "server-side-detail"}))
+
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+
+    assert route.call_count == 1 and result["http_status"] == status
+    assert "server-side-detail" not in str(result)
 
 
 @respx.mock
@@ -120,7 +162,7 @@ async def test_file_change_after_hash_does_not_bind_new_bytes_or_send(server, tm
 async def test_unqualified_platform_is_explicit_and_never_opens_source(server, tmp_path, monkeypatch):
     import os
     monkeypatch.delattr(os, "O_NOFOLLOW")
-    result = await stage("teams/messages/key/file", str(tmp_path / "not-opened.md"), None, None)
+    result = await stage("teams/messages/key/file", str(tmp_path / "not-opened.md"), None, None, "dummy")
     assert result["isError"] and "file-platform-unavailable" in str(result["content"])
     assert not respx.calls
 
@@ -150,7 +192,7 @@ async def test_shared_source_is_opened_once_and_all_fingerprints_use_same_stream
     descriptor = {"name": source.name, "contentType": "text/markdown", "size": 7,
                   "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
     respx.put("http://divoid.test/teams/messages/key/file").mock(return_value=httpx.Response(200, json={**descriptor, "stage": "ready"}))
-    result = await stage("teams/messages/key/file", str(source), None, None)
+    result = await stage("teams/messages/key/file", str(source), None, None, "dummy")
     assert result == {"file": descriptor}
     assert len(streams) == 1 and len(fingerprints) >= 4
     assert all(stream is streams[0] for stream in fingerprints)
@@ -243,7 +285,7 @@ async def test_response_without_consuming_source_is_not_success(server, tmp_path
             yield Response()
 
     monkeypatch.setattr(http_client, "_assert_ready", lambda: Client())
-    result = await stage("teams/messages/key/file", str(source), None, None)
+    result = await stage("teams/messages/key/file", str(source), None, None, "dummy")
     assert result["isError"]
 
 
@@ -353,7 +395,7 @@ async def test_stage_filename_comes_from_walked_path_not_second_gate(server, tmp
     descriptor = {"name": "walked.md", "contentType": "text/markdown", "size": 12,
                   "sha256": hashlib.sha256(b"walked bytes").hexdigest()}
     respx.put("http://divoid.test/teams/messages/key/file").mock(return_value=httpx.Response(200, json={**descriptor, "stage": "ready"}))
-    result = await stage("teams/messages/key/file", str(source), None, None)
+    result = await stage("teams/messages/key/file", str(source), None, None, "dummy")
     assert source.is_symlink()
     assert result == {"file": descriptor}
     assert len(gated) == 1
@@ -366,6 +408,6 @@ async def test_stage_filename_comes_from_resolved_path_not_caller_spelling(serve
     descriptor = {"name": "real.md", "contentType": "text/markdown", "size": 10,
                   "sha256": hashlib.sha256(b"real bytes").hexdigest()}
     respx.put("http://divoid.test/teams/messages/key/file").mock(return_value=httpx.Response(200, json={**descriptor, "stage": "ready"}))
-    result = await stage("teams/messages/key/file", str(link), None, None)
+    result = await stage("teams/messages/key/file", str(link), None, None, "dummy")
     assert link.is_symlink()
     assert result == {"file": descriptor}

@@ -101,7 +101,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             if key is None or file_path is None or card is not None or mentions is not None or thread_root_activity_id is not None:
                 return {"isError": True, "content": make_error_content("invalid-body", "Files require a saved UUIDv4, file_path and optional description only.")}
             from .teams_stage_file import stage
-            staged = await stage(f"teams/messages/{key}/file", file_path, file_name, file_content_type)
+            staged = await stage(f"teams/messages/{key}/file", file_path, file_name, file_content_type, config.api_key)
             if staged.get("isError"):
                 return staged
             body["file"] = staged["file"]

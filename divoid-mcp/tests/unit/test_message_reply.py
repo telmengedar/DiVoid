@@ -113,6 +113,18 @@ async def test_http_errors_preserve_status_and_never_retry(server, status):
         assert "do not resend automatically" in str(result["content"])
 
 
+@pytest.mark.parametrize("payload", [{"body": "reply"}, {"format": "markdown", "body": "reply"}])
+@respx.mock
+async def test_unexpected_server_error_shows_the_error_id(server, payload):
+    respx.post("http://divoid.test/messages/7/reply").mock(return_value=httpx.Response(
+        500, json={"code": "unhandled", "text": "An unexpected error occurred. Error id: 0HNABC:00000001"}))
+
+    result = await server._tool_manager.call_tool("divoid_reply_message", {"message_id": 7, **payload})
+
+    assert result["http_status"] == 500
+    assert "Error id: 0HNABC:00000001" in str(result["content"])
+
+
 @respx.mock
 async def test_timeout_declares_uncertainty_without_retry(server):
     route = respx.post("http://divoid.test/messages/7/reply").mock(side_effect=httpx.ReadTimeout("timeout"))

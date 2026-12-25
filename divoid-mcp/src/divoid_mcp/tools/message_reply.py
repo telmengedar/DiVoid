@@ -80,7 +80,7 @@ async def _execute(
             message += " The external outcome may be unknown. Inspect reply status; do not resend automatically."
         return {"isError": True, "content": make_error_content(code, message)}
     if not response.ok:
-        code, message = map_http_error(response.status, b"" if formatted else response.body, config.api_key, context,
+        code, message = map_http_error(response.status, b"" if formatted and response.status != 500 else response.body, config.api_key, context,
             not_found_explanation=_NOT_FOUND if key is not None
             else f"{_NOT_FOUND} A Slack message is answered only with a saved reply_id.")
         selected: dict[str, Any] = {}
@@ -154,7 +154,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             except (ValueError, TypeError, AttributeError):
                 return {"isError": True, "content": make_error_content("invalid-body", "File replies require the original message_id, saved nonzero reply_id and file_path.")}
             from .teams_stage_file import stage
-            staged = await stage(f"messages/{message_id}/replies/{key}/file", file_path, file_name, file_content_type)
+            staged = await stage(f"messages/{message_id}/replies/{key}/file", file_path, file_name, file_content_type, config.api_key)
             if staged.get("isError"):
                 return staged
             file = staged["file"]

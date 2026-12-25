@@ -6,6 +6,7 @@ using Backend.Models.Users;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Pooshit.AspNetCore.Services.Errors;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
 
@@ -60,6 +61,23 @@ public sealed class SlackSendTests {
         services.RemoveAll<TimeProvider>();
         services.AddSingleton<TimeProvider>(clock);
     });
+
+    [Test, Parallelizable]
+    [Description("A failure of the database behind a module route answers without statement or database message.")]
+    public async Task GetMessage_UnexpectedFailure_AnswersNeutralText() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string key = await Key(fixture);
+        fixture.Database.Entities.DBClient.NonQuery("DROP TABLE slackdelivery");
+
+        using HttpResponseMessage response = await fixture.GetAsync(SendOf(), key);
+
+        string wire = await response.Content.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError), wire);
+        Assert.That(wire, Does.Not.Contain("slackdelivery").IgnoreCase);
+        ErrorResponse error = Json.Read<ErrorResponse>(wire);
+        Assert.That(error.Code, Is.EqualTo("unhandled"));
+        Assert.That(error.Text, Does.StartWith("An unexpected error occurred. Error id: "));
+    }
 
     [Test, Parallelizable]
     [Description("A send body which is missing or cannot be read is refused before anything reaches Slack.")]
