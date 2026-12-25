@@ -50,6 +50,11 @@ public class NodeFilter : ListFilter
     public string[] Status { get; set; }
 
     /// <summary>
+    /// status values of nodes to leave out, matched like <see cref="Status"/>: when any value contains a wildcard every value is matched with LIKE, otherwise by equality; nodes without a status are never left out
+    /// </summary>
+    public string[] ExcludeStatus { get; set; }
+
+    /// <summary>
     /// when true, only return nodes with no status set (null or empty string)
     /// </summary>
     public bool NoStatus { get; set; }
