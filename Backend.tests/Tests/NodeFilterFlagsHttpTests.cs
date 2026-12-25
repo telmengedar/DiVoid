@@ -15,7 +15,7 @@ namespace Backend.tests.Tests;
 
 /// <summary>
 /// HTTP-layer tests driving the <c>refinement</c>/<c>norefinement</c>, <c>status</c>/<c>nostatus</c>
-/// and <c>severity</c>/<c>noseverity</c> query-string flags and the <c>excludeId</c>/<c>excludeName</c> exclusions through <c>GET /api/nodes</c>,
+/// and <c>severity</c>/<c>noseverity</c> query-string flags and the <c>excludeId</c>/<c>excludeName</c>/<c>excludeStatus</c> exclusions through <c>GET /api/nodes</c>,
 /// plus the comma, repeated-key, bracket and brace array syntaxes for the <c>severity</c> and <c>id</c> filters.
 /// </summary>
 [TestFixture, Parallelizable]
@@ -400,6 +400,75 @@ public class NodeFilterFlagsHttpTests
         Page<NodeDetails> page = await ListPageAsync($"linkedto={anchor}&excludeId={excluded}&count=100");
 
         Assert.That(page.Result.Select(n => n.Id), Is.EqualTo(new[] { kept }));
+    }
+
+    [TestCase("closed", TestName = "ListPaged_ExcludeStatusExact_KeepsNodesWithoutStatus")]
+    [TestCase("%", TestName = "ListPaged_ExcludeStatusWildcard_KeepsNodesWithoutStatus")]
+    [Parallelizable]
+    public async Task ListPaged_ExcludeStatus_KeepsNodesWithoutStatus(string excludeStatus)
+    {
+        string tag = NewTag();
+        long unset = await CreateNodeAsync(tag);
+        long empty = await CreateNodeAsync(tag, status: "");
+        long closed = await CreateNodeAsync(tag, status: "closed");
+
+        long[] ids = await ListIdsAsync(tag, $"excludeStatus={Escaped(excludeStatus)}");
+
+        Assert.Multiple(() => {
+            Assert.That(ids, Does.Not.Contain(closed), "node with a matching status must be omitted");
+            Assert.That(ids, Does.Contain(unset), "node without a status must be returned");
+            Assert.That(ids, Does.Contain(empty), "node with an empty status must be returned");
+        });
+    }
+
+    [Test, Parallelizable]
+    public async Task ListPaged_ExcludeStatusExactValues_OmitsOnlyExactMatches()
+    {
+        string tag = NewTag();
+        await CreateNodeAsync(tag, status: "closed");
+        await CreateNodeAsync(tag, status: "archived");
+        long longer = await CreateNodeAsync(tag, status: "closed-later");
+
+        long[] ids = await ListIdsAsync(tag, "excludeStatus=closed,archived");
+
+        Assert.That(ids, Is.EqualTo(new[] { longer }));
+    }
+
+    [Test, Parallelizable]
+    public async Task ListPaged_ExcludeStatusMixedExactAndWildcard_MatchesEveryValueAsPattern()
+    {
+        string tag = NewTag();
+        await CreateNodeAsync(tag, status: "closed");
+        await CreateNodeAsync(tag, status: "old-copy");
+        long kept = await CreateNodeAsync(tag, status: "open");
+
+        long[] ids = await ListIdsAsync(tag, $"excludeStatus=CLOSED&excludeStatus={Escaped("old-%")}");
+
+        Assert.That(ids, Is.EqualTo(new[] { kept }));
+    }
+
+    [TestCase("id={1}", TestName = "ListPaged_ExcludeStatusOnList_PageAndTotalCountEligibleRows")]
+    [TestCase("path=[id:{0}]/[]", TestName = "ListPaged_ExcludeStatusOnPath_PageAndTotalCountEligibleRows")]
+    [Parallelizable]
+    public async Task ListPaged_ExcludeStatus_PageAndTotalCountEligibleRows(string scopeTemplate)
+    {
+        string tag = NewTag();
+        long anchor = await CreateNodeAsync(tag);
+        long[] excluded = [await CreateNodeAsync(tag, status: "closed"), await CreateNodeAsync(tag, status: "closed"), await CreateNodeAsync(tag, status: "closed")];
+        List<long> eligible = [];
+        for (int i = 0; i < 5; i++)
+            eligible.Add(await CreateNodeAsync(tag, status: "open"));
+        long[] candidates = [.. excluded, .. eligible];
+        foreach (long candidate in candidates)
+            await http.Post<long>($"{TestSetup.BaseUrl}/api/nodes/{anchor}/links", candidate);
+        string scope = string.Format(scopeTemplate, anchor, string.Join(",", candidates));
+
+        Page<NodeDetails> page = await ListPageAsync($"{scope}&sort=id&count=3&excludeStatus=closed");
+
+        Assert.Multiple(() => {
+            Assert.That(page.Result.Select(n => n.Id), Is.EqualTo(eligible.Take(3)), "the page must be filled with the first eligible rows");
+            Assert.That(page.Total, Is.EqualTo(5), "total must count only eligible rows");
+        });
     }
 
     [TestCase("severity=3,5", TestName = "SeverityCommaSeparated_ReturnsNodesMatchingAnyListedValue")]
