@@ -30,7 +30,7 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 | `divoid_unlink_nodes` | Remove an undirected link between two existing nodes; idempotent |
 | `divoid_patch_node` | Apply JSON-Patch operations to a node's metadata fields (name, status, x, y, access, owner_id) |
 | `divoid_patch_link` | Edit an existing link's `link_type` and/or `context` in place; missing edge is a hard 404 |
-| `divoid_set_status` | Set or clear a node's status field — enforces valid lifecycle values client-side |
+| `divoid_set_status` | Set a node's status to any string — no allow-list or lifecycle check |
 | `divoid_set_content` | Post content to a node's body — UTF-8 safe, no bash heredoc mangling; `path` must resolve inside the server's configured workspace root(s) |
 | `divoid_edit_content` | Apply one or more partial edits to a node's text content in a single atomic request, addressed by 1-based line/char ranges |
 | `divoid_delete_node` | Permanently delete a node by id; destructive and irreversible |
@@ -60,6 +60,13 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 | `divoid_slack_send` | Initiate an authorized explicit Slack send under a saved UUID and exact request |
 | `divoid_slack_download_attachment` | Save one file of a received Slack message to a contained local path |
 | `divoid_get_slack_send` | Inspect that caller-owned saved Slack send receipt without sending |
+
+## Failed calls (0.31.0)
+
+A failed tool call has the protocol's `isError` flag set. Its data is unchanged: an `isError` /
+`content` envelope whose text starts with the error code (for example `node_not_found` or
+`partial_state`), plus fields such as `http_status` or `retryAfter` where the tool provides them.
+An error raised before the tool produces an envelope (such as an unknown parameter) is plain text.
 
 ## Answer size limit (0.26.1)
 
