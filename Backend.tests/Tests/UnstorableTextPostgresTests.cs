@@ -96,13 +96,14 @@ public class UnstorableTextPostgresTests {
         await AssertRefused(response, Nul);
     }
 
-    [TestCase("status"), Parallelizable]
-    [TestCase("name")]
-    public async Task InvokeAsync_UnindexablyLongText_AnswersBadRequest(string field) {
+    [TestCase("status", 100), Parallelizable]
+    [TestCase("status", 400)]
+    [TestCase("name", 400)]
+    public async Task InvokeAsync_UnindexablyLongText_AnswersBadRequest(string field, int blocks) {
         using EmbeddingPostgresDatabase database = CreateDatabase();
         using WebApplicationFactory<Program> factory = CreateFactory(database);
         IHttpService http = TestSetup.HttpServiceFor(factory);
-        string value = string.Concat(Enumerable.Range(0, 400).Select(_ => Guid.NewGuid().ToString("N")));
+        string value = string.Concat(Enumerable.Range(0, blocks).Select(_ => Guid.NewGuid().ToString("N")));
         NodeDetails node = new() { Type = "task", Name = field == "name" ? value : "seed", Status = field == "status" ? value : null };
 
         using HttpResponseMessage response = await Send(http, HttpMethod.Post, Rest.Path(TestSetup.BaseUrl, "api", "nodes"), JsonBody(Json.WriteString(node)));

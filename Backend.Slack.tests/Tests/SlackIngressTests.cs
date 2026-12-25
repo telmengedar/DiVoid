@@ -47,6 +47,22 @@ public sealed class SlackIngressTests {
     }
 
     [Test, Parallelizable]
+    [Description("A program limit which is not about the text stays a database failure for Slack to retry.")]
+    public async Task PostEvent_OtherProgramLimit_Returns503AndLogsCause() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(true);
+        await fixture.Database.Entities.DBClient.NonQueryAsync("""
+            CREATE FUNCTION refuse_message() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION USING ERRCODE = '54000', MESSAGE = 'not accepting new transaction ids'; END $$
+            """);
+        await fixture.Database.Entities.DBClient.NonQueryAsync("CREATE TRIGGER refuse_message BEFORE INSERT ON message FOR EACH ROW EXECUTE FUNCTION refuse_message()");
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(fixture.Logs.Messages, Has.Some.Contains("event=slack.database.failed").And.Some.Contains("54000"));
+    }
+
+    [Test, Parallelizable]
     [Description("Without a valid, current signature over the sent body nothing is read or delivered.")]
     [TestCase("secret")]
     [TestCase("old")]
