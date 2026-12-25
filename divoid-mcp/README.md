@@ -21,8 +21,8 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 | Tool | What it does |
 |---|---|
 | `divoid_search` | Semantic search over the graph — returns nodes ranked by cosine similarity; supports timestamp range filters (created_from/to, updated_from/to); leaves out obsolete nodes by default and says so (`exclude_status`); optional `include_links` / `include_link_details` surface inline adjacency (ids, or enriched `source_id`/`target_id`/`link_type`/`context` rows) |
-| `divoid_get_node` | Fetch a single node's metadata (id, type, name, status, access, ownerId, created, lastUpdate) by id |
-| `divoid_get_content` | Fetch the text body of a node — decoded as UTF-8 |
+| `divoid_get_node` | Fetch a single node's metadata (id, type, name, status, access, ownerId, created, lastUpdate) by id; an obsolete node also carries the labelled edges pointing at it (`link_details`) |
+| `divoid_get_content` | Fetch the text body of a node — decoded as UTF-8, with the node's status; an obsolete node also carries the labelled edges pointing at it (`link_details`), so a `supersedes` edge names its successor |
 | `divoid_list` | List nodes with filtering by type, status, linkedto, name, id, and timestamp ranges (created_from/to, updated_from/to); returns paged results; optional `exclude_status`, without a default; optional `include_links` / `include_link_details` surface inline adjacency (ids, or enriched `source_id`/`target_id`/`link_type`/`context` rows) |
 | `divoid_get_links` | Return link adjacency rows incident to a set of node ids, incl. `link_type` and `context` when the backend carries them |
 | `divoid_download_content` | Fetch a node's content and write the raw bytes to a local file; path must resolve inside the server's configured workspace root(s) |
@@ -71,6 +71,13 @@ default, so its counts stay complete.
 
 `DIVOID_MCP_EXCLUDED_STATUSES` sets the default for `divoid_search` as a comma-separated list, for
 instances that mark old nodes differently. Set it to an empty value to leave nothing out.
+
+Since 0.33.0 direct reads say so too. `divoid_get_content` returns the node's `status`, at the cost
+of one extra small request. For a node with a left-out status, it and `divoid_get_node` read the
+node's edges with one more request and return
+`link_details`: the labelled edges pointing at that node, unchanged, so a `supersedes` edge names in
+`source_id` the node to read instead. Other nodes carry no edges. If no labelled edge points at the
+node, only its status tells that it is old.
 
 This needs a DiVoid service that knows `excludeStatus`. An older service ignores it: obsolete
 nodes keep appearing although `excluded_statuses` names them, so update the service first.

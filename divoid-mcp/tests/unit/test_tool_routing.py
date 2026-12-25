@@ -144,6 +144,7 @@ async def test_get_content_no_content_node(server: FastMCP) -> None:
         mock.get(_CONTENT_URL.format(id=node_id)).mock(
             return_value=httpx.Response(404, content=body)
         )
+        mock.get(_NODES_URL).respond(200, json={"result": [{"id": node_id}], "total": 1})
         result = await _call(server, "divoid_get_content", {"id": node_id})
 
     assert result.get("isError") is not True, (
@@ -185,6 +186,7 @@ async def test_get_content_with_content(server: FastMCP) -> None:
                 headers={"content-type": content_type},
             )
         )
+        mock.get(_NODES_URL).respond(200, json={"result": [{"id": node_id}], "total": 1})
         result = await _call(server, "divoid_get_content", {"id": node_id})
 
     assert result.get("isError") is not True, (
