@@ -166,7 +166,7 @@ If your host is something other than the two above, follow its documentation for
 - **Environment (required):** `DIVOID_MCP_URL=<the DiVoid API base URL, incl. /api>`, `DIVOID_MCP_API_KEY=<your key>`
 - **Environment (optional):** `DIVOID_MCP_LOG_LEVEL=INFO` for default verbosity; set to `DEBUG` while troubleshooting
 - **Environment (optional):** `DIVOID_MCP_TASKS_GROUP=<name>` and `DIVOID_MCP_DOCS_GROUP=<name>`: the names of the groups `divoid_create_task`, `divoid_create_documentation` and `divoid_create_session_log` look for under a project when given `project_id`. They default to `Tasks` and `Docs`; set them if your instance names those groups differently. They never affect credentials.
-- **Environment (optional):** `DIVOID_MCP_EXCLUDED_STATUSES=<status,status>`: the statuses `divoid_search` leaves out by default. It defaults to `obsolete`; set it to an empty value to leave nothing out.
+- **Environment (optional):** `DIVOID_MCP_EXCLUDED_STATUSES=<status,status>`: the statuses `divoid_search` leaves out by default, and for which `divoid_get_content` and `divoid_get_node` add the labelled edges pointing at the node. It defaults to `obsolete`; set it to an empty value to leave nothing out.
 
 Most hosts that support MCP accept some flavour of the JSON config shown in section 3b. The exact path and surrounding keys vary; the command value does not.
 

@@ -52,6 +52,7 @@ async def test_call_tool_nullable_json_text_preserves_exact_utf8_and_readback(
             return httpx.Response(200, json={})
 
         mock.post(_CONTENT).mock(side_effect=capture)
+        mock.get(f"{_BASE}/nodes").respond(200, json={"result": [{"id": 71}], "total": 1})
         mock.get(_CONTENT).mock(side_effect=lambda request: httpx.Response(
             200, content=captured[-1], headers={"content-type": "application/json"}))
         if wire:

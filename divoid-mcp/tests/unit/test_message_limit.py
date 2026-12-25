@@ -36,6 +36,12 @@ def server() -> StrictFastMCP:
     return mcp_server
 
 
+def _mock_status_read(mock: respx.MockRouter) -> None:
+    mock.get(f"{_BASE}/nodes", params__contains={"id": "1"}).respond(
+        200, json={"result": [{"id": 1}], "total": 1}
+    )
+
+
 async def _call_over_stdio(
     server: StrictFastMCP, tool: str, arguments: dict, request_id: int | str = 2
 ) -> bytes:
@@ -127,6 +133,7 @@ async def test_oversized_answer_is_replaced_by_advice_within_the_client_limit(
         mock.route(path__regex=r"/(teams|slack)/inbox-messages").mock(
             return_value=httpx.Response(404)
         )
+        _mock_status_read(mock)
         mock.route().mock(return_value=response)
         line = await _call_over_stdio(server, tool, arguments)
 
@@ -198,6 +205,7 @@ async def test_shipped_limit_on_a_line_of_exact_size(
     content = b"z" * ((unbounded_size - 1000) // 2)
     call = (server, "divoid_get_content", {"id": 1})
     with respx.mock(assert_all_called=False) as mock:
+        _mock_status_read(mock)
         mock.route().mock(return_value=httpx.Response(
             200, content=content, headers={"content-type": "text/plain"}
         ))
@@ -217,6 +225,7 @@ async def test_shipped_limit_on_a_line_of_exact_size(
 async def test_large_answer_that_fits_is_sent_whole(server: StrictFastMCP) -> None:
     content = "z" * 7_000_000
     with respx.mock(assert_all_called=False) as mock:
+        _mock_status_read(mock)
         mock.route().mock(return_value=httpx.Response(
             200, content=content.encode(), headers={"content-type": "text/plain"}
         ))

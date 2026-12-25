@@ -65,7 +65,7 @@ _EMPTY_VALUE_MSG: Final[str] = (
 class DivoidConfig:
     """Frozen container for the resolved DiVoid base URL, api key, credential source, the
     names of the structural groups the composite tools resolve under a project, and the
-    statuses divoid_search leaves out by default."""
+    statuses that mark a node as left out."""
 
     base_url: str
     api_key: str
