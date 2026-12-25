@@ -128,7 +128,7 @@ async def test_call_tool_content_invariants_and_path_boundaries_remain_enforced(
         else:
             async with create_connected_server_and_client_session(server) as session:
                 result = await session.call_tool(tool, args)
-            assert not result.isError
+            assert result.isError
             assert result.structuredContent["isError"]
             assert expected in str(result.structuredContent["content"])
         assert not mock.calls
@@ -173,7 +173,7 @@ async def test_call_tool_null_content_with_file_preserves_file_semantics(
             upload = mock.post(_CONTENT).respond(200, json={})
         async with create_connected_server_and_client_session(server) as session:
             result = await session.call_tool(tool, args)
-        assert not result.isError
+        assert result.isError is (not body)
         if body:
             assert upload.call_count == 1
             assert upload.calls[0].request.content == body
