@@ -436,6 +436,16 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             predicate &= n => n.Status == null || n.Status == "";
         }
 
+        if (filter.ExcludeStatus?.Length > 0)
+            if (filter.ExcludeStatus.Any(s => s.ContainsWildcards()))
+            {
+                foreach (string statusFilter in filter.ExcludeStatus)
+                    predicate &= n => n.Status == null || n.Status == "" || !n.Status.Like(statusFilter);
+            } else
+            {
+                predicate &= n => n.Status == null || n.Status == "" || !n.Status.In(filter.ExcludeStatus);
+            }
+
         if (filter.Severity?.Length > 0)
         {
             PredicateExpression<Node> severityValuePredicate =
