@@ -19,6 +19,7 @@ import mcp.server.fastmcp as fastmcp
 from .. import http_client
 from ..config import DivoidConfig
 from ..errors import backend_error_text, make_error_content, map_http_error, map_unreachable
+from ._node_status import add_status
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,10 @@ be addressed against ground truth instead of a hand-derived line count; the resp
 then also carries line_count. Each displayed row has its own trailing newline \
 stripped; divoid_edit_content terminates a non-empty replace_lines/insert_before_line \
 value automatically, so it need not carry its own trailing "\\n". No effect when the \
-node has no content or non-text content.\
+node has no content or non-text content. The result carries the node's status. When \
+that status is one of those divoid_search leaves out by default (setting \
+DIVOID_MCP_EXCLUDED_STATUSES), link_details lists the labelled edges pointing at this \
+node: a supersedes edge names in source_id the node to read instead.\
 """
 
 # Content-type prefixes considered text (safe to decode as UTF-8).
@@ -74,6 +78,9 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                 insert_before_line value automatically, so it need not carry
                 its own trailing "\\n". No effect when the node has no content
                 or non-text content.
+
+        The result also carries status, and for a left-out status link_details with
+        the labelled edges pointing at the node, when there are any.
         """
         if id < 1:
             return {
@@ -96,7 +103,8 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         # (b) is a valid empty-content signal; (a) is a hard error.
         if result.status == 404 and "has no content" in backend_error_text(result.body):
             logger.info("divoid_get_content id=%d → empty (node has no content)", id)
-            return {"id": id, "content": "", "content_type": None, "byte_length": 0}
+            empty = {"id": id, "content": "", "content_type": None, "byte_length": 0}
+            return await add_status(empty, id, config, "divoid_get_content")
 
         if not result.ok:
             code, msg = map_http_error(result.status, result.body, config.api_key, "divoid_get_content")
@@ -143,19 +151,13 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             id, content_type, byte_length,
         )
 
-        if with_line_numbers:
-            numbered, line_count = _number_lines(decoded)
-            return {
-                "id": id,
-                "content": numbered,
-                "content_type": content_type or None,
-                "byte_length": byte_length,
-                "line_count": line_count,
-            }
-
-        return {
+        response = {
             "id": id,
             "content": decoded,
             "content_type": content_type or None,
             "byte_length": byte_length,
         }
+        if with_line_numbers:
+            response["content"], response["line_count"] = _number_lines(decoded)
+
+        return await add_status(response, id, config, "divoid_get_content")

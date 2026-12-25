@@ -5,7 +5,8 @@ divoid_list and divoid_search both request the backend's linkDetails field on
 every call and surface, by default, the edges that carry a context (a human
 label such as supersedes or depends-on); include_link_details widens a row
 from that labelled subset to every incident edge. divoid_patch_link returns
-a single patched NodeLink from a link PATCH. All three need the exact same
+a single patched NodeLink from a link PATCH. divoid_get_content and
+divoid_get_node surface the labelled edges pointing at a left-out node. All need the exact same
 camelCase -> snake_case normalization, so it lives here once rather than
 duplicated per tool module.
 

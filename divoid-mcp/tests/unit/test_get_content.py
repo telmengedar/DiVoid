@@ -50,10 +50,17 @@ async def _edit(server: FastMCP, args: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _mock_status_get(mock: respx.MockRouter) -> None:
+    mock.get(f"{_DUMMY_BASE}/nodes").respond(
+        200, json={"result": [{"id": _NODE_ID, "status": None}], "total": 1}
+    )
+
+
 def _mock_text_get(mock: respx.MockRouter, body: str, content_type: str = "text/markdown; charset=utf-8") -> None:
     mock.get(_CONTENT_URL).mock(
         return_value=httpx.Response(200, content=body.encode("utf-8"), headers={"content-type": content_type})
     )
+    _mock_status_get(mock)
 
 
 def _backend_line_offsets(text: str) -> list[int]:
@@ -171,9 +178,12 @@ async def test_with_line_numbers_noop_when_node_has_no_content(server: FastMCP) 
         mock.get(_CONTENT_URL).mock(
             return_value=httpx.Response(404, content=not_found_body, headers={"content-type": "application/json"})
         )
+        _mock_status_get(mock)
         result = await _get(server, {"id": _NODE_ID, "with_line_numbers": True})
 
-    assert result == {"id": _NODE_ID, "content": "", "content_type": None, "byte_length": 0}, f"Got: {result!r}"
+    assert result == {
+        "id": _NODE_ID, "content": "", "content_type": None, "byte_length": 0, "status": None,
+    }, f"Got: {result!r}"
 
 
 @pytest.mark.asyncio

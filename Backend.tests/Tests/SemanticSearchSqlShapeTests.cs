@@ -263,4 +263,25 @@ public class SemanticSearchSqlShapeTests
             Assert.That(statement.Where, Does.Match(@"^ WHERE .*\( node\.""name"" IS NULL OR NOT node\.""name"" ILIKE .*\).* ORDER BY .* LIMIT @\d+$"));
         });
     }
+
+    [Test, Parallelizable]
+    [Description("DiVoid #45735: a status exclusion keeps unset statuses and sits in the WHERE of the ranked statement")]
+    public void ListPaged_ExcludeStatusWithQuery_RendersExclusionBeforeOrderBy()
+    {
+        Statement statement = CaptureList(new() { Query = QueryText, Count = 10, ExcludeStatus = ["closed"] });
+
+        Assert.That(statement.Where, Does.Match(@"^ WHERE .*node\.""status"" IS NULL OR node\.""status"" = @\d+\D.*OR NOT node\.""status"" = ANY\( @\d+ \).* ORDER BY .* LIMIT @\d+$"));
+    }
+
+    [Test, Parallelizable]
+    [Description("DiVoid #45735: a ranked path query keeps the hop predicate and the status exclusion together in the terminal WHERE")]
+    public void ListPagedByPath_ExcludeStatusWithQuery_TerminalWhereKeepsHopPredicateAndExclusion()
+    {
+        Statement statement = CapturePath(new() { Path = "[type:task]", Query = QueryText, Count = 10, ExcludeStatus = ["clo%"] });
+
+        Assert.Multiple(() => {
+            Assert.That(statement.Where, Does.Contain("nodetype"));
+            Assert.That(statement.Where, Does.Match(@"^ WHERE .*node\.""status"" IS NULL OR node\.""status"" = @\d+\D.*OR NOT node\.""status"" ILIKE .* ORDER BY .* LIMIT @\d+$"));
+        });
+    }
 }

@@ -24,9 +24,11 @@ ENV_URL: Final[str] = "DIVOID_MCP_URL"
 ENV_API_KEY: Final[str] = "DIVOID_MCP_API_KEY"
 ENV_TASKS_GROUP: Final[str] = "DIVOID_MCP_TASKS_GROUP"
 ENV_DOCS_GROUP: Final[str] = "DIVOID_MCP_DOCS_GROUP"
+ENV_EXCLUDED_STATUSES: Final[str] = "DIVOID_MCP_EXCLUDED_STATUSES"
 
 DEFAULT_TASKS_GROUP: Final[str] = "Tasks"
 DEFAULT_DOCS_GROUP: Final[str] = "Docs"
+DEFAULT_EXCLUDED_STATUSES: Final[str] = "obsolete"
 
 LEGACY_SECRET_FILE_PATH = Path.home() / ".claude" / "secrets" / ".divoid-online"
 
@@ -61,14 +63,16 @@ _EMPTY_VALUE_MSG: Final[str] = (
 
 @dataclass(frozen=True)
 class DivoidConfig:
-    """Frozen container for the resolved DiVoid base URL, api key, credential source, and the
-    names of the structural groups the composite tools resolve under a project."""
+    """Frozen container for the resolved DiVoid base URL, api key, credential source, the
+    names of the structural groups the composite tools resolve under a project, and the
+    statuses that mark a node as left out."""
 
     base_url: str
     api_key: str
     source: str
     tasks_group_name: str = DEFAULT_TASKS_GROUP
     docs_group_name: str = DEFAULT_DOCS_GROUP
+    excluded_statuses: tuple[str, ...] = (DEFAULT_EXCLUDED_STATUSES,)
 
 
 def load_secret(
@@ -85,11 +89,13 @@ def load_secret(
 
     env_selected = bool(env.get(ENV_URL, "").strip()) or bool(env.get(ENV_API_KEY, "").strip())
     credentials = _from_env(env, path) if env_selected else _from_fallback_file(path)
+    excluded = env.get(ENV_EXCLUDED_STATUSES, DEFAULT_EXCLUDED_STATUSES).split(",")
 
     return replace(
         credentials,
         tasks_group_name=env.get(ENV_TASKS_GROUP, "").strip() or DEFAULT_TASKS_GROUP,
         docs_group_name=env.get(ENV_DOCS_GROUP, "").strip() or DEFAULT_DOCS_GROUP,
+        excluded_statuses=tuple(s.strip() for s in excluded if s.strip()),
     )
 
 

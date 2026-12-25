@@ -18,6 +18,7 @@ import mcp.server.fastmcp as fastmcp
 from .. import http_client
 from ..config import DivoidConfig
 from ..errors import make_error_content, map_http_error, map_unreachable
+from ._node_status import add_incoming_edges, is_left_out
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,10 @@ its metadata. For the content body, use divoid_get_content separately — proper
 and content are intentionally split because content can be large and is not \
 always needed. substance is the client-written condensed form of the node's \
 content, returned as null when no client has written one. organizationId is the \
-nullable server-owned organization, also null when an older backend omits it.\
+nullable server-owned organization, also null when an older backend omits it. When \
+status is one of those divoid_search leaves out by default (setting \
+DIVOID_MCP_EXCLUDED_STATUSES), link_details lists the labelled edges pointing at this \
+node: a supersedes edge names in source_id the node to read instead.\
 """
 
 
@@ -51,6 +55,8 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                 substance is null when no client has written one.
                 skipEmbedding is true when the node is opted out of semantic search,
                 and null when the backend does not report it.
+                For a left-out status, link_details holds the labelled edges pointing
+                at the node, when there are any.
         """
         if id < 1:
             return {
@@ -75,7 +81,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         data = result.json()
         logger.info("divoid_get_node id=%d ok type=%s name=%r", id, data.get("type"), data.get("name"))
 
-        return {
+        response = {
             "id": data.get("id"),
             "type": data.get("type"),
             "name": data.get("name"),
@@ -94,3 +100,6 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             "lastUpdate": data.get("lastUpdate"),
             "skipEmbedding": data.get("skipEmbedding"),
         }
+        if is_left_out(response["status"], config.excluded_statuses):
+            return await add_incoming_edges(response, id, config, "divoid_get_node")
+        return response
