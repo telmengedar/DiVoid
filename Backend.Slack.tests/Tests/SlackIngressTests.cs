@@ -34,6 +34,35 @@ public sealed class SlackIngressTests {
     }
 
     [Test, Parallelizable]
+    [Description("A text with a NUL is refused on PostgreSQL, which cannot hold it, and delivered on SQLite.")]
+    public async Task PostEvent_NulInText_IsRefusedOnlyWhereUnstorable([Values(false, true)] bool postgres) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(postgres);
+        Dictionary<string, object> received = fixture.Message();
+        received["text"] = "a\0b";
+
+        HttpResponseMessage response = await fixture.PostEventAsync(received);
+
+        Assert.That(response.StatusCode, Is.EqualTo(postgres ? HttpStatusCode.BadRequest : HttpStatusCode.OK));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(postgres ? 0 : 1));
+    }
+
+    [Test, Parallelizable]
+    [Description("A program limit which is not about the text stays a database failure for Slack to retry.")]
+    public async Task PostEvent_OtherProgramLimit_Returns503AndLogsCause() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(true);
+        await fixture.Database.Entities.DBClient.NonQueryAsync("""
+            CREATE FUNCTION refuse_message() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION USING ERRCODE = '54000', MESSAGE = 'not accepting new transaction ids'; END $$
+            """);
+        await fixture.Database.Entities.DBClient.NonQueryAsync("CREATE TRIGGER refuse_message BEFORE INSERT ON message FOR EACH ROW EXECUTE FUNCTION refuse_message()");
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(fixture.Logs.Messages, Has.Some.Contains("event=slack.database.failed").And.Some.Contains("54000"));
+    }
+
+    [Test, Parallelizable]
     [Description("Without a valid, current signature over the sent body nothing is read or delivered.")]
     [TestCase("secret")]
     [TestCase("old")]

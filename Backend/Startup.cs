@@ -275,6 +275,7 @@ public class Startup
     {
         app.UseRouting();
         app.UseMiddleware<ErrorHandlerMiddleware>();
+        app.UseMiddleware<UnstorableTextMiddleware>();
         app.UseDivoidCors();
 
         if (AuthEnabled)

@@ -35,6 +35,20 @@ public sealed class TeamsApprovalTests {
     static async Task<TeamsApprovalView> View(TeamsApprovalFixture fixture, string id) =>
         await Read<TeamsApprovalView>(await fixture.Send(HttpMethod.Get, "/" + id, fixture.Verifier));
 
+    /// <summary>Checks a card answer whose approval id holds a NUL is refused where the database cannot compare it.</summary>
+    /// <param name="postgres">Whether to run on PostgreSQL.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task ReceiveAsync_NulInApprovalId_IsRefusedOnlyWhereUnstorable(bool postgres) {
+        using TeamsApprovalFixture fixture = await TeamsApprovalFixture.Create(postgres);
+
+        using HttpResponseMessage response = await fixture.Routing.Host.Post(fixture.Routing.Host.Token(),
+            TeamsApprovalFixture.Activity("nul-answer", "a\0b"));
+
+        Assert.That(response.StatusCode, Is.EqualTo(postgres ? HttpStatusCode.BadRequest : HttpStatusCode.OK),
+            await response.Content.ReadAsStringAsync());
+    }
+
     /// <summary>Checks registration echo, opaque core digests, exact final native artifact and literal review.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test]
