@@ -20,10 +20,10 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 
 | Tool | What it does |
 |---|---|
-| `divoid_search` | Semantic search over the graph — returns nodes ranked by cosine similarity; supports timestamp range filters (created_from/to, updated_from/to); optional `include_links` / `include_link_details` surface inline adjacency (ids, or enriched `source_id`/`target_id`/`link_type`/`context` rows) |
+| `divoid_search` | Semantic search over the graph — returns nodes ranked by cosine similarity; supports timestamp range filters (created_from/to, updated_from/to); leaves out obsolete nodes by default and says so (`exclude_status`); optional `include_links` / `include_link_details` surface inline adjacency (ids, or enriched `source_id`/`target_id`/`link_type`/`context` rows) |
 | `divoid_get_node` | Fetch a single node's metadata (id, type, name, status, access, ownerId, created, lastUpdate) by id |
 | `divoid_get_content` | Fetch the text body of a node — decoded as UTF-8 |
-| `divoid_list` | List nodes with filtering by type, status, linkedto, name, id, and timestamp ranges (created_from/to, updated_from/to); returns paged results; optional `include_links` / `include_link_details` surface inline adjacency (ids, or enriched `source_id`/`target_id`/`link_type`/`context` rows) |
+| `divoid_list` | List nodes with filtering by type, status, linkedto, name, id, and timestamp ranges (created_from/to, updated_from/to); returns paged results; optional `exclude_status`, without a default; optional `include_links` / `include_link_details` surface inline adjacency (ids, or enriched `source_id`/`target_id`/`link_type`/`context` rows) |
 | `divoid_get_links` | Return link adjacency rows incident to a set of node ids, incl. `link_type` and `context` when the backend carries them |
 | `divoid_download_content` | Fetch a node's content and write the raw bytes to a local file; path must resolve inside the server's configured workspace root(s) |
 | `divoid_link_nodes` | Create a link between two existing nodes (undirected by default); optional `link_type` (Unidirectional/Bidirectional) and `context` (free text) |
@@ -60,6 +60,20 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 | `divoid_slack_send` | Initiate an authorized explicit Slack send under a saved UUID and exact request |
 | `divoid_slack_download_attachment` | Save one file of a received Slack message to a contained local path |
 | `divoid_get_slack_send` | Inspect that caller-owned saved Slack send receipt without sending |
+
+## Left-out statuses (0.32.0)
+
+`divoid_search` leaves out nodes with status `obsolete` by default, and the result names what
+was left out in `excluded_statuses`. Nodes without a status are never left out. To trace history,
+pass `exclude_status=[]` to see everything or your own list to leave out other statuses; a
+`status` filter also switches the default off. `divoid_list` takes the same parameter but has no
+default, so its counts stay complete.
+
+`DIVOID_MCP_EXCLUDED_STATUSES` sets the default for `divoid_search` as a comma-separated list, for
+instances that mark old nodes differently. Set it to an empty value to leave nothing out.
+
+This needs a DiVoid service that knows `excludeStatus`. An older service ignores it: obsolete
+nodes keep appearing although `excluded_statuses` names them, so update the service first.
 
 ## Failed calls (0.31.0)
 

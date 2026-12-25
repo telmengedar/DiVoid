@@ -88,6 +88,9 @@ FILTER SEMANTICS (when no path=):
   - Multiple values within id/type/name/status are OR-within-key (ANY match).
   - Multiple keys together are AND-across-keys.
   - name and status support % and _ wildcards (SQL LIKE semantics).
+  - exclude_status leaves out nodes with one of these statuses (same wildcards); nodes
+    without a status are kept. No default: divoid_list leaves nothing out unless asked
+    to, so unlike divoid_search it also returns obsolete nodes.
   - bounds=[xMin,yMin,xMax,yMax] restricts to nodes within that viewport rectangle.
     Also applies to the terminal hop when using path=.
 
@@ -262,6 +265,7 @@ async def _execute(
     no_root_node_id: bool = False,
     refinement: list[str] | None = None,
     norefinement: bool = False,
+    exclude_status: list[str] | None = None,
 ) -> dict[str, Any]:
     """
     Core implementation of divoid_list.
@@ -295,6 +299,8 @@ async def _execute(
         params["name"] = name
     if status:
         params["status"] = status
+    if exclude_status:
+        params["excludeStatus"] = exclude_status
     if linkedto:
         params["linkedto"] = linkedto
     if nostatus:
@@ -414,6 +420,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         no_root_node_id: bool = False,
         refinement: list[str] | None = None,
         norefinement: bool = False,
+        exclude_status: list[str] | None = None,
     ) -> dict[str, Any]:
         """
         List DiVoid nodes with structural filters, pagination, and optional path-query.
@@ -510,6 +517,9 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             norefinement: If true, return only nodes with no refinement set (unset means
                           unclassified). Forwarded as ?norefinement=true. May be combined
                           with refinement[] (OR-composed on the backend, not rejected here).
+            exclude_status: Statuses of nodes to leave out; wildcards %/_ supported, and
+                            nodes without a status are never left out. No default, so
+                            counts stay complete. Forwarded as ?excludeStatus=.
         """
         try:
             _check_invariants(
@@ -563,4 +573,5 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             no_root_node_id=no_root_node_id,
             refinement=refinement,
             norefinement=norefinement,
+            exclude_status=exclude_status,
         )

@@ -2,8 +2,9 @@
 divoid_search — semantic search over the DiVoid graph.
 
 Wraps GET /api/nodes?query=<text> with optional type/linkedto/status/count
-filters. The DiVoid API performs vector similarity search when a query
-parameter is supplied; results are returned ranked by similarity score.
+filters, and leaves out the configured statuses (excludeStatus) by default.
+The DiVoid API performs vector similarity search when a query parameter is
+supplied; results are returned ranked by similarity score.
 
 Timestamp filters (created_from, created_to, updated_from, updated_to) accept
 ISO 8601 datetime strings and are forwarded as-is to the backend query params.
@@ -59,6 +60,13 @@ full adjacency, not just the labelled subset; composes with include_links (both 
 together). Same pass-through convention as divoid_get_links: link_type/context are \
 surfaced only when the backend row carries them (invariant 6 — no vocabulary policing).
 
+LEFT-OUT STATUSES: by default the search leaves out nodes whose status is named in the \
+server setting DIVOID_MCP_EXCLUDED_STATUSES (comma-separated, default "obsolete"), and \
+the result then lists them in excluded_statuses. Nodes without a status are never left \
+out. To trace history, pass exclude_status=[] to see everything, or your own list to \
+leave out other statuses instead. A status filter also switches the default off, so \
+status=["obsolete"] finds obsolete nodes.
+
 MULTIPLE PHRASINGS: pass query as a list to search for one need phrased several ways. \
 similarity is then the mean of the per-query similarities and ranking is by that mean. \
 Means are typically lower than the best single phrasing, so the 0.7 / 0.4 rules of thumb \
@@ -90,6 +98,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         updated_from: str | None = None,
         updated_to: str | None = None,
         root_node_id: list[int] | None = None,
+        exclude_status: list[str] | None = None,
     ) -> dict[str, Any]:
         """
         Semantic search over the DiVoid graph.
@@ -148,6 +157,11 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                           node #7). Forwarded as ?rootNodeId=. Null = ungrouped nodes are
                           excluded from a root-scoped search. Each result row includes
                           rootNodeId: int | null regardless of whether this filter is set.
+            exclude_status: Statuses of nodes to leave out; wildcards %/_ supported, and
+                            nodes without a status are never left out. Not given: the
+                            configured default, unless status is given. An empty list
+                            leaves nothing out. A given list replaces the default.
+                            Forwarded as ?excludeStatus=.
         """
         phrasings = [query] if isinstance(query, str) else query
         if not phrasings or any(not q or not q.strip() for q in phrasings):
@@ -181,6 +195,10 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             params["status"] = status
         if refinement:
             params["refinement"] = refinement
+        if exclude_status is None:
+            exclude_status = [] if status else list(config.excluded_statuses)
+        if exclude_status:
+            params["excludeStatus"] = exclude_status
         base_fields = [
             "id",
             "type",
@@ -210,11 +228,12 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             params["rootNodeId"] = root_node_id
 
         logger.info(
-            "divoid_search query=%r type=%s linkedto=%s status=%s count=%d",
+            "divoid_search query=%r type=%s linkedto=%s status=%s exclude_status=%s count=%d",
             " | ".join(q[:80] for q in phrasings),
             type,
             linkedto,
             status,
+            exclude_status,
             count,
         )
 
@@ -263,4 +282,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             nodes.append(row)
 
         logger.info("divoid_search ok total=%d returned=%d", total, len(nodes))
-        return {"results": nodes, "total": total}
+        response: dict[str, Any] = {"results": nodes, "total": total}
+        if exclude_status:
+            response["excluded_statuses"] = exclude_status
+        return response
