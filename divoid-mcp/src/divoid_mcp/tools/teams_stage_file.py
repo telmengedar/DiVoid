@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 
 from .. import contained_files, http_client
-from ..errors import InvariantViolation, backend_error_text, make_error_content
+from ..errors import InvariantViolation, make_error_content, map_http_error
 
 MAX_BYTES = 62_586_880
 
@@ -25,7 +25,8 @@ def _code(body: bytearray) -> Any:
         return None
 
 
-async def stage(route: str, file_path: str, name: str | None, content_type: str | None) -> dict[str, Any]:
+async def stage(route: str, file_path: str, name: str | None, content_type: str | None,
+                api_key: str) -> dict[str, Any]:
     """Use one no-follow opened file for both hashing and streaming; never return local paths or bytes."""
     try:
         with contained_files.open_source(file_path) as (stream, source):
@@ -91,7 +92,7 @@ async def stage(route: str, file_path: str, name: str | None, content_type: str 
                 if response.status_code != 200:
                     message = "File staging was not accepted; no native send was requested."
                     if response.status_code == 500:
-                        message = f"{message} {backend_error_text(bytes(body))}".rstrip()
+                        message = f"{message} {map_http_error(response.status_code, bytes(body), api_key)[1]}"
                     return {"isError": True, "http_status": response.status_code,
                             "content": make_error_content("file-stage-failed", message)}
                 if not streamed_complete or contained_files.fingerprint(stream) != before:

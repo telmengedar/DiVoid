@@ -28,7 +28,7 @@ async def _send_file(send_id: str, config: DivoidConfig, request: dict[str, Any]
     except (ValueError, TypeError, AttributeError):
         return {"isError": True, "content": make_error_content(
             "invalid-body", "A file send requires a saved nonzero send_id and file_path, and takes no card or mentions.")}
-    staged = await stage(f"slack/messages/{identifier}/file", file_path, file_name, file_content_type)
+    staged = await stage(f"slack/messages/{identifier}/file", file_path, file_name, file_content_type, config.api_key)
     if staged.get("isError"):
         return staged
     return await _execute(send_id, config, {**request, "file": staged["file"]})

@@ -154,7 +154,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             except (ValueError, TypeError, AttributeError):
                 return {"isError": True, "content": make_error_content("invalid-body", "File replies require the original message_id, saved nonzero reply_id and file_path.")}
             from .teams_stage_file import stage
-            staged = await stage(f"messages/{message_id}/replies/{key}/file", file_path, file_name, file_content_type)
+            staged = await stage(f"messages/{message_id}/replies/{key}/file", file_path, file_name, file_content_type, config.api_key)
             if staged.get("isError"):
                 return staged
             file = staged["file"]
