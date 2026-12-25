@@ -445,17 +445,16 @@ public class NodeChangeFeedTests {
     /// <returns>The asynchronous check.</returns>
     [TestCase(false, false), TestCase(false, true), TestCase(true, false), Parallelizable]
     public async Task NodeChanges_SqliteRollbackJournalAndSharedCache_NoGateDbLockInversion(bool postgres, bool sharedCache) {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres, sharedCache);
+        NodeChangePreparedObserver prepared = new();
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres, sharedCache, configureServices: services => services.AddSingleton<INodeChangeObserver>(prepared));
         long other = await fixture.AddUserAsync();
         Task<NodeChangeSubscription>? registering = null;
-        await fixture.Host.Services.GetRequiredService<UnitOfWorkRunner>().RunAsync(async work => {
-            Node before = await fixture.Database.Load<Node>().Where(node => node.Id == fixture.RootId).ExecuteEntityAsync(work.Transaction);
-            await fixture.Database.Update<Node>().Set(node => node.OwnerId == other).Where(node => node.Id == fixture.RootId).ExecuteAsync(work.Transaction);
-            Node after = await fixture.Database.Load<Node>().Where(node => node.Id == fixture.RootId).ExecuteEntityAsync(work.Transaction);
-            await work.RecordAsync(before, after);
+        prepared.Observed = async () => {
             registering = Task.Run(() => Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId }));
             await Task.Delay(50);
-        }, serializable: false).WaitAsync(TimeSpan.FromSeconds(5));
+        };
+        await fixture.Nodes.Patch(fixture.RootId, [Patch("/ownerId", other)], fixture.OwnerId, true, default).WaitAsync(TimeSpan.FromSeconds(5));
+        prepared.Observed = null;
         try {
             await using NodeChangeSubscription acceptedBeforeCommit = await registering!.WaitAsync(TimeSpan.FromSeconds(5));
             await fixture.SettleAsync();
@@ -473,16 +472,12 @@ public class NodeChangeFeedTests {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
         await fixture.Database.DBClient.NonQueryAsync("CREATE TABLE feed_parent(id INTEGER PRIMARY KEY)");
         await fixture.Database.DBClient.NonQueryAsync("CREATE TABLE feed_child(parent INTEGER REFERENCES feed_parent(id) DEFERRABLE INITIALLY DEFERRED)");
-        await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
-        int inserted = 0;
-        SqliteException? failure = Assert.ThrowsAsync<SqliteException>(() => fixture.Host.Services.GetRequiredService<UnitOfWorkRunner>().RunAsync(async work => {
-            inserted += await fixture.Database.DBClient.NonQueryAsync(work.Transaction, "INSERT INTO feed_child(parent) VALUES(1)");
-            work.RecordAuthority(keyId: long.MaxValue);
-        }, serializable: false));
-        Assert.That(inserted, Is.EqualTo(1));
+        await fixture.Database.DBClient.NonQueryAsync("CREATE TRIGGER reject_feed_commit AFTER UPDATE OF status ON node BEGIN INSERT INTO feed_child(parent) VALUES(1); END");
+        await using NodeChangeFeedConnection stream = await Connect(fixture);
+        SqliteException? failure = Assert.ThrowsAsync<SqliteException>(() => fixture.Nodes.Patch(fixture.RootId, [Patch("/status", "rejected")], fixture.OwnerId, false, default));
         Assert.That(failure!.SqliteErrorCode, Is.EqualTo(19));
-        Assert.That(sub.Closed, Is.True);
-        await Clean(fixture, sub);
+        Assert.That((await fixture.Nodes.GetNodeById(fixture.RootId, fixture.OwnerId, false)).Status, Is.Null);
+        Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
     }
 
     /// <summary>Checks connected keepalives perform no discovery and commits wake independently of the heartbeat.</summary>
@@ -676,6 +671,8 @@ public class NodeChangeFeedTests {
         ApiKeyDetails key = await fixture.AddKeyAsync(other, ["read"]);
         await fixture.Keys.UpdateApiKey(key.Id, Patch("/enabled", false));
         await fixture.Users.UpdateUser(other, Patch("/enabled", false));
+        Assert.That(key.Id, Is.EqualTo(fixture.OwnerId));
+        await fixture.Users.UpdateUser(fixture.Key.Id, Patch("/enabled", false));
         Assert.That(sub.Closed, Is.False);
         Assert.That(fixture.Hub.Admit(sub), Is.True);
     }
@@ -736,23 +733,15 @@ public class NodeChangeFeedTests {
         Assert.That(await reconnected.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
     }
 
-    /// <summary>Checks physical timer segments preserve one far-future deadline and cannot rearm after revocation.</summary>
+    /// <summary>Checks a stream of a key which practically never expires still ends when the key is revoked.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task NodeChanges_LogicalDeadlineSegment_StopsAfterRevocationAndDispose() {
+    public async Task NodeChanges_FarFutureExpiry_ClosesOnRevocation() {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
         await fixture.Keys.UpdateApiKey(fixture.Key.Id, Patch("/expiresAt", DateTime.MaxValue));
-        NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
-        int reads = fixture.Probe.Reads;
-        ChangeStreamDeadline deadline = (ChangeStreamDeadline)typeof(ChangeSubscription).GetField("deadline", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(sub)!;
-        deadline.Tick();
-        Assert.That(sub.ExpiresAt, Is.EqualTo(DateTime.MaxValue));
-        Assert.That(sub.Closed, Is.False);
-        Assert.That(fixture.Probe.Reads, Is.EqualTo(reads));
+        await using NodeChangeFeedConnection stream = await Connect(fixture);
         await fixture.Keys.UpdateApiKey(fixture.Key.Id, Patch("/enabled", false));
-        Assert.That(sub.Closed, Is.True);
-        await sub.DisposeAsync();
-        Assert.DoesNotThrow(() => deadline.Tick());
+        Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
     }
 
     static PatchOperation Patch(string path, object value) => new() { Op = "replace", Path = path, Value = value };

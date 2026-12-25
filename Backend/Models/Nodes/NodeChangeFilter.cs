@@ -2,6 +2,8 @@ namespace Backend.Models.Nodes;
 
 /// <summary>The direct root and optional exact selectors of one change stream.</summary>
 public class NodeChangeFilter {
+    internal const int TypeLimit = 128;
+
     /// <summary>The required readable direct-root anchor.</summary>
     public long RootNodeId { get; set; }
 
@@ -15,8 +17,8 @@ public class NodeChangeFilter {
     public NodeHookEvents Events { get; set; }
 
     internal NodeChangeFilter Validate() {
-        if (RootNodeId <= 0 || Id?.Any(id => id <= 0) == true || Type?.Any(type => string.IsNullOrWhiteSpace(type) || type.Length > 128) == true)
-            throw new ArgumentException("A positive root, positive IDs and nonblank types of at most 128 characters are required.");
+        if (RootNodeId <= 0 || Id?.Any(id => id <= 0) == true || Type?.Any(type => string.IsNullOrWhiteSpace(type) || type.Length > TypeLimit) == true)
+            throw new ArgumentException($"A positive root, positive IDs and nonblank types of at most {TypeLimit} characters are required.");
         long[] ids = Id?.Distinct().ToArray() ?? [];
         string[] types = Type?.Distinct(StringComparer.Ordinal).ToArray() ?? [];
         if (ids.Length > 64 || types.Length > 16 || ((int)Events & ~(int)NodeHookEvents.All) != 0)

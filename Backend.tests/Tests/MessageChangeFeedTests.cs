@@ -5,9 +5,11 @@ using Backend.Models.Users;
 using Backend.Models.Nodes;
 using Backend.Services.Auth;
 using Backend.Services.Messages;
-using Backend.Services.MessageChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Pooshit.Http;
 using Pooshit.Json;
 using Pooshit.Ocelot.Clients;
@@ -79,6 +81,26 @@ public class MessageChangeFeedTests {
         Assert.That(await pending, Is.EqualTo("event:invalidate\ndata:{}"));
         await fixture.Host.Services.GetRequiredService<MessageService>().Delete(fixture.OwnerId, false, received.Id);
         Assert.That(await stream.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
+    }
+
+    /// <summary>Checks an administrator deleting a message wakes its recipient and not the administrator.</summary>
+    /// <param name="postgres">Whether PostgreSQL is selected.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task InboxChanges_AdminDelete_WakesRecipientOnly(bool postgres) {
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
+        long admin = await fixture.AddUserAsync();
+        ApiKeyDetails adminKey = await fixture.AddKeyAsync(admin, ["admin"]);
+        IMessageService messages = fixture.Host.Services.GetRequiredService<IMessageService>();
+        MessageDetails received = await messages.Create(admin, new MessageDetails { RecipientId = fixture.OwnerId, Subject = "removed", Body = "private" });
+        await fixture.SettleAsync();
+        await using NodeChangeFeedConnection recipient = await Open(fixture);
+        await using NodeChangeFeedConnection administrator = await Open(fixture, adminKey);
+        Task<string> pending = administrator.Frame();
+        await messages.Delete(admin, true, received.Id);
+        Assert.That(await recipient.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
+        await Task.Delay(150);
+        Assert.That(pending.IsCompleted, Is.False);
     }
 
     /// <summary>Checks the message a node hook writes wakes its recipient without a database trigger.</summary>
@@ -257,18 +279,22 @@ public class MessageChangeFeedTests {
         await using InboxPostgresOwnerFixture second = new();
         await first.StartAsync();
         await second.StartAsync(first.Schema);
-        await using InboxPostgresProcess one = await InboxPostgresProcess.StartAsync(first.Entities);
-        await using InboxPostgresProcess two = await InboxPostgresProcess.StartAsync(second.Entities);
-        Assert.That(one.UserId, Is.EqualTo(two.UserId));
-        await using MessageChangeSubscription a = await one.SubscribeAsync();
-        await using MessageChangeSubscription b = await two.SubscribeAsync();
-        await two.SendAsync();
-        Assert.That(await b.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+        using JwtAuthFixture one = SchemaHost(first.Entities);
+        using JwtAuthFixture two = SchemaHost(second.Entities);
+        ApiKeyDetails firstKey = await AddRecipient(one);
+        ApiKeyDetails secondKey = await AddRecipient(two);
+        Assert.That(firstKey.UserId, Is.EqualTo(secondKey.UserId));
+        await using NodeChangeFeedConnection a = await NodeChangeFeedConnection.OpenAsync(one, Path(), firstKey.PlaintextKey);
+        await using NodeChangeFeedConnection b = await NodeChangeFeedConnection.OpenAsync(two, Path(), secondKey.PlaintextKey);
+        Assert.That(await a.Frame(), Does.StartWith("event:ready\n"));
+        Assert.That(await b.Frame(), Does.StartWith("event:ready\n"));
+        Task<string> pending = a.Frame();
+        await Send(two, secondKey.UserId!.Value);
+        Assert.That(await b.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
         await Task.Delay(150);
-        Assert.That(a.Reader.TryRead(out _), Is.False);
-        await one.SendAsync();
-        Assert.That(await a.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
-        Assert.That(b.Closed, Is.False);
+        Assert.That(pending.IsCompleted, Is.False);
+        await Send(one, firstKey.UserId!.Value);
+        Assert.That(await pending, Is.EqualTo("event:invalidate\ndata:{}"));
     }
 
     /// <summary>Checks real deferred serialization aborts discard message notifications and only commit wakes.</summary>
@@ -368,6 +394,20 @@ public class MessageChangeFeedTests {
         Assert.That(await stream.Frame(), Is.EqualTo("event:ready\ndata:{\"version\":1,\"coverage\":\"" + fixture.Coverage + "\",\"replay\":false,\"resyncRequired\":true}"));
         return stream;
     }
+
+    static JwtAuthFixture SchemaHost(IEntityManager database) => new(database, services => {
+        services.RemoveAll<IHostedService>();
+        services.AddHostedService<ChangeListener>();
+    });
+
+    static async Task<ApiKeyDetails> AddRecipient(JwtAuthFixture host) {
+        long user = await host.EntityManager.Insert<User>().Columns(row => row.Name, row => row.Enabled, row => row.Permissions, row => row.CreatedAt)
+            .Values("schema-recipient", true, "[]", DateTime.UtcNow).ReturnID().ExecuteAsync();
+        return await host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = user, Permissions = ["read"] });
+    }
+
+    static Task<MessageDetails> Send(JwtAuthFixture host, long recipient) =>
+        host.Services.GetRequiredService<IMessageService>().Create(recipient, new MessageDetails { RecipientId = recipient, Subject = "schema", Body = "private" });
 
     static string Path() => Rest.Path(TestSetup.BaseUrl, "api", "v1", "messagechanges");
 

@@ -41,7 +41,7 @@ public sealed class UnitOfWork {
             return null;
         string type = await database.Load<NodeType>(row => row.Type).Where(row => row.Id == node.TypeId).ExecuteScalarAsync<string>(Transaction);
         return new NodeChangeFact {
-            Id = node.Id, RootNodeId = node.RootNodeId, Type = type, OwnerId = node.OwnerId, Access = node.Access, OrganizationId = node.OrganizationId
+            Id = node.Id, RootNodeId = node.RootNodeId, Type = type?.Length > NodeChangeFilter.TypeLimit ? null : type, OwnerId = node.OwnerId, Access = node.Access, OrganizationId = node.OrganizationId
         };
     }
 }

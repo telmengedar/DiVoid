@@ -1,18 +1,23 @@
 using System.Net;
-using Backend.Errors.Exceptions;
+using System.Net.Sockets;
 using Backend.Models.Auth;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
 using Backend.Services.Auth;
 using Backend.Services.Messages;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Nodes;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Pooshit.AspNetCore.Services.Patches;
 using Pooshit.Http;
 using Pooshit.Http.Paths;
+using Pooshit.Ocelot.Clients;
+using Pooshit.Ocelot.Entities;
+using Pooshit.Ocelot.Info;
 
 namespace Backend.tests.Tests;
 
@@ -75,6 +80,7 @@ public class ChangeTransportTests {
     public async Task AuthorityChange_ThroughServices_ClosesIdleStreams([Values] bool postgres,
         [Values("key-disable", "key-delete", "key-owner", "key-permissions", "key-expiry", "user-disable", "user-delete", "user-permissions")] string change) {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
+        Assert.That(fixture.Key.Id, Is.Not.EqualTo(fixture.OwnerId));
         await using NodeChangeFeedConnection nodes = await OpenNodes(fixture);
         await using NodeChangeFeedConnection inbox = await OpenInbox(fixture);
         switch (change) {
@@ -113,9 +119,9 @@ public class ChangeTransportTests {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
         await using NodeChangeFeedConnection nodes = await OpenNodes(fixture);
         await using NodeChangeFeedConnection inbox = await OpenInbox(fixture);
-        await AllowConnections(fixture, false);
+        await fixture.Database.DBClient.NonQueryAsync("ALTER TABLE message RENAME TO message_withheld");
         try {
-            await ExecuteAdmin($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='{Database(fixture)}' AND application_name='divoid-change-listener'");
+            Assert.That(fixture.PostgresScalar<bool>("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND application_name='divoid-change-listener'"), Is.True);
             Assert.That(await nodes.Frame(), Is.EqualTo("<eof>"));
             Assert.That(await inbox.Frame(), Is.EqualTo("<eof>"));
             using HttpResponseMessage refusedNodes = await fixture.HttpService().Get<HttpResponseMessage>(NodesPath(fixture), fixture.Options());
@@ -125,7 +131,7 @@ public class ChangeTransportTests {
             Assert.That(refusedInbox.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
             Assert.That(await refusedInbox.Content.ReadAsStringAsync(), Does.Contain("inbox_changes_unavailable"));
         } finally {
-            await AllowConnections(fixture, true);
+            await fixture.Database.DBClient.NonQueryAsync("ALTER TABLE message_withheld RENAME TO message");
         }
         await Reconnected(fixture);
         await using NodeChangeFeedConnection freshInbox = await OpenInbox(fixture);
@@ -136,7 +142,7 @@ public class ChangeTransportTests {
         Assert.That(await freshNodes.Frame(), Is.EqualTo(Invalidate));
     }
 
-    /// <summary>Checks a change set larger than one notification reaches the selectors of its first and last change.</summary>
+    /// <summary>Checks a change set too large for one notification reaches the selectors of its first and last change.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task ChangeTransport_OversizedChangeSet_SplitsWithoutLoss() {
@@ -146,47 +152,120 @@ public class ChangeTransportTests {
             neighbours.Add(await fixture.MemberAsync(new string('t', 200)));
         long center = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "center", Links = neighbours.ToArray() }, fixture.OwnerId)).Id;
         await fixture.SettleAsync();
-        await using NodeChangeSubscription first = await Subscribe(fixture, neighbours[0]);
-        await using NodeChangeSubscription last = await Subscribe(fixture, neighbours[^1]);
+        await using NodeChangeFeedConnection first = await OpenNodes(fixture, "id", neighbours[0]);
+        await using NodeChangeFeedConnection last = await OpenNodes(fixture, "id", neighbours[^1]);
         await fixture.Nodes.Delete(center, fixture.OwnerId, false);
-        await fixture.SettleAsync();
-        Assert.That(first.Reader.TryRead(out _), Is.True);
-        Assert.That(last.Reader.TryRead(out _), Is.True);
-        Assert.That(first.Closed || last.Closed, Is.False);
+        Assert.That(await first.Frame(), Is.EqualTo(Invalidate));
+        Assert.That(await last.Frame(), Is.EqualTo(Invalidate));
     }
 
-    /// <summary>Checks a single change too large for a notification ends the streams instead of being lost.</summary>
+    /// <summary>Checks a type name no filter can select still invalidates, and the longest selectable one still selects.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task ChangeTransport_OversizedSingleChange_ResetsStreams() {
+    public async Task ChangeTransport_LongTypeName_KeepsStreamsOpen() {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
+        string longest = new('s', 128);
         await using NodeChangeFeedConnection nodes = await OpenNodes(fixture);
+        await using NodeChangeFeedConnection selecting = await OpenNodes(fixture, "type", longest);
         await using NodeChangeFeedConnection inbox = await OpenInbox(fixture);
-        long member = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "oversized", Type = new string('t', 9000), RootNodeId = fixture.RootId }, fixture.OwnerId)).Id;
-        Assert.That(member, Is.GreaterThan(0));
-        Assert.That(await nodes.Frame(), Is.EqualTo("<eof>"));
-        Assert.That(await inbox.Frame(), Is.EqualTo("<eof>"));
+        long member = await fixture.MemberAsync(new string('t', 9000));
+        Assert.That(await nodes.Frame(), Is.EqualTo(Invalidate));
+        await fixture.Nodes.Patch(member, [Patch("/type", new string('u', 9000))], fixture.OwnerId, false, default);
+        Assert.That(await nodes.Frame(), Is.EqualTo(Invalidate));
+        Task<string> selected = selecting.Frame();
+        await Task.Delay(150);
+        Assert.That(selected.IsCompleted, Is.False);
+        await fixture.MemberAsync(longest);
+        Assert.That(await selected, Is.EqualTo(Invalidate));
+        await Send(fixture.Host, fixture.OwnerId);
+        Assert.That(await inbox.Frame(), Is.EqualTo(Invalidate));
     }
 
-    static async Task Reconnected(NodeChangeFeedFixture fixture) {
-        DateTime deadline = DateTime.UtcNow.AddSeconds(20);
-        while (true) {
-            try {
-                await using NodeChangeSubscription probe = await Subscribe(fixture);
-                return;
-            } catch (ChangeStreamException) when (DateTime.UtcNow < deadline) {
-                await Task.Delay(100);
-            }
+    /// <summary>Checks a payload which is no change ends every stream and logs why.</summary>
+    /// <param name="payload">The foreign payload.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase(""), TestCase("no change"), Parallelizable]
+    public async Task ChangeTransport_UnreadablePayload_ResetsStreamsAndLogsCause(string payload) {
+        ListLogger<ChangeListener> log = new();
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true,
+            configureServices: services => services.AddSingleton<ILogger<ChangeListener>>(log));
+        await using NodeChangeFeedConnection nodes = await OpenNodes(fixture);
+        await using NodeChangeFeedConnection inbox = await OpenInbox(fixture);
+        await fixture.Database.DBClient.NonQueryAsync("SELECT pg_notify('divoid_changes_v1_' || 'message'::regclass::oid::text, @1)", payload);
+        Assert.That(await nodes.Frame(), Is.EqualTo("<eof>"));
+        Assert.That(await inbox.Frame(), Is.EqualTo("<eof>"));
+        int unreadable = Array.IndexOf(log.Messages, "event=changes.record.unreadable");
+        Assert.That(unreadable, Is.Not.Negative);
+        Assert.That(log.Exceptions[unreadable], Is.InstanceOf<FormatException>());
+    }
+
+    /// <summary>Checks node streams and inbox streams of one key do not use up each other's capacity.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task ChangeTransport_Capacity_CountsStreamKindsSeparately() {
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
+        List<NodeChangeFeedConnection> streams = [];
+        try {
+            for (int index = 0; index < 2; ++index)
+                streams.Add(await OpenNodes(fixture));
+            for (int index = 0; index < 2; ++index)
+                streams.Add(await OpenInbox(fixture));
+            for (int index = 0; index < 6; ++index)
+                streams.Add(await OpenNodes(fixture));
+            using HttpResponseMessage inbox = await fixture.HttpService().Get<HttpResponseMessage>(InboxPath(), fixture.Options());
+            Assert.That(inbox.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            using HttpResponseMessage nodes = await fixture.HttpService().Get<HttpResponseMessage>(NodesPath(fixture), fixture.Options());
+            Assert.That(nodes.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
+        } finally {
+            foreach (NodeChangeFeedConnection stream in streams)
+                await stream.DisposeAsync();
         }
     }
 
-    static Task<NodeChangeSubscription> Subscribe(NodeChangeFeedFixture fixture, params long[] ids) =>
-        fixture.Hub.SubscribeNodesAsync(fixture.Database, fixture.Key.Id, fixture.OwnerId, new NodeChangeFilter { RootNodeId = fixture.RootId, Id = ids }, default);
+    /// <summary>Checks a starting process waits for the outcome of its first attempt to listen.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task StartAsync_ListenerStillConnecting_WaitsForFirstAttempt() {
+        using TcpListener server = new(IPAddress.Loopback, 0);
+        server.Start();
+        string connection = new NpgsqlConnectionStringBuilder {
+            Host = "127.0.0.1", Port = ((IPEndPoint)server.LocalEndpoint).Port, Username = "nobody", SslMode = SslMode.Disable, GssEncryptionMode = GssEncryptionMode.Disable, Pooling = false
+        }.ConnectionString;
+        ChangeListener listener = new(new EntityManager(ClientFactory.Create(() => new NpgsqlConnection(connection), new PostgreInfo(), true)), new ChangeHub(), NullLogger<ChangeListener>.Instance);
+        Task starting = Task.Run(() => listener.StartAsync(default));
+        using (TcpClient session = await server.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(5))) {
+            await Task.Delay(150);
+            Assert.That(starting.IsCompleted, Is.False);
+            server.Stop();
+        }
+        await starting.WaitAsync(TimeSpan.FromSeconds(5));
+        await listener.StopAsync(default);
+    }
+
+    static async Task Reconnected(NodeChangeFeedFixture fixture) {
+        HttpOptions options = fixture.Options();
+        options.CompletionOption = HttpCompletionOption.ResponseHeadersRead;
+        DateTime deadline = DateTime.UtcNow.AddSeconds(20);
+        HttpStatusCode status = HttpStatusCode.ServiceUnavailable;
+        while (status != HttpStatusCode.OK && DateTime.UtcNow < deadline) {
+            await Task.Delay(100);
+            using HttpResponseMessage response = await fixture.HttpService().Get<HttpResponseMessage>(NodesPath(fixture), options);
+            status = response.StatusCode;
+        }
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK));
+    }
 
     static Task<MessageDetails> Send(JwtAuthFixture host, long recipient) =>
         host.Services.GetRequiredService<MessageService>().Create(recipient, new MessageDetails { RecipientId = recipient, Subject = "[test] transport", Body = "private" });
 
-    static async Task<NodeChangeFeedConnection> OpenNodes(NodeChangeFeedFixture fixture) => await Ready(await NodeChangeFeedConnection.OpenAsync(fixture.Host, NodesPath(fixture), fixture.Key.PlaintextKey));
+    static async Task<NodeChangeFeedConnection> OpenNodes(NodeChangeFeedFixture fixture) =>
+        await Ready(await NodeChangeFeedConnection.OpenAsync(fixture.Host, NodesPath(fixture), fixture.Key.PlaintextKey));
+
+    static async Task<NodeChangeFeedConnection> OpenNodes(NodeChangeFeedFixture fixture, string selector, object value) {
+        QueryParameters selection = new("rootNodeId", fixture.RootId);
+        selection.Add(selector, value);
+        return await Ready(await NodeChangeFeedConnection.OpenAsync(fixture.Host, Rest.PathQuery(selection, TestSetup.BaseUrl, "api", "v1", "nodechanges"), fixture.Key.PlaintextKey));
+    }
 
     static async Task<NodeChangeFeedConnection> OpenInbox(NodeChangeFeedFixture fixture, ApiKeyDetails? key = null) =>
         await Ready(await NodeChangeFeedConnection.OpenAsync(fixture.Host, InboxPath(), (key ?? fixture.Key).PlaintextKey));
@@ -199,17 +278,6 @@ public class ChangeTransportTests {
     static string NodesPath(NodeChangeFeedFixture fixture) => Rest.PathQuery(new QueryParameters("rootNodeId", fixture.RootId), TestSetup.BaseUrl, "api", "v1", "nodechanges");
 
     static string InboxPath() => Rest.Path(TestSetup.BaseUrl, "api", "v1", "messagechanges");
-
-    static string Database(NodeChangeFeedFixture fixture) => new NpgsqlConnectionStringBuilder(fixture.PostgresConnection).Database!;
-
-    static Task AllowConnections(NodeChangeFeedFixture fixture, bool allowed) => ExecuteAdmin($"ALTER DATABASE \"{Database(fixture)}\" ALLOW_CONNECTIONS {allowed}");
-
-    static async Task ExecuteAdmin(string sql) {
-        await using NpgsqlConnection connection = new(Environment.GetEnvironmentVariable("POSTGRES_CONNECTION"));
-        await connection.OpenAsync();
-        await using NpgsqlCommand command = new(sql, connection);
-        await command.ExecuteNonQueryAsync();
-    }
 
     static PatchOperation Patch(string path, object value) => new() { Op = "replace", Path = path, Value = value };
 }

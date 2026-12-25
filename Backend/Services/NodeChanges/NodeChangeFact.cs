@@ -11,7 +11,7 @@ internal sealed record NodeChangeFact {
     /// <summary>The direct root of the node.</summary>
     public long? RootNodeId { get; init; }
 
-    /// <summary>The type name of the node.</summary>
+    /// <summary>The type name of the node, or null when no stream filter can name it.</summary>
     public string Type { get; init; }
 
     /// <summary>The owning user.</summary>

@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Pooshit.AspNetCore.Services.Patches;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Http;
+using Pooshit.Http.Paths;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Info;
 
@@ -40,7 +41,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
     /// <summary>The real provider read counter and registration barrier.</summary>
     public NodeChangeReadProbe Probe { get; }
 
-    /// <summary>The authenticated original private owner.</summary>
+    /// <summary>The authenticated original private owner, whose identifier differs from that of <see cref="Key"/>.</summary>
     public long OwnerId { get; private set; }
 
     /// <summary>The selected private direct-root anchor.</summary>
@@ -92,6 +93,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
         (IDBClient client, NodeChangeReadProbe probe) = NodeChangeReadProbe.Wrap(database.DBClient);
         database = new EntityManager(client);
         NodeChangeFeedFixture fixture = new(pg, path, connection, database, probe, authEnabled, configureServices);
+        await fixture.AddUserAsync();
         fixture.OwnerId = await fixture.AddUserAsync();
         fixture.RootId = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "private-root-canary", Access = NodeAccess.None }, fixture.OwnerId)).Id;
         fixture.Key = await fixture.AddKeyAsync(fixture.OwnerId, ["read", "write"]);
@@ -135,9 +137,12 @@ public sealed class NodeChangeFeedFixture : IDisposable {
         long user = await AddUserAsync();
         ApiKeyDetails key = await AddKeyAsync(user, ["read"]);
         long root = (await Nodes.CreateNode(new NodeDetails { Name = "settle" }, user)).Id;
-        await using NodeChangeSubscription sentinel = await Hub.SubscribeNodesAsync(Database, key.Id, user, new NodeChangeFilter { RootNodeId = root, Id = [root] }, default);
+        QueryParameters selection = new("rootNodeId", root);
+        selection.Add("id", root);
+        await using NodeChangeFeedConnection sentinel = await NodeChangeFeedConnection.OpenAsync(Host, Rest.PathQuery(selection, TestSetup.BaseUrl, "api", "v1", "nodechanges"), key.PlaintextKey);
+        Assert.That(await sentinel.Frame(), Does.StartWith("event:ready\n"));
         await Nodes.Patch(root, [new PatchOperation { Op = "replace", Path = "/name", Value = "settled" }], user, false, default);
-        Assert.That(await sentinel.Reader.WaitToReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+        Assert.That(await sentinel.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
     }
 
     internal string PostgresConnection => postgres!.ConnectionString;

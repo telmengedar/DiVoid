@@ -1,4 +1,5 @@
 using Npgsql;
+using Pooshit.Json;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Info;
 
@@ -53,9 +54,12 @@ public sealed class ChangeListener(IEntityManager database, ChangeHub hub, ILogg
         }
     }
 
-    void Receive(ChangeRecord change) {
-        if (change == null) {
-            logger.LogWarning("event=changes.record.unreadable");
+    void Receive(string payload) {
+        ChangeRecord change;
+        try {
+            change = Json.Read<ChangeRecord>(payload) ?? throw new FormatException("The payload holds no change.");
+        } catch (Exception exception) {
+            logger.LogWarning(exception, "event=changes.record.unreadable");
             hub.Reset();
             return;
         }

@@ -10,6 +10,7 @@ public class ListLogger<T> : ILogger<T>
 {
     readonly List<string> messages = [];
     readonly List<LogLevel> levels = [];
+    readonly List<Exception?> exceptions = [];
 
     /// <summary>
     /// formatted messages logged so far, in order
@@ -33,6 +34,17 @@ public class ListLogger<T> : ILogger<T>
         }
     }
 
+    /// <summary>
+    /// exceptions of the messages logged so far, in the order of <see cref="Messages"/>
+    /// </summary>
+    public Exception?[] Exceptions
+    {
+        get {
+            lock (messages)
+                return exceptions.ToArray();
+        }
+    }
+
     /// <inheritdoc/>
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -45,6 +57,7 @@ public class ListLogger<T> : ILogger<T>
         lock (messages) {
             messages.Add(formatter(state, exception));
             levels.Add(logLevel);
+            exceptions.Add(exception);
         }
     }
 }
