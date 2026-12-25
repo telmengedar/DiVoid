@@ -1,4 +1,4 @@
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using System;
 using System.Collections.Generic;
@@ -44,7 +44,7 @@ public class AuthHandlerTests
                 ["Auth:Enabled"] = "true"
             })
             .Build();
-        return new ApiKeyService(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        return new ApiKeyService(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
     }
 
     static async Task<long> CreateUser(DatabaseFixture fixture, bool enabled = true)

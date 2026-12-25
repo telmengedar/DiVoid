@@ -5,7 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Backend.Models.Nodes;
 using Backend.Services.Embeddings;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Nodes;
 using Backend.Services.Transactions;
 using Moq;
@@ -55,7 +55,7 @@ public class PathSqlGrowthTests
               .ThrowsAsync(stop);
 
         IEntityManager database = new EntityManager(client.Object);
-        NodeService service = new(database, new EmbeddingCapability(false), new UnitOfWorkRunner(database, new NodeChangeFeed(), []));
+        NodeService service = new(database, new EmbeddingCapability(false), new UnitOfWorkRunner(database, new ChangeHub(), []));
         NodePathFilter filter = new() { Path = path, Count = 20 };
 
         Assert.CatchAsync<NotSupportedException>(() => service.ListPagedByPath(filter, CallerId, isAdmin, CancellationToken.None));

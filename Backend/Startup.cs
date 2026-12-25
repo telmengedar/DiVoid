@@ -9,10 +9,10 @@ using Backend.Formatters;
 using Backend.Init;
 using Backend.Modules;
 using Backend.Services.Auth;
+using Backend.Services.ChangeStreams;
 using Backend.Services.ChannelBindings;
 using Backend.Services.Embeddings;
 using Backend.Services.Messages;
-using Backend.Services.MessageChanges;
 using Backend.Services.Nodes;
 using Backend.Services.OperatorLists;
 using Backend.Services.Users;
@@ -89,7 +89,7 @@ public class Startup
         // AuthenticationFailedExceptionHandler and AuthorizationFailedExceptionHandler map
         // auth pipeline exceptions to the canonical { code, text } shape at 401/403.
         services.AddTransient<IErrorHandler, AuthenticationFailedExceptionHandler>();
-        services.AddTransient<IErrorHandler, NodeChangeExceptionHandler>();
+        services.AddTransient<IErrorHandler, ChangeStreamExceptionHandler>();
         services.AddTransient<IErrorHandler, AuthorizationFailedExceptionHandler>();
         services.AddTransient<IErrorHandler, MessageReplyExceptionHandler>();
         services.AddLogging(options =>
@@ -109,10 +109,8 @@ public class Startup
 
         services.AddEmbedding(Configuration);
 
-        services.AddSingleton<MessageChangeFeed>();
-        services.AddHostedService(provider => provider.GetRequiredService<MessageChangeFeed>());
-        services.AddSingleton<NodeChangeFeed>();
-        services.AddHostedService(provider => provider.GetRequiredService<NodeChangeFeed>());
+        services.AddSingleton<ChangeHub>();
+        services.AddHostedService(provider => provider.GetRequiredService<ChangeHub>());
         services.AddTransient<INodeChangeObserver, NodeHookNotifier>();
         services.AddTransient<UnitOfWorkRunner>();
         services.AddTransient<IChannelRecipientBinding, ChannelRecipientBinding>();
@@ -236,6 +234,7 @@ public class Startup
         }
 
         services.AddHostedService<DatabaseModelService>();
+        services.AddHostedService<ChangeListener>();
         foreach (IServerModule module in modules) {
             services.AddSingleton<IServerModule>(module);
             module.ConfigureServices(services, Configuration);

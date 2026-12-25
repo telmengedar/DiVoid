@@ -1,4 +1,4 @@
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using System;
 using System.IO;
@@ -29,8 +29,8 @@ public class NodeSubstanceEmbeddingIsolationTests
     public async Task Patch_ReplaceSubstance_LeavesEmbeddingUntouched()
     {
         using DatabaseFixture fixture = new();
-        NodeService seedSvc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
-        NodeService patchSvc = new(fixture.EntityManager, EnabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService seedSvc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
+        NodeService patchSvc = new(fixture.EntityManager, EnabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
 
         NodeDetails node = await seedSvc.CreateNode(
             new NodeDetails { Type = "documentation", Name = "S9_Subject", Substance = "S9|before" },
@@ -83,8 +83,8 @@ public class NodeSubstanceEmbeddingIsolationTests
     public async Task UploadContent_WhenEmbeddingRegenerationFails_LeavesSubstanceIntact()
     {
         using DatabaseFixture fixture = new();
-        NodeService seedSvc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
-        NodeService uploadSvc = new(fixture.EntityManager, EnabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService seedSvc = new(fixture.EntityManager, DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
+        NodeService uploadSvc = new(fixture.EntityManager, EnabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
 
         NodeDetails node = await seedSvc.CreateNode(
             new NodeDetails { Type = "documentation", Name = "C7_Subject" },

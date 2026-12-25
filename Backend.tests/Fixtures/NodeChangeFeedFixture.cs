@@ -2,13 +2,16 @@ using Backend.Models.Auth;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.Services.Auth;
+using Backend.Services.ChangeStreams;
 using Backend.Services.NodeChanges;
 using Backend.Services.Nodes;
 using Backend.Services.Users;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Pooshit.AspNetCore.Services.Patches;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Http;
+using Pooshit.Http.Paths;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Info;
 
@@ -38,7 +41,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
     /// <summary>The real provider read counter and registration barrier.</summary>
     public NodeChangeReadProbe Probe { get; }
 
-    /// <summary>The authenticated original private owner.</summary>
+    /// <summary>The authenticated original private owner, whose identifier differs from that of <see cref="Key"/>.</summary>
     public long OwnerId { get; private set; }
 
     /// <summary>The selected private direct-root anchor.</summary>
@@ -47,8 +50,11 @@ public sealed class NodeChangeFeedFixture : IDisposable {
     /// <summary>The synthetic read/write credential for the owner.</summary>
     public ApiKeyDetails Key { get; private set; } = null!;
 
-    /// <summary>The shared process-local publication boundary.</summary>
-    public NodeChangeFeed Feed => Host.Services.GetRequiredService<NodeChangeFeed>();
+    /// <summary>The hub serving the change streams of the host.</summary>
+    public ChangeHub Hub => Host.Services.GetRequiredService<ChangeHub>();
+
+    /// <summary>The coverage both change streams announce on the selected provider.</summary>
+    public string Coverage => postgres == null ? "this-process" : "postgres-database";
 
     /// <summary>The actual node producer.</summary>
     public INodeService Nodes => Host.Services.GetRequiredService<INodeService>();
@@ -87,6 +93,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
         (IDBClient client, NodeChangeReadProbe probe) = NodeChangeReadProbe.Wrap(database.DBClient);
         database = new EntityManager(client);
         NodeChangeFeedFixture fixture = new(pg, path, connection, database, probe, authEnabled, configureServices);
+        await fixture.AddUserAsync();
         fixture.OwnerId = await fixture.AddUserAsync();
         fixture.RootId = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "private-root-canary", Access = NodeAccess.None }, fixture.OwnerId)).Id;
         fixture.Key = await fixture.AddKeyAsync(fixture.OwnerId, ["read", "write"]);
@@ -121,6 +128,24 @@ public sealed class NodeChangeFeedFixture : IDisposable {
     public async Task<long> MemberAsync(string type = "configuration") => (await Nodes.CreateNode(new NodeDetails {
         Name = "private-value-canary", Type = type, RootNodeId = RootId, Access = NodeAccess.None
     }, OwnerId)).Id;
+
+    /// <summary>Waits until every change committed so far has reached the hub of the host.</summary>
+    /// <returns>The asynchronous wait.</returns>
+    public async Task SettleAsync() {
+        if (postgres == null)
+            return;
+        long user = await AddUserAsync();
+        ApiKeyDetails key = await AddKeyAsync(user, ["read"]);
+        long root = (await Nodes.CreateNode(new NodeDetails { Name = "settle" }, user)).Id;
+        QueryParameters selection = new("rootNodeId", root);
+        selection.Add("id", root);
+        await using NodeChangeFeedConnection sentinel = await NodeChangeFeedConnection.OpenAsync(Host, Rest.PathQuery(selection, TestSetup.BaseUrl, "api", "v1", "nodechanges"), key.PlaintextKey);
+        Assert.That(await sentinel.Frame(), Does.StartWith("event:ready\n"));
+        await Nodes.Patch(root, [new PatchOperation { Op = "replace", Path = "/name", Value = "settled" }], user, false, default);
+        Assert.That(await sentinel.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
+    }
+
+    internal string PostgresConnection => postgres!.ConnectionString;
 
     internal T PostgresScalar<T>(string sql, params (string Name, object Value)[] parameters) => postgres!.Scalar<T>(sql, parameters);
 

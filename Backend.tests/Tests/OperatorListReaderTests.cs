@@ -1,7 +1,7 @@
 using Backend.Init;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.OperatorLists;
 using Backend.Services.Transactions;
 using Backend.Services.Users;
@@ -86,7 +86,7 @@ public class OperatorListReaderTests {
     }
 
     static IOperatorListReader Reader(IEntityManager database) =>
-        new OperatorListReader(database, new UserService(database, new UnitOfWorkRunner(database, new NodeChangeFeed(), [])));
+        new OperatorListReader(database, new UserService(database, new UnitOfWorkRunner(database, new ChangeHub(), [])));
 
     static Task<long> AddAdministrator(IEntityManager database, Transaction? transaction = null) => database.Insert<User>()
         .Columns(u => u.Name, u => u.Enabled, u => u.Permissions, u => u.CreatedAt)

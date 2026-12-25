@@ -1,4 +1,4 @@
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using System.Net.Http;
 using Backend.Models.Nodes;
@@ -171,7 +171,7 @@ public class NodeLinkTypeAndContextTests
     public async Task NodeLink_RowInsertedWithoutNewColumns_ReadsBackAsNoneAndNull()
     {
         using DatabaseFixture fixture = new();
-        NodeService svc = new(fixture.EntityManager, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        NodeService svc = new(fixture.EntityManager, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
 
         NodeDetails a = await svc.CreateNode(new NodeDetails { Type = "task", Name = "SchemaLinkA" }, callerId: 0);
         NodeDetails b = await svc.CreateNode(new NodeDetails { Type = "task", Name = "SchemaLinkB" }, callerId: 0);

@@ -1,6 +1,6 @@
 using Backend.Models.Nodes;
 using Backend.Services.Embeddings;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Nodes;
 using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
@@ -21,11 +21,11 @@ namespace Backend.tests.Tests;
 public class SemanticSearchWithoutProducerTests {
 
     static NodeService ServiceOf(DatabaseFixture fixture) {
-        return new NodeService(fixture.EntityManager, new EmbeddingCapability(true), new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        return new NodeService(fixture.EntityManager, new EmbeddingCapability(true), new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
     }
 
     static NodeService SqliteServiceOf(DatabaseFixture fixture) {
-        return new NodeService(fixture.EntityManager, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        return new NodeService(fixture.EntityManager, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
     }
 
     static WebApplicationFactory<Program> FactoryWithoutProducer() {

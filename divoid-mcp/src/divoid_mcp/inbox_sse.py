@@ -9,8 +9,8 @@ from typing import Any
 
 from .inbox_event_error import InboxEventError
 
-_READY = {"version": 1, "coverage": "postgres-database", "replay": False,
-          "resyncRequired": True}
+_READY = [{"version": 1, "coverage": coverage, "replay": False, "resyncRequired": True}
+          for coverage in ("postgres-database", "this-process")]
 
 
 def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -48,13 +48,13 @@ async def decode(chunks: AsyncIterator[bytes]) -> AsyncIterator[dict[str, Any]]:
                     if event is None or data is None:
                         raise InboxEventError("protocol")
                     value = json.loads(data, object_pairs_hook=_object)
-                    if event == "ready" and not ready and value == _READY:
+                    if event == "ready" and not ready and value in _READY:
                         if (type(value.get("version")) is not int
                                 or value.get("replay") is not False
                                 or value.get("resyncRequired") is not True):
                             raise InboxEventError("protocol")
                         ready = True
-                        yield {"event": "ready", **_READY}
+                        yield {"event": "ready", **value}
                     elif event == "invalidate" and ready and value == {}:
                         yield {"event": "invalidate"}
                     else:

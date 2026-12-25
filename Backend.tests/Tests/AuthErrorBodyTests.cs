@@ -1,4 +1,4 @@
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 #nullable enable
 using System;
@@ -356,7 +356,7 @@ public class AuthErrorBodyTests
             db,
             new KeyGenerator(),
             config,
-            NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new NodeChangeFeed(), []));
+            NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new ChangeHub(), []));
 
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,
@@ -406,7 +406,7 @@ public class AuthErrorBodyTests
             db,
             new KeyGenerator(),
             config,
-            NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new NodeChangeFeed(), []));
+            NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new ChangeHub(), []));
 
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,
@@ -457,7 +457,7 @@ public class AuthErrorBodyTests
             db,
             new KeyGenerator(),
             config,
-            NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new NodeChangeFeed(), []));
+            NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new ChangeHub(), []));
 
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,
@@ -505,7 +505,7 @@ public class AuthErrorBodyTests
             db,
             new KeyGenerator(),
             config,
-            NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new NodeChangeFeed(), []));
+            NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new ChangeHub(), []));
 
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,

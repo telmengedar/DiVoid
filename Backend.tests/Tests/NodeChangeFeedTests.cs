@@ -6,6 +6,7 @@ using Pooshit.AspNetCore.Services.Patches;
 using Microsoft.Data.Sqlite;
 using Backend.Services.Embeddings;
 using Backend.Services.Users;
+using Backend.Services.ChangeStreams;
 using Backend.Services.NodeChanges;
 using Backend.Services.Transactions;
 using Backend.Errors.Exceptions;
@@ -74,22 +75,22 @@ public class NodeChangeFeedTests {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId, Type = ["selected"], Events = NodeHookEvents.Status });
         long id = await fixture.MemberAsync("different");
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         await fixture.Nodes.Patch(id, [Patch("/type", "selected")], fixture.OwnerId, false, default);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.Patch(id, [Patch("/name", "changed")], fixture.OwnerId, false, default);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         await fixture.Nodes.Patch(id, [Patch("/status", "private-status")], fixture.OwnerId, false, default);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         long other = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "other-root" }, fixture.OwnerId)).Id;
         await fixture.Nodes.Patch(id, [Patch("/rootNodeId", other)], fixture.OwnerId, false, default);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.Patch(id, [Patch("/status", "outside")], fixture.OwnerId, false, default);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         await fixture.Nodes.Patch(id, [Patch("/rootNodeId", fixture.RootId)], fixture.OwnerId, false, default);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.Delete(id, fixture.OwnerId, false);
-        Dirty(sub);
+        await Dirty(fixture, sub);
     }
 
     /// <summary>Checks initial links, content, edge changes, positions and no-op suppression.</summary>
@@ -101,36 +102,36 @@ public class NodeChangeFeedTests {
         long group = await fixture.MemberAsync("group");
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
         long id = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "member", RootNodeId = fixture.RootId, Links = [group] }, fixture.OwnerId)).Id;
-        Dirty(sub);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Dirty(fixture, sub);
+        await Clean(fixture, sub);
         await fixture.Nodes.LinkNodes(id, group, fixture.OwnerId, false);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         await fixture.Nodes.Patch(id, [Patch("/name", "member")], fixture.OwnerId, false, default);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         using MemoryStream body = new("private-content"u8.ToArray());
         await fixture.Nodes.UploadContent(id, "text/plain", body, fixture.OwnerId, false);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         using MemoryStream identical = new("private-content"u8.ToArray());
         await fixture.Nodes.UploadContent(id, "text/plain", identical, fixture.OwnerId, false);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         await fixture.Nodes.PatchContent(id, [new ContentEdit { Unit = ContentEditUnit.Char, Start = 0, Length = 7, Value = "edited" }], fixture.OwnerId, false, default);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.PatchLink(id, group, [Patch("/context", "private-edge")], fixture.OwnerId, false, default);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.UnlinkNodes(id, group, fixture.OwnerId, false);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.UnlinkNodes(id, group, fixture.OwnerId, false);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         long positioned = await fixture.MemberAsync();
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.PositionUnpositionedNode(positioned, 20, 30, default);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.PositionUnpositionedNode(positioned, 20, 30, default);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         await fixture.Nodes.LinkNodes(id, group, fixture.OwnerId, false);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.Delete(id, fixture.OwnerId, false);
-        Dirty(sub);
+        await Dirty(fixture, sub);
     }
 
     /// <summary>Checks disposing a graph-feed fixture leaves the pooled connections of an unrelated SQLite database populated.</summary>
@@ -233,13 +234,13 @@ public class NodeChangeFeedTests {
         long explicitId = await fixture.MemberAsync("anchor");
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId, Id = [explicitId, explicitId], Type = ["dynamic"] });
         await fixture.Nodes.Patch(explicitId, [Patch("/name", "changed")], fixture.OwnerId, false, default);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.MemberAsync("other");
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         await fixture.MemberAsync("dynamic");
-        Dirty(sub);
+        await Dirty(fixture, sub);
         long indirect = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "indirect", Type = "dynamic", Links = [fixture.RootId] }, fixture.OwnerId)).Id;
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         Assert.ThrowsAsync<Pooshit.AspNetCore.Services.Errors.Exceptions.NotFoundException<Node>>(async () => {
             await using NodeChangeSubscription invalid = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId, Id = [indirect] });
         });
@@ -270,7 +271,7 @@ public class NodeChangeFeedTests {
             case "explicit-id": await fixture.Nodes.Delete(member, fixture.OwnerId, false); break;
         }
         Assert.That(sub.Closed, Is.True);
-        Assert.That(await fixture.Feed.AdmitAsync(sub, default), Is.False);
+        Assert.That(fixture.Hub.Admit(sub), Is.False);
     }
 
     /// <summary>Checks unreadable type membership stays private while visible entry and exit invalidate.</summary>
@@ -283,16 +284,16 @@ public class NodeChangeFeedTests {
         ApiKeyDetails key = await fixture.AddKeyAsync(reader, ["read"]);
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId, Type = ["configuration"], Events = NodeHookEvents.Status }, key, reader);
         long hidden = await fixture.MemberAsync();
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         await fixture.Nodes.Patch(hidden, [Patch("/access", "Read")], fixture.OwnerId, false, default);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.Patch(hidden, [Patch("/access", "None")], fixture.OwnerId, false, default);
-        Dirty(sub);
+        await Dirty(fixture, sub);
         await fixture.Nodes.Patch(hidden, [Patch("/status", "hidden-status-canary")], fixture.OwnerId, false, default);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         await fixture.Nodes.Patch(fixture.RootId, [Patch("/access", "None")], fixture.OwnerId, false, default);
         Assert.That(sub.Closed, Is.True);
-        Assert.That(await fixture.Feed.AdmitAsync(sub, default), Is.False);
+        Assert.That(fixture.Hub.Admit(sub), Is.False);
     }
 
     /// <summary>Checks a far future key lifetime remains valid and one short deadline closes without reads.</summary>
@@ -311,7 +312,7 @@ public class NodeChangeFeedTests {
         await Task.Delay(TimeSpan.FromSeconds(1.2));
         Assert.That(sub.Closed, Is.True);
         Assert.That(fixture.Probe.Reads, Is.EqualTo(reads));
-        Assert.That(await fixture.Feed.AdmitAsync(sub, default), Is.False);
+        Assert.That(fixture.Hub.Admit(sub), Is.False);
     }
 
     /// <summary>Checks capacity-one coalescing preserves changes after a writer takes its pending signal.</summary>
@@ -322,12 +323,12 @@ public class NodeChangeFeedTests {
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
         for (int index = 0; index < 25; ++index)
             await fixture.MemberAsync();
-        Dirty(sub);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
-        Assert.That(await fixture.Feed.AdmitAsync(sub, default), Is.True);
+        await Dirty(fixture, sub);
+        await Clean(fixture, sub);
+        Assert.That(fixture.Hub.Admit(sub), Is.True);
         await fixture.MemberAsync();
-        Dirty(sub);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Dirty(fixture, sub);
+        await Clean(fixture, sub);
     }
 
     /// <summary>Checks each connected socket has independent capacity and cancellation releases its slot.</summary>
@@ -368,11 +369,11 @@ public class NodeChangeFeedTests {
                     subscriptions.Add(await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId }, key));
             }
             ApiKeyDetails overflow = await fixture.AddKeyAsync(fixture.OwnerId, ["read"]);
-            NodeChangeException? failure = Assert.ThrowsAsync<NodeChangeException>(async () => {
+            ChangeStreamException? failure = Assert.ThrowsAsync<ChangeStreamException>(async () => {
                 await using NodeChangeSubscription unexpected = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId }, overflow);
             });
             Assert.That(failure!.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
-            await fixture.Feed.StopAsync(default);
+            await fixture.Hub.StopAsync(default);
             Assert.That(subscriptions.All(sub => sub.Closed), Is.True);
         } finally {
             foreach (NodeChangeSubscription sub in subscriptions)
@@ -402,6 +403,7 @@ public class NodeChangeFeedTests {
         Task<NodeChangeSubscription> registering = Task.Run(() => Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId }));
         await paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await fixture.Keys.UpdateApiKey(fixture.Key.Id, Patch("/permissions", negative ? new[] { "read" } : Array.Empty<string>()));
+        await fixture.SettleAsync();
         release.SetResult();
         if (negative) {
             await using NodeChangeSubscription accepted = await registering.WaitAsync(TimeSpan.FromSeconds(5));
@@ -426,7 +428,7 @@ public class NodeChangeFeedTests {
                 Volatile.Write(ref inside, 0);
             }
         };
-        NodeChangeException? failure = Assert.ThrowsAsync<NodeChangeException>(async () => {
+        ChangeStreamException? failure = Assert.ThrowsAsync<ChangeStreamException>(async () => {
             await using NodeChangeSubscription unexpected = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
         });
         Assert.That(failure!.Status, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
@@ -437,46 +439,45 @@ public class NodeChangeFeedTests {
         Assert.That(stable.Closed, Is.False);
     }
 
-    /// <summary>Checks registration reads never hold the commit gate behind a prepared writer.</summary>
+    /// <summary>Checks a registration reading beside a prepared writer never blocks its commit or keeps lost authority.</summary>
     /// <param name="postgres">Whether PostgreSQL is selected.</param>
     /// <param name="sharedCache">Whether SQLite uses shared cache.</param>
     /// <returns>The asynchronous check.</returns>
     [TestCase(false, false), TestCase(false, true), TestCase(true, false), Parallelizable]
     public async Task NodeChanges_SqliteRollbackJournalAndSharedCache_NoGateDbLockInversion(bool postgres, bool sharedCache) {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres, sharedCache);
+        NodeChangePreparedObserver prepared = new();
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres, sharedCache, configureServices: services => services.AddSingleton<INodeChangeObserver>(prepared));
         long other = await fixture.AddUserAsync();
-        Task<NodeChangeSubscription> registering;
-        using (Transaction transaction = fixture.Database.Transaction()) {
-            await fixture.Database.Update<Node>().Set(node => node.OwnerId == other).Where(node => node.Id == fixture.RootId).ExecuteAsync(transaction);
+        Task<NodeChangeSubscription>? registering = null;
+        prepared.Observed = async () => {
             registering = Task.Run(() => Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId }));
             await Task.Delay(50);
-            await fixture.Feed.CommitAsync(transaction.Commit, [new NodeChangeDelta(
-                new NodeChangeFact(fixture.RootId, null, null, fixture.OwnerId, NodeAccess.None),
-                new NodeChangeFact(fixture.RootId, null, null, other, NodeAccess.None), NodeHookEvents.Metadata)]).WaitAsync(TimeSpan.FromSeconds(5));
-        }
+        };
+        await fixture.Nodes.Patch(fixture.RootId, [Patch("/ownerId", other)], fixture.OwnerId, true, default).WaitAsync(TimeSpan.FromSeconds(5));
+        prepared.Observed = null;
         try {
-            await using NodeChangeSubscription acceptedBeforeCommit = await registering.WaitAsync(TimeSpan.FromSeconds(5));
+            await using NodeChangeSubscription acceptedBeforeCommit = await registering!.WaitAsync(TimeSpan.FromSeconds(5));
+            await fixture.SettleAsync();
             Assert.That(acceptedBeforeCommit.Closed, Is.True);
-        } catch (NodeChangeException exception) {
+        } catch (ChangeStreamException exception) {
             Assert.That(exception.Status, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
         } catch (Pooshit.AspNetCore.Services.Errors.Exceptions.NotFoundException<Node>) {
         }
     }
 
-    /// <summary>Checks unknown commit outcomes and post-commit failures terminate continuity without replay.</summary>
+    /// <summary>Checks a commit which SQLite rejects terminates continuity without replay.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task NodeChanges_UnknownCommitAndPublicationFailure_ResetContinuity() {
+    public async Task NodeChanges_FailedSqliteCommit_ResetsContinuity() {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
-        await using NodeChangeSubscription first = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
-        int commits = 0;
-        Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Feed.CommitAsync(() => { ++commits; throw new InvalidOperationException("unknown commit"); }, []));
-        Assert.That(first.Closed, Is.True);
-        Assert.That(first.Reader.TryRead(out _), Is.False);
-        await using NodeChangeSubscription second = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
-        Assert.ThrowsAsync<NullReferenceException>(() => fixture.Feed.CommitAsync(() => ++commits, [null!]));
-        Assert.That(second.Closed, Is.True);
-        Assert.That(commits, Is.EqualTo(2));
+        await fixture.Database.DBClient.NonQueryAsync("CREATE TABLE feed_parent(id INTEGER PRIMARY KEY)");
+        await fixture.Database.DBClient.NonQueryAsync("CREATE TABLE feed_child(parent INTEGER REFERENCES feed_parent(id) DEFERRABLE INITIALLY DEFERRED)");
+        await fixture.Database.DBClient.NonQueryAsync("CREATE TRIGGER reject_feed_commit AFTER UPDATE OF status ON node BEGIN INSERT INTO feed_child(parent) VALUES(1); END");
+        await using NodeChangeFeedConnection stream = await Connect(fixture);
+        SqliteException? failure = Assert.ThrowsAsync<SqliteException>(() => fixture.Nodes.Patch(fixture.RootId, [Patch("/status", "rejected")], fixture.OwnerId, false, default));
+        Assert.That(failure!.SqliteErrorCode, Is.EqualTo(19));
+        Assert.That((await fixture.Nodes.GetNodeById(fixture.RootId, fixture.OwnerId, false)).Status, Is.Null);
+        Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
     }
 
     /// <summary>Checks connected keepalives perform no discovery and commits wake independently of the heartbeat.</summary>
@@ -533,11 +534,12 @@ public class NodeChangeFeedTests {
     }
 
     /// <summary>Checks changes committed while ready is blocked remain pending behind the first frame.</summary>
+    /// <param name="postgres">Whether PostgreSQL is selected.</param>
     /// <returns>The asynchronous check.</returns>
-    [Test, Parallelizable]
-    public async Task NodeChanges_RegisterReadyBeforeSnapshot_NoLostRelevantCommit() {
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task NodeChanges_RegisterReadyBeforeSnapshot_NoLostRelevantCommit(bool postgres) {
         NodeChangeWriteBarrier barrier = new() { Armed = true };
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(configureServices: services => services.AddSingleton<IStartupFilter>(barrier));
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres, configureServices: services => services.AddSingleton<IStartupFilter>(barrier));
         using CancellationTokenSource lifetime = new(TimeSpan.FromSeconds(10));
         Task<NodeChangeFeedConnection> opening = NodeChangeFeedConnection.OpenAsync(fixture.Host, FeedPath(fixture.RootId), fixture.Key.PlaintextKey, lifetime.Token);
         await barrier.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -602,7 +604,7 @@ public class NodeChangeFeedTests {
         Assert.CatchAsync(() => fixture.Nodes.Patch(member, [Patch("/status", "rejected")], fixture.OwnerId, false, default));
         Assert.That((await fixture.Nodes.GetNodeById(member, fixture.OwnerId, false)).Status, Is.Null);
         Assert.That(await fixture.Database.Load<Message>(DB.Count()).ExecuteScalarAsync<long>(), Is.Zero);
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        await Clean(fixture, sub);
         Assert.That(sub.Closed, Is.False);
     }
 
@@ -622,11 +624,12 @@ public class NodeChangeFeedTests {
             : "CREATE TRIGGER abort_feed_attempt BEFORE UPDATE OF status ON node FOR EACH ROW EXECUTE FUNCTION abort_feed_attempt()");
         if (failures < 8) {
             await fixture.Nodes.Patch(member, [Patch("/status", "committed")], fixture.OwnerId, false, default);
-            Dirty(sub);
-            Assert.That(sub.Reader.TryRead(out _), Is.False);
+            await Dirty(fixture, sub);
+            await Clean(fixture, sub);
         } else {
             Assert.CatchAsync(() => fixture.Nodes.Patch(member, [Patch("/status", "rejected")], fixture.OwnerId, false, default));
-            Assert.That(sub.Reader.TryRead(out _), Is.False);
+            await Clean(fixture, sub);
+            Assert.That(sub.Closed, Is.False);
             Assert.That((await fixture.Nodes.GetNodeById(member, fixture.OwnerId, false)).Status, Is.Null);
         }
         Assert.That(fixture.PostgresScalar<long>("SELECT last_value FROM feed_attempts"), Is.EqualTo(failures < 8 ? failures + 1 : 8));
@@ -648,9 +651,9 @@ public class NodeChangeFeedTests {
                 ? fixture.Keys.UpdateApiKey(fixture.Key.Id, Patch("/enabled", false))
                 : fixture.Users.UpdateUser(fixture.OwnerId, Patch("/enabled", false)));
             await preparing.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Task committing = fixture.Feed.CommitAsync(transaction.Commit, []);
-            Assert.That(await Task.WhenAny(committing, authority), Is.SameAs(committing));
-            await committing.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(fixture.Hub.Admit(sub), Is.True);
+            Assert.That(authority.IsCompleted, Is.False);
+            transaction.Commit();
         }
         await authority.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.That(sub.Closed, Is.True);
@@ -668,21 +671,27 @@ public class NodeChangeFeedTests {
         ApiKeyDetails key = await fixture.AddKeyAsync(other, ["read"]);
         await fixture.Keys.UpdateApiKey(key.Id, Patch("/enabled", false));
         await fixture.Users.UpdateUser(other, Patch("/enabled", false));
+        Assert.That(key.Id, Is.EqualTo(fixture.OwnerId));
+        await fixture.Users.UpdateUser(fixture.Key.Id, Patch("/enabled", false));
         Assert.That(sub.Closed, Is.False);
-        Assert.That(await fixture.Feed.AdmitAsync(sub, default), Is.True);
+        Assert.That(fixture.Hub.Admit(sub), Is.True);
     }
 
-    /// <summary>Checks independent processes are explicitly outside the live singleton's coverage.</summary>
+    /// <summary>Checks a stream covers the writes of another process exactly where its ready frame says so.</summary>
+    /// <param name="postgres">Whether PostgreSQL is selected.</param>
     /// <returns>The asynchronous check.</returns>
-    [Test, Parallelizable]
-    public async Task NodeChanges_ProcessCoverageIsHonest() {
-        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task NodeChanges_ProcessCoverageIsHonest(bool postgres) {
+        using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
+        await using NodeChangeFeedConnection stream = await Connect(fixture);
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
-        NodeChangeFeed external = new();
-        NodeService externalWriter = new(fixture.Database, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.Database, external, []));
+        NodeService externalWriter = new(fixture.Database, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.Database, new ChangeHub(), []));
         long member = (await externalWriter.CreateNode(new NodeDetails { Name = "external", RootNodeId = fixture.RootId }, fixture.OwnerId)).Id;
         Assert.That(member, Is.GreaterThan(0));
-        Assert.That(sub.Reader.TryRead(out _), Is.False);
+        if (postgres)
+            await Dirty(fixture, sub);
+        else
+            await Clean(fixture, sub);
     }
 
     /// <summary>Checks time expiry between fresh reads and final registration cannot admit stale authority.</summary>
@@ -724,31 +733,31 @@ public class NodeChangeFeedTests {
         Assert.That(await reconnected.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
     }
 
-    /// <summary>Checks physical timer segments preserve one far-future deadline and cannot rearm after revocation.</summary>
+    /// <summary>Checks a stream of a key which practically never expires still ends when the key is revoked.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task NodeChanges_LogicalDeadlineSegment_StopsAfterRevocationAndDispose() {
+    public async Task NodeChanges_FarFutureExpiry_ClosesOnRevocation() {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
         await fixture.Keys.UpdateApiKey(fixture.Key.Id, Patch("/expiresAt", DateTime.MaxValue));
-        NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
-        int reads = fixture.Probe.Reads;
-        System.Reflection.MethodInfo segment = typeof(NodeChangeSubscription).GetMethod("Expire", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        segment.Invoke(sub, null);
-        Assert.That(sub.ExpiresAt, Is.EqualTo(DateTime.MaxValue));
-        Assert.That(sub.Closed, Is.False);
-        Assert.That(fixture.Probe.Reads, Is.EqualTo(reads));
+        await using NodeChangeFeedConnection stream = await Connect(fixture);
         await fixture.Keys.UpdateApiKey(fixture.Key.Id, Patch("/enabled", false));
-        Assert.That(sub.Closed, Is.True);
-        await sub.DisposeAsync();
-        Assert.DoesNotThrow(() => segment.Invoke(sub, null));
+        Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
     }
 
     static PatchOperation Patch(string path, object value) => new() { Op = "replace", Path = path, Value = value };
 
     static Task<NodeChangeSubscription> Subscribe(NodeChangeFeedFixture fixture, NodeChangeFilter filter, ApiKeyDetails? key = null, long? user = null) =>
-        fixture.Feed.SubscribeAsync(fixture.Database, (key ?? fixture.Key).Id, user ?? fixture.OwnerId, filter, default);
+        fixture.Hub.SubscribeNodesAsync(fixture.Database, (key ?? fixture.Key).Id, user ?? fixture.OwnerId, filter, default);
 
-    static void Dirty(NodeChangeSubscription subscription) => Assert.That(subscription.Reader.TryRead(out bool dirty) && dirty, Is.True);
+    static async Task Dirty(NodeChangeFeedFixture fixture, NodeChangeSubscription subscription) {
+        await fixture.SettleAsync();
+        Assert.That(subscription.Reader.TryRead(out bool dirty) && dirty, Is.True);
+    }
+
+    static async Task Clean(NodeChangeFeedFixture fixture, NodeChangeSubscription subscription) {
+        await fixture.SettleAsync();
+        Assert.That(subscription.Reader.TryRead(out _), Is.False);
+    }
 
     static string FeedPath(long root, QueryParameters? query = null) {
         query ??= new QueryParameters();
@@ -758,7 +767,7 @@ public class NodeChangeFeedTests {
 
     static async Task<NodeChangeFeedConnection> Connect(NodeChangeFeedFixture fixture, QueryParameters? query = null, ApiKeyDetails? key = null) {
         NodeChangeFeedConnection connection = await NodeChangeFeedConnection.OpenAsync(fixture.Host, FeedPath(fixture.RootId, query), (key ?? fixture.Key).PlaintextKey);
-        Assert.That(await connection.Frame(), Is.EqualTo("event:ready\ndata:{\"version\":1,\"coverage\":\"this-process\",\"replay\":false,\"resyncRequired\":true}"));
+        Assert.That(await connection.Frame(), Is.EqualTo("event:ready\ndata:{\"version\":1,\"coverage\":\"" + fixture.Coverage + "\",\"replay\":false,\"resyncRequired\":true}"));
         return connection;
     }
 }

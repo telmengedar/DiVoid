@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using Backend.Init;
 using Backend.Models.Nodes;
 using Backend.Services.Embeddings;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Nodes;
 using Backend.Services.Transactions;
 using Microsoft.Extensions.Configuration;
@@ -46,7 +46,7 @@ public class PathQueryPostgresManualTests
         string connString = Environment.GetEnvironmentVariable("POSTGRES_CONNECTION")!;
         IEntityManager database = new EntityManager(ClientFactory.Create(() => new NpgsqlConnection(connString), new PostgreInfo(), true));
         await new DatabaseModelService(database, NullLogger<DatabaseModelService>.Instance, [], new ConfigurationBuilder().Build()).StartAsync(CancellationToken.None);
-        NodeService service = new(database, new EmbeddingCapability(false), new UnitOfWorkRunner(database, new NodeChangeFeed(), []));
+        NodeService service = new(database, new EmbeddingCapability(false), new UnitOfWorkRunner(database, new ChangeHub(), []));
 
         long[] chain = new long[12];
         for (int i = 0; i < chain.Length; i++)

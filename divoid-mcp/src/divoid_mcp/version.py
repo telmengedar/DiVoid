@@ -13,7 +13,7 @@ To update after verifying an API change is intentional:
 See docs/drift-policy.md for the full procedure.
 """
 
-__version__ = "0.29.0"
+__version__ = "0.30.0"
 
 # SHA-256 of the exact API reference staged at DiVoid #34347 for this release.
 # Publish those checked bytes to #8 after merge; drift remains warning-only until then.

@@ -34,6 +34,25 @@ async def test_bounded_decoder_retains_actual_ready_and_invalidate_before_eof():
     assert received == [{"event": "ready", **READY}, {"event": "invalidate"}]
 
 
+@pytest.mark.asyncio
+async def test_inbox_sse_accepts_this_process_coverage():
+    received = []
+    with pytest.raises(InboxEventError, match="^eof$"):
+        async for event in inbox_sse.decode(chunks(FRAME.replace(b"postgres-database", b"this-process") + DIRTY)):
+            received.append(event)
+    assert received == [{"event": "ready", **READY, "coverage": "this-process"}, {"event": "invalidate"}]
+
+
+@pytest.mark.parametrize("coverage", [b'"some-processes"', b'""', b"null", b'["this-process"]'])
+@pytest.mark.asyncio
+async def test_inbox_sse_rejects_unknown_coverage(coverage):
+    received = []
+    with pytest.raises(InboxEventError, match="^protocol$"):
+        async for event in inbox_sse.decode(chunks(FRAME.replace(b'"postgres-database"', coverage))):
+            received.append(event)
+    assert received == []
+
+
 @pytest.mark.parametrize("body,prefix,code", [
     (DIRTY, [], "protocol"),
     (FRAME + FRAME, [{"event": "ready", **READY}], "protocol"),
