@@ -89,6 +89,7 @@ public class Startup
         // AuthenticationFailedExceptionHandler and AuthorizationFailedExceptionHandler map
         // auth pipeline exceptions to the canonical { code, text } shape at 401/403.
         services.AddTransient<IErrorHandler, AuthenticationFailedExceptionHandler>();
+        services.AddTransient<IErrorHandler, AuthenticationUnavailableExceptionHandler>();
         services.AddTransient<IErrorHandler, NodeChangeExceptionHandler>();
         services.AddTransient<IErrorHandler, AuthorizationFailedExceptionHandler>();
         services.AddTransient<IErrorHandler, MessageReplyExceptionHandler>();

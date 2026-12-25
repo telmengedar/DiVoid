@@ -93,9 +93,8 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationS
             Context.Items["divoid.auth.failure_reason"] = "invalid_key";
             return AuthenticateResult.Fail("invalid api key");
         } catch (Exception ex) {
-            logger.LogWarning(ex, "event=auth.failed reason=invalid_key path={Path}", Request.Path);
-            Context.Items["divoid.auth.failure_reason"] = "invalid_key";
-            return AuthenticateResult.Fail("invalid api key");
+            logger.LogWarning(ex, "event=auth.failed reason=lookup_failed path={Path}", Request.Path);
+            throw new AuthenticationUnavailableException("The API key could not be checked, try again later");
         }
     }
 

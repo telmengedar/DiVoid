@@ -88,6 +88,18 @@ public class TeamsFreeSendTests {
         Assert.That(await database.Entities.Load<TeamsSend>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(1));
     }
 
+    /// <summary>Checks a caller key which cannot be looked up is not answered as rejected.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task DispatchAsync_KeyLookupFails_ReturnsServiceUnavailable() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        ApiKeyDetails key = await fixture.Host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new() { UserId = database.RecipientId, Permissions = ["write"] });
+        database.Entities.DBClient.NonQuery("DROP TABLE apikey");
+
+        await Error(await Post(fixture, Request(), token: key.PlaintextKey), HttpStatusCode.ServiceUnavailable, "authorization_unavailable");
+    }
+
     /// <summary>Checks channel top-level and explicit thread addresses use the native containing channel routes.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]

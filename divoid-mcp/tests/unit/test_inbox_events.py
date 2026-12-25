@@ -64,6 +64,7 @@ async def test_malformed_or_unbounded_frames_fail_without_payload_output(body, p
     (401, {}, True), (403, {}, True), (404, {}, True), (302, {}, True),
     (503, {"code": "inbox_changes_provider_unsupported"}, True),
     (503, {"code": "inbox_changes_unavailable"}, False), (429, {}, False), (500, {}, False),
+    (503, {"code": "authorization_unavailable"}, False),
 ])
 @respx.mock
 @pytest.mark.asyncio

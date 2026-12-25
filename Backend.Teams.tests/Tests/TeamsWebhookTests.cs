@@ -48,6 +48,8 @@ public class TeamsWebhookTests {
     [Parallelizable]
     public async Task ProcessAsync_InvalidAuthentication_RejectsBeforeSend(string failure) {
         using TeamsWebhookFixture fixture = new();
+        using TeamsRoutingDatabase keys = await TeamsRoutingDatabase.CreateAsync(false);
+        fixture.Database.Setup(database => database.Load<ApiKey>()).Returns(() => keys.Entities.Load<ApiKey>());
         using RSA wrong = RSA.Create(2048);
         string? token = failure switch {
             "missing" => null,
