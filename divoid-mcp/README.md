@@ -16,7 +16,7 @@ claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/d
 
 (Windows: `%USERPROFILE%\.divoid-mcp\venv`, `\Scripts\python.exe`, `\Scripts\divoid-mcp.exe`.) Registering the console script by absolute path, rather than `python -m divoid_mcp`, is deliberate — see `docs/install.md` Step 1 for why.
 
-## Tools (39)
+## Tools (40)
 
 | Tool | What it does |
 |---|---|
@@ -77,20 +77,21 @@ divoid-mcp --inbox-events
 ```
 
 This separate package mode uses the existing credential configuration and opens one authenticated
-`GET /api/v1/messagechanges`. Default MCP operation remains JSON-RPC with the same 39 tools and
+`GET /api/v1/messagechanges`. Default MCP operation remains JSON-RPC with the same 40 tools and
 resources. The child does not list, process or delete messages, reconnect, or fall back to polling.
-It flushes only fixed NDJSON records: a backend-confirmed `ready` with version 1, coverage
-`postgres-database`, `replay=false`, `resyncRequired=true`, then `{"event":"invalidate"}` hints.
+It flushes only fixed NDJSON records: a backend-confirmed `ready` with version 1, the backend's coverage,
+`replay=false`, `resyncRequired=true`, then `{"event":"invalidate"}` hints. Coverage is
+`postgres-database` (writes of every process on the database wake the stream) or, on SQLite,
+`this-process` (only writes of the serving process do; accepted since 0.30.0).
 No message payloads, identifiers, tags, names or credentials are emitted.
 
-Deploy the compatible PostgreSQL backend with transactional INSERT/DELETE and authority
-trigger/function initialization first. Each stream requires a persistent dedicated LISTEN session.
-SQLite is explicitly unsupported for this feed; ordinary inbox APIs still work.
-Budget eight sessions per API process and two per key, and qualify schema ownership, database/session
-connectivity and proxy behavior before adoption. The stream watches only its actual API-key owner,
-regardless of admin permission; tags stay consumer-side routing. Inserts and deletes wake it across
-ordinary, Teams, node-hook and other writers of the same initialized tables when producers are enabled.
-Privileged trigger/schema changes and UPDATE/TRUNCATE require maintenance resynchronization.
+Deploy the compatible backend first. On PostgreSQL each API process holds one persistent dedicated
+LISTEN session for all its streams, which a transaction-pooled proxy cannot supply; while it is lost
+the backend answers 503 and open streams end. Budget eight streams per API process and two per key.
+The stream watches only its actual API-key owner,
+regardless of admin permission; tags stay consumer-side routing. Inserts and deletes made by DiVoid itself wake
+it, whether ordinary, Teams, Slack, node-hook or CLI writes. Changes made to the tables by other
+programs do not, and require a resynchronization.
 
 The consumer keeps reading the stream while it bootstraps and handles work. Clear dirty **before**
 loading the complete authoritative inbox; a change during a load remains dirty. Reconnect always

@@ -60,7 +60,8 @@ public sealed class TeamsApprovalService : ITeamsApprovalService {
             throw TeamsApprovalCodec.Error(HttpStatusCode.Forbidden, "approval_forbidden");
         string hash = TeamsApprovalCodec.RegistrationHash(manifest);
         await CleanupApprovals();
-        TeamsApprovalRequest saved = await TeamsPersistence.ObserveTransaction(units, async transaction => {
+        TeamsApprovalRequest saved = await TeamsPersistence.ObserveTransaction(units, async work => {
+            Transaction transaction = work.Transaction;
             TeamsApprovalRequest prior = await database.Load<TeamsApprovalRequest>().Where(row => row.ApprovalId == manifest.ApprovalId).ExecuteEntityAsync(transaction);
             if (prior != null) {
                 if (prior.RegistrarUserId != configured.RegistrarUserId || prior.RealmId != configured.RealmId || prior.RegistrationHash != hash)

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Backend.Auth;
 using Backend.Errors.Exceptions;
 using Backend.Models.Nodes;
+using Backend.Services.ChangeStreams;
 using Backend.Services.NodeChanges;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -10,11 +11,11 @@ using Pooshit.Ocelot.Entities;
 
 namespace Backend.Controllers.V1;
 
-/// <summary>Provides authenticated process-local configuration invalidations.</summary>
-/// <param name="feed">The process-local committed publication boundary.</param>
+/// <summary>Provides authenticated configuration invalidations.</summary>
+/// <param name="hub">The hub serving the change streams.</param>
 /// <param name="database">The fresh authority source.</param>
 [ApiController, Route("api/v1/nodechanges")]
-public sealed class NodeChangesController(NodeChangeFeed feed, IEntityManager database) : ControllerBase {
+public sealed class NodeChangesController(ChangeHub hub, IEntityManager database) : ControllerBase {
     /// <summary>Streams empty invalidations after a fenced current-authority registration.</summary>
     /// <param name="filter">The direct root, exact selectors and categories.</param>
     /// <param name="cancellationToken">The connection cancellation.</param>
@@ -35,7 +36,7 @@ public sealed class NodeChangesController(NodeChangeFeed feed, IEntityManager da
         if (identity == null || !long.TryParse(identity.FindFirst("divoid.api_key_id")?.Value, out long keyId) || keyId <= 0 ||
             !long.TryParse(identity.FindFirst("divoid.user_id")?.Value, out long userId) || userId <= 0)
             throw new AuthenticationFailedException("An authenticated API key is required for graph changes.");
-        await using NodeChangeSubscription subscription = await feed.SubscribeAsync(database, keyId, userId, filter, cancellationToken);
+        await using NodeChangeSubscription subscription = await hub.SubscribeNodesAsync(database, keyId, userId, filter, cancellationToken);
         await subscription.StreamAsync(HttpContext, cancellationToken);
     }
 

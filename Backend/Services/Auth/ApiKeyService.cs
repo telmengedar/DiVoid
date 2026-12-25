@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using Backend.Extensions;
-using Backend.Services.MessageChanges;
+using Backend.Init;
 using Backend.Services.Transactions;
 using Backend.Models.Auth;
 using Backend.Models.Users;
@@ -114,7 +114,7 @@ public class ApiKeyService : IApiKeyService {
 
         string keyId = fullKey[..fullKey.IndexOf('.')];
         using Transaction transaction = database.Transaction();
-        await MessageChangeSchema.LockAsync(database, transaction);
+        await SchemaLock.AcquireAsync(database, transaction);
 
         List<ApiKey> rows = [];
         await foreach (ApiKey row in database.Load<ApiKey>().Where(k => k.KeyId == keyId).ExecuteEntitiesAsync(transaction))

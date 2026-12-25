@@ -8,9 +8,8 @@ using Pooshit.Ocelot.Entities;
 
 namespace Backend.Services.Nodes;
 
-class NodeHookNotifier(IEntityManager database, MessageService messages) : INodeChangeObserver {
+class NodeHookNotifier(IEntityManager database) : INodeChangeObserver {
     readonly IEntityManager database = database;
-    readonly MessageService messages = messages;
 
     /// <inheritdoc />
     public async Task ObserveAsync(UnitOfWork work, NodeChange change) {
@@ -40,7 +39,7 @@ class NodeHookNotifier(IEntityManager database, MessageService messages) : INode
             string body = after != null && !readableAfter
                 ? $"Access changed for node #{nodeId}."
                 : $"Node #{nodeId}:\n" + string.Join("\n", changes.Select(item => item.Text));
-            await messages.Insert(0L, new MessageDetails { RecipientId = hook.UserId, Subject = $"[{hook.Tag}] Node #{nodeId} changed", Body = body }, work.Transaction);
+            await MessageService.InsertAsync(database, 0L, new MessageDetails { RecipientId = hook.UserId, Subject = $"[{hook.Tag}] Node #{nodeId} changed", Body = body }, work);
         }
     }
 }

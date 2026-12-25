@@ -1,7 +1,6 @@
 using Backend.Models.Auth;
 using Backend.Models.Messages;
 using Backend.Models.Users;
-using Backend.Services.MessageChanges;
 using Npgsql;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
@@ -13,7 +12,6 @@ namespace Backend.tests.Fixtures;
 internal sealed class InboxPostgresOwnerFixture : IAsyncDisposable {
     readonly string admin;
     readonly string role = "inbox_owner_" + Guid.NewGuid().ToString("N");
-    readonly string deniedRole = "inbox_denied_" + Guid.NewGuid().ToString("N");
     readonly string schema = "inbox_schema_" + Guid.NewGuid().ToString("N");
 
     internal InboxPostgresOwnerFixture() {
@@ -26,18 +24,14 @@ internal sealed class InboxPostgresOwnerFixture : IAsyncDisposable {
 
     internal IEntityManager Entities { get; private set; } = null!;
 
-    internal IEntityManager DeniedEntities { get; private set; } = null!;
-
     internal async Task StartAsync(string? copySchema = null) {
         using NpgsqlCommandBuilder identifiers = new();
-        await ExecuteAdmin($"CREATE ROLE {identifiers.QuoteIdentifier(role)} LOGIN; CREATE ROLE {identifiers.QuoteIdentifier(deniedRole)} LOGIN; CREATE SCHEMA {identifiers.QuoteIdentifier(schema)} AUTHORIZATION {identifiers.QuoteIdentifier(role)};");
+        await ExecuteAdmin($"CREATE ROLE {identifiers.QuoteIdentifier(role)} LOGIN; CREATE SCHEMA {identifiers.QuoteIdentifier(schema)} AUTHORIZATION {identifiers.QuoteIdentifier(role)};");
         if (copySchema != null)
             await ExecuteAdmin($"GRANT USAGE ON SCHEMA {identifiers.QuoteIdentifier(copySchema)} TO {identifiers.QuoteIdentifier(role)}; GRANT SELECT ON ALL TABLES IN SCHEMA {identifiers.QuoteIdentifier(copySchema)} TO {identifiers.QuoteIdentifier(role)};");
         Entities = CreateEntities(role);
-        DeniedEntities = CreateEntities(deniedRole);
         SchemaService schemas = new(Entities.DBClient);
         using (Transaction transaction = Entities.Transaction()) {
-            await MessageChangeSchema.LockAsync(Entities, transaction);
             if (copySchema == null) {
                 await schemas.CreateOrUpdateSchema<User>(transaction);
                 await schemas.CreateOrUpdateSchema<ApiKey>(transaction);
@@ -51,10 +45,8 @@ internal sealed class InboxPostgresOwnerFixture : IAsyncDisposable {
                     Assert.That(await Shape((NpgsqlConnection)transaction.DbTransaction.Connection, (NpgsqlTransaction)transaction.DbTransaction, target), Is.EqualTo(await Shape((NpgsqlConnection)transaction.DbTransaction.Connection, (NpgsqlTransaction)transaction.DbTransaction, original)));
                 }
             }
-            await MessageChangeSchema.InstallAsync(Entities, transaction);
             transaction.Commit();
         }
-        await ExecuteAdmin($"GRANT USAGE ON SCHEMA {identifiers.QuoteIdentifier(schema)} TO {identifiers.QuoteIdentifier(deniedRole)}; GRANT SELECT ON ALL TABLES IN SCHEMA {identifiers.QuoteIdentifier(schema)} TO {identifiers.QuoteIdentifier(deniedRole)};");
     }
 
     static async Task<string[]> Shape(NpgsqlConnection connection, NpgsqlTransaction transaction, string table) {
@@ -82,6 +74,6 @@ internal sealed class InboxPostgresOwnerFixture : IAsyncDisposable {
     /// <inheritdoc />
     public async ValueTask DisposeAsync() {
         using NpgsqlCommandBuilder identifiers = new();
-        await ExecuteAdmin($"DROP OWNED BY {new NpgsqlCommandBuilder().QuoteIdentifier(deniedRole)}; DROP OWNED BY {new NpgsqlCommandBuilder().QuoteIdentifier(role)}; DROP SCHEMA IF EXISTS {identifiers.QuoteIdentifier(schema)} CASCADE; DROP OWNED BY {identifiers.QuoteIdentifier(deniedRole)}; DROP OWNED BY {identifiers.QuoteIdentifier(role)}; DROP ROLE IF EXISTS {identifiers.QuoteIdentifier(deniedRole)}; DROP ROLE IF EXISTS {identifiers.QuoteIdentifier(role)};");
+        await ExecuteAdmin($"DROP OWNED BY {identifiers.QuoteIdentifier(role)}; DROP SCHEMA IF EXISTS {identifiers.QuoteIdentifier(schema)} CASCADE; DROP ROLE IF EXISTS {identifiers.QuoteIdentifier(role)};");
     }
 }

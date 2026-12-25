@@ -1,8 +1,8 @@
 using System.Threading;
 using System.Threading.Tasks;
 using Backend.Models.Messages;
+using Backend.Services.Transactions;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
-using Pooshit.Ocelot.Clients;
 
 namespace Backend.Services.Messages;
 
@@ -22,13 +22,13 @@ public interface IMessageService {
     Task<MessageDetails> Create(long callerId, MessageDetails details);
 
     /// <summary>
-    /// validates and inserts a message, optionally inside a caller-supplied transaction
+    /// validates and inserts a message, optionally inside a caller-supplied unit of work
     /// </summary>
     /// <param name="callerId">id of the author</param>
     /// <param name="details">message data; only RecipientId, Subject, and Body are used</param>
-    /// <param name="transaction">optional transaction the insert joins</param>
+    /// <param name="work">optional unit of work the insert joins</param>
     /// <returns>id of the persisted message</returns>
-    Task<long> Insert(long callerId, MessageDetails details, Transaction transaction = null);
+    Task<long> Insert(long callerId, MessageDetails details, UnitOfWork work = null);
 
     /// <summary>
     /// gets a single message by id.

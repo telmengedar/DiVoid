@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Configuration;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Text;
@@ -90,7 +90,7 @@ public class EmbeddingVector768PostgresManualTests
     {
         using TestDatabase database = new();
         await database.Start();
-        NodeService service = new(database.Entities, new EmbeddingCapability(true, EmbeddingProducers.Function), new UnitOfWorkRunner(database.Entities, new NodeChangeFeed(), []));
+        NodeService service = new(database.Entities, new EmbeddingCapability(true, EmbeddingProducers.Function), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
 
         NodeDetails created = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "alpha topic" }, callerId: 0);
         NodeDetails other = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "beta topic" }, callerId: 0);

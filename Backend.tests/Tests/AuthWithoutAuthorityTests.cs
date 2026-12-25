@@ -9,7 +9,7 @@ using Backend.Models.Users;
 using Backend.Auth;
 using Backend.Init;
 using Backend.Services.Auth;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
 using Microsoft.AspNetCore.Authentication;
@@ -54,7 +54,7 @@ public class AuthWithoutAuthorityTests {
         IConfiguration config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["DIVOID_KEY_PEPPER"] = Pepper, ["Auth:Enabled"] = "true" })
             .Build();
-        ApiKeyService service = new(db, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new NodeChangeFeed(), []));
+        ApiKeyService service = new(db, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new ChangeHub(), []));
         ApiKeyDetails key = await service.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
         return key.PlaintextKey!;
     }

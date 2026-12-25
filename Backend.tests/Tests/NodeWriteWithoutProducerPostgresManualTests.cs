@@ -1,7 +1,7 @@
 using System.Text;
 using Backend.Models.Nodes;
 using Backend.Services.Embeddings;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Nodes;
 using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
@@ -18,11 +18,11 @@ public class NodeWriteWithoutProducerPostgresManualTests {
     static bool HasVector(PgvectorBareDatabase database, long id) => database.Scalar<bool>($"SELECT embedding IS NOT NULL FROM node WHERE id = {id}");
 
     static NodeService WithProducer(PgvectorBareDatabase database) {
-        return new NodeService(database.AdminEntities, new EmbeddingCapability(true, new HashedWordEmbeddingProducer()), new UnitOfWorkRunner(database.AdminEntities, new NodeChangeFeed(), []));
+        return new NodeService(database.AdminEntities, new EmbeddingCapability(true, new HashedWordEmbeddingProducer()), new UnitOfWorkRunner(database.AdminEntities, new ChangeHub(), []));
     }
 
     static NodeService WithoutProducer(PgvectorBareDatabase database) {
-        return new NodeService(database.AdminEntities, new EmbeddingCapability(true), new UnitOfWorkRunner(database.AdminEntities, new NodeChangeFeed(), []));
+        return new NodeService(database.AdminEntities, new EmbeddingCapability(true), new UnitOfWorkRunner(database.AdminEntities, new ChangeHub(), []));
     }
 
     static async Task<long> EmbeddedNode(PgvectorBareDatabase database, string content = "stored text") {

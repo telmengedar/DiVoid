@@ -1,4 +1,4 @@
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using System.Collections.Generic;
 using System.Linq;
@@ -54,7 +54,7 @@ public class SemanticSearchTests
     static readonly IEmbeddingCapability DisabledCapability = new EmbeddingCapability(false);
 
     static NodeService MakeService(DatabaseFixture fixture, IEmbeddingCapability? capability = null)
-        => new(fixture.EntityManager, capability ?? DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        => new(fixture.EntityManager, capability ?? DisabledCapability, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
 
     static Task<NodeDetails> CreateNode(NodeService svc, string type = "task", string name = "node")
         => svc.CreateNode(new NodeDetails { Type = type, Name = name }, callerId: 0);

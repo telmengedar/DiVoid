@@ -1,5 +1,5 @@
 using Backend.Models.Users;
-using Backend.Services.NodeChanges;
+using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using Backend.Services.Users;
 using Backend.tests.Fixtures;
@@ -13,7 +13,7 @@ namespace Backend.tests.Tests;
 [TestFixture, Parallelizable]
 public class UserServiceEnabledTests {
     static UserService Service(DatabaseFixture fixture)
-        => new(fixture.EntityManager, new UnitOfWorkRunner(fixture.EntityManager, new NodeChangeFeed(), []));
+        => new(fixture.EntityManager, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
 
     [Test, Parallelizable]
     public async Task IsEnabled_EnabledUser_ReturnsTrue() {
