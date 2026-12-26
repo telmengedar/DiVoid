@@ -4,17 +4,35 @@ MCP server wrapping the [DiVoid](https://divoid.mamgo.io) graph API. Since 2026-
 
 ## User install
 
-Full step-by-step guide (non-technical friendly, covers Claude Code, Claude Desktop, and generic MCP hosts): [`docs/install.md`](docs/install.md) / DiVoid node [**#829**](https://divoid.mamgo.io/api/nodes/829/content).
-
-Quick path for experienced users:
+Ask your admin for the address of your instance and a one-time token, then:
 
 ```
 python -m venv ~/.divoid-mcp/venv
 ~/.divoid-mcp/venv/bin/python -m pip install "git+https://github.com/telmengedar/DiVoid.git#subdirectory=divoid-mcp"
-claude mcp add --transport stdio --scope user divoid -- ~/.divoid-mcp/venv/bin/divoid-mcp
+~/.divoid-mcp/venv/bin/divoid-mcp onboard https://<your-instance>/api <token>
 ```
 
-(Windows: `%USERPROFILE%\.divoid-mcp\venv`, `\Scripts\python.exe`, `\Scripts\divoid-mcp.exe`.) Registering the console script by absolute path, rather than `python -m divoid_mcp`, is deliberate — see `docs/install.md` Step 1 for why.
+(Windows: `%USERPROFILE%\.divoid-mcp\venv`, `\Scripts\python.exe`, `\Scripts\divoid-mcp.exe`.) The command prints the line that registers the server with your harness. Nobody gets to see a key.
+
+Full step-by-step guide, including the way with an API key you already have: [`docs/install.md`](docs/install.md) / DiVoid node [**#829**](https://divoid.mamgo.io/api/nodes/829/content). Registering the console script by absolute path, rather than `python -m divoid_mcp`, is deliberate — see `docs/install.md` Step 1 for why.
+
+## Onboarding (0.34.0)
+
+```sh
+divoid-mcp onboard <address> <token> [--replace]
+```
+
+`<address>` is the API address (ending in `/api`) or the address of its onboarding page. The token comes from `POST /api/apikeys/enrollments` or the server command `enroll`; it works once, for 24 hours. The command:
+
+1. makes a key on this machine and saves it as `<credentials file>.pending`,
+2. sends token and key, after which this key is the only key of that identity,
+3. writes the credentials file, readable only by this user,
+4. creates and sets a home node if the identity has none and may write (node type: `DIVOID_MCP_HOME_NODE_TYPE`, default `agent`),
+5. prints who you are and how to register the server. It never prints the key or the token.
+
+The credentials file is `~/.divoid-mcp/credentials`, or the file `DIVOID_MCP_CREDENTIALS` names. An existing one is only replaced with `--replace`; without it the command stops before using the token. A second agent on the same machine therefore sets `DIVOID_MCP_CREDENTIALS` to its own file.
+
+If it fails, run the same command again with the same address: a saved key that already works is used without the token. A saved key is never sent to another address and never overwritten; a run with another address stops and names the saved one. Redirects are not followed. The service must be one that has the enrollment routes.
 
 ## Tools (40)
 
@@ -233,11 +251,17 @@ until review and Ready publication; a test result does not activate an installed
 ## Prerequisites
 
 - Python 3.11+
-- A DiVoid API key, supplied via `DIVOID_MCP_URL` / `DIVOID_MCP_API_KEY` in your MCP host's `env` block (see Configuration below), or, as a deprecated fallback, in `~/.claude/secrets/.divoid-online`
+- A one-time token for `divoid-mcp onboard` (see Onboarding above), or a DiVoid API key you already have (see Configuration below)
 
 ## Configuration
 
-**Credentials.** divoid-mcp reads two environment variables at startup — the MCP specification's own answer for stdio servers (credentials come from the environment, not OAuth):
+**Credentials.** The environment decides where they come from, and one source is used whole. In this order: `DIVOID_MCP_URL` with `DIVOID_MCP_API_KEY`; else the file `DIVOID_MCP_CREDENTIALS` names (what `onboard` writes; the configuration then holds a path, not a secret); else the deprecated fallback file. A named file that is missing or incomplete stops the server; it does not fall back.
+
+```
+DIVOID_MCP_CREDENTIALS=/home/<you>/.divoid-mcp/credentials
+```
+
+With an API key you already have, set the two variables instead:
 
 ```
 DIVOID_MCP_URL=https://divoid.mamgo.io/api
@@ -251,7 +275,7 @@ claude mcp add --transport stdio --scope user divoid \
   -e DIVOID_MCP_URL=<url> -e DIVOID_MCP_API_KEY=<key> -- ~/.divoid-mcp/venv/bin/divoid-mcp
 ```
 
-**Deprecated fallback.** If neither `DIVOID_MCP_URL` nor `DIVOID_MCP_API_KEY` is set, the server falls back to the legacy secrets file at `~/.claude/secrets/.divoid-online` (same `Url=...` / `ApiKey=...` format). Once either variable is set, both are required and the file is not consulted at all — see `docs/install.md`'s Troubleshooting section if you hit that refusal. Existing installs keep working through the fallback, but startup logs a `WARNING` and the server's MCP instructions carry a deprecation notice — move your credentials into the `env` block above when convenient. See `docs/install.md` for full instructions.
+**Deprecated fallback.** If none of the three variables is set, the server falls back to the legacy secrets file at `~/.claude/secrets/.divoid-online` (same `Url=...` / `ApiKey=...` format). Once either variable is set, both are required and the file is not consulted at all — see `docs/install.md`'s Troubleshooting section if you hit that refusal. Existing installs keep working through the fallback, but startup logs a `WARNING` and the server's MCP instructions carry a deprecation notice — move your credentials into the `env` block above when convenient. See `docs/install.md` for full instructions.
 
 The API key **never** appears in tool parameters, error messages, or logs. The fallback file's path may appear in error messages.
 
@@ -262,6 +286,8 @@ The API key **never** appears in tool parameters, error messages, or logs. The f
 **Never set `DIVOID_MCP_FILE_ROOT` to `~`, `~/.claude`, or a drive root (`C:\`, `/`).** Each of those defeats the containment this variable exists to provide — a home-directory root puts `~/.claude/secrets/.divoid-online` (the exact exfiltration target the finding named) back inside the fence, and a drive root makes "contained" mean "the whole volume." If a legitimate path is rejected, add its specific directory to the list — do not widen to one of these.
 
 **Group names** (`divoid_create_task`, `divoid_create_documentation`, `divoid_create_session_log` with `project_id`): the composites find the project's group by name. `DIVOID_MCP_TASKS_GROUP` (default `Tasks`) and `DIVOID_MCP_DOCS_GROUP` (default `Docs`) override the names for instances that call them something else. A name that matches no group, or several groups, under the project fails with an error naming the configured name and the setting. Both settings are optional and independent of the credentials.
+
+**Credential files** are refused with `path_denied_sensitive` wherever they lie: the file `DIVOID_MCP_CREDENTIALS` names, `~/.divoid-mcp/credentials` and the legacy fallback file, each with its `.pending` and temporary sibling, also when reached through a link. A file that another agent keeps at a path this server was not told about is not recognised.
 
 **In-root sensitive-path denial**: even a path that resolves inside a configured root is refused with `path_denied_sensitive` if any component of its resolved form names a credential-bearing or host-configuration file — `.git/**`, `.env*`, `.npmrc`, `.pypirc`, `.netrc`, `pip.conf`/`pip.ini`, `*.pem`/`*.key`/`*.pfx`/`*.p12`, `id_rsa`/`id_dsa`/`id_ecdsa`/`id_ed25519`, `.mcp.json`, `settings.json`, `settings.local.json`. This applies to both `divoid_download_content` and `divoid_set_content(path=...)` and there is no configuration override — an override would be the exfiltration/overwrite primitive this refusal exists to close. If a refusal ever names a file that is genuinely a legitimate document body, the fix is to **remove that pattern in a PR and re-measure**, never to add a bypass. A pattern must also never name a directory that can appear as an *ancestor* of a configured root (e.g. a hypothetical `.claude` pattern would break every session rooted under `.claude/worktrees/<purpose>`) -- the verdict must depend only on components *below* the matched root. See DiVoid **#10481** / **#10543**.
 

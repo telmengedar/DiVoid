@@ -1,4 +1,4 @@
-"""Select the default MCP server or the package-owned read-only inbox event bridge."""
+"""Select the default MCP server, the inbox event bridge or the onboarding command."""
 
 from __future__ import annotations
 
@@ -10,8 +10,11 @@ def main() -> int | None:
     if arguments == ["--inbox-events"]:
         from .inbox_events import main as events_main
         return events_main()
+    if arguments[:1] == ["onboard"]:
+        from .onboard import main as onboard_main
+        return onboard_main(arguments[1:])
     if arguments in (["--help"], ["-h"]):
-        print("usage: divoid-mcp [--inbox-events]")
+        print("usage: divoid-mcp [--inbox-events | onboard <address> <token> [--replace]]")
         return 0
     if arguments:
         print("divoid_mcp error=arguments", file=sys.stderr, flush=True)

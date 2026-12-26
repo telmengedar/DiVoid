@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import unicodedata
+from pathlib import Path
 from typing import Final
 
 from .errors import InvariantViolation
@@ -14,6 +15,8 @@ from .errors import InvariantViolation
 logger = logging.getLogger(__name__)
 
 ENV_VAR: Final[str] = "DIVOID_MCP_FILE_ROOT"
+ENV_CREDENTIALS: Final[str] = "DIVOID_MCP_CREDENTIALS"
+LEGACY_SECRET_FILE_PATH = Path.home() / ".claude" / "secrets" / ".divoid-online"
 
 _NAMESPACE_PREFIX: Final[re.Pattern[str]] = re.compile(r"[\\/]{2,}[?.][\\/]")
 
@@ -39,16 +42,27 @@ _SENSITIVE_NAME_PATTERNS: Final[tuple[str, ...]] = (
 )
 
 _roots: tuple[str, ...] = ()
+_credential_files: tuple[Path, ...] = ()
+
+
+def credentials_path(env: "os._Environ[str] | dict[str, str]") -> Path:
+    """Returns the absolute path of the credentials file `onboard` writes for this
+    environment: the file DIVOID_MCP_CREDENTIALS names, else the default one."""
+    named = env.get(ENV_CREDENTIALS, "").strip()
+    path = Path(named).expanduser() if named else Path.home() / ".divoid-mcp" / "credentials"
+    return path.absolute()
 
 
 def init(env: "os._Environ[str] | dict[str, str] | None" = None) -> None:
     """Establishes the frozen root list for the process lifetime from DIVOID_MCP_FILE_ROOT,
-    or the cwd. Raises only when DIVOID_MCP_FILE_ROOT is unset or empty and the cwd cannot
-    be resolved."""
-    global _roots
+    or the cwd, and the credential files no file tool may touch. Raises only when
+    DIVOID_MCP_FILE_ROOT is unset or empty and the cwd cannot be resolved."""
+    global _roots, _credential_files
 
     if env is None:
         env = os.environ
+
+    _credential_files = (credentials_path(env), credentials_path({}), LEGACY_SECRET_FILE_PATH)
 
     raw = env.get(ENV_VAR)
     candidates = [p for p in raw.split(os.pathsep) if p] if raw else [os.getcwd()]
@@ -126,7 +140,8 @@ def containing_roots(real: str, flavor=os.path) -> tuple[str, ...]:
 def gate(path: str) -> str:
     """Validates a caller-supplied path against the frozen roots and returns the resolved path.
 
-    Raises InvariantViolation with code 'file_root_unusable' or 'path_outside_root'.
+    Raises InvariantViolation with code 'file_root_unusable', 'path_outside_root' or
+    'path_denied_sensitive'.
     """
     if not _roots:
         raise InvariantViolation(
@@ -169,6 +184,7 @@ def gate(path: str) -> str:
 
     containing = containing_roots(real)
     if containing:
+        _reject_if_credentials(real)
         for root in containing:
             _reject_if_sensitive(real, root)
         return real
@@ -184,6 +200,40 @@ def gate(path: str) -> str:
 
 def _fold(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
+
+
+def _reject_if_credentials(real: str) -> None:
+    """Raises path_denied_sensitive if `real` is a credential file, its pending or temporary
+    sibling, or another name for the same file."""
+    directory, name = os.path.split(real)
+    spellings = (
+        spelling
+        for file in _credential_files
+        for spelling in (
+            os.path.realpath(file),
+            os.path.join(os.path.realpath(file.parent), file.name),
+        )
+    )
+    for protected in spellings:
+        folder, stem = os.path.split(protected)
+        sibling = re.escape(_fold(stem)) + r"(\.pending)?(\.[a-z0-9_]{8}\.tmp)?"
+        if (_fold(directory) == _fold(folder) and re.fullmatch(sibling, _fold(name))) or any(
+            _same_file(real, candidate) for candidate in (protected, f"{protected}.pending")
+        ):
+            raise InvariantViolation(
+                "path_denied_sensitive",
+                f"Path {real!r} holds DiVoid credentials. File tools never read or write "
+                "it, so that the key stays out of the model's context. This is a "
+                "deliberate refusal, not a tool defect -- do not copy, rename or link the "
+                "file, and do not open it in any other way.",
+            )
+
+
+def _same_file(first: str, second: str) -> bool:
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
 
 
 def _reject_if_sensitive(real: str, root: str) -> None:

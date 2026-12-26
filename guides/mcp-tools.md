@@ -32,7 +32,8 @@ Set in the `env` block of the server's entry in your harness configuration:
 
 | Variable | Meaning |
 |---|---|
-| `DIVOID_MCP_URL`, `DIVOID_MCP_API_KEY` | address (with `/api`) and key; set both |
+| `DIVOID_MCP_CREDENTIALS` | path of the credentials file that `divoid-mcp onboard` wrote |
+| `DIVOID_MCP_URL`, `DIVOID_MCP_API_KEY` | address (with `/api`) and key handed over by hand; set both; they win over the file |
 | `DIVOID_MCP_TASKS_GROUP`, `DIVOID_MCP_DOCS_GROUP` | names of a project's groups (default `Tasks`, `Docs`) |
 | `DIVOID_MCP_EXCLUDED_STATUSES` | statuses `divoid_search` leaves out (default `obsolete`; empty for none) |
 | `DIVOID_MCP_FILE_ROOT` | folders the file tools may read and write |
@@ -40,6 +41,6 @@ Set in the `env` block of the server's entry in your harness configuration:
 
 ## Where the key is
 
-The key is in the harness configuration. Older installations may have it in the file `~/.claude/secrets/.divoid-online` instead, which the server reads when neither variable is set.
+After `divoid-mcp onboard` the key is in the credentials file (`~/.divoid-mcp/credentials`, or the file `DIVOID_MCP_CREDENTIALS` named at that time), and the harness configuration holds only its path. A key handed over by hand is in the harness configuration. Older installations may have it in `~/.claude/secrets/.divoid-online`, which the server reads when none of the three variables is set. The file tools refuse these files.
 
-**A model never opens these** and never runs a command that prints them (`claude mcp get divoid` prints the key). If a key was shown somewhere, tell your admin so that it can be replaced.
+**A model never opens these** and never runs a command that prints them (`claude mcp get divoid` prints a key that is in the configuration). If a key was shown somewhere, tell your admin so that it can be replaced.
