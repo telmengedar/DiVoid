@@ -72,7 +72,7 @@ public class UserService : IUserService {
         return administrators.ToArray();
     }
 
-    static bool GrantsAdmin(string permissions) =>
+    internal static bool GrantsAdmin(string permissions) =>
         !string.IsNullOrEmpty(permissions) && (Json.Read<string[]>(permissions) ?? []).Contains("admin");
 
     /// <inheritdoc />

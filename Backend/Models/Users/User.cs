@@ -44,7 +44,7 @@ public class User {
     /// JSON-encoded array of permissions for Keycloak-authenticated requests
     /// (same encoding as <see cref="Backend.Models.Auth.ApiKey.Permissions"/>).
     /// Null/empty for users who only authenticate via API keys.
-    /// Allowed values: admin, write, read.
+    /// Allowed values: admin, write, read, enroll.
     /// </summary>
     [AllowPatch]
     [JsonColumn]

@@ -1,3 +1,4 @@
+using Backend.Errors.Exceptions;
 using Backend.Models.Auth;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
@@ -41,6 +42,22 @@ public interface IApiKeyService {
     /// <param name="fullKey">full key string in format &lt;keyId&gt;.&lt;secret&gt;</param>
     /// <returns>ids of the created or verified user and key</returns>
     Task<EnsureKeyReceipt> EnsureKey(string name, string email, string[] permissions, string fullKey);
+
+    /// <summary>
+    /// creates a disabled key row that waits for the redemption of its one-time token, together with its user if a new name is given
+    /// </summary>
+    /// <param name="enrollment">new name or existing user, and permissions</param>
+    /// <param name="callerId">id of the user creating the enrollment, null if there is none</param>
+    /// <param name="isAdmin">whether the caller may enroll existing users and choose every permission except admin</param>
+    /// <returns>created enrollment, including the token (returned once only)</returns>
+    Task<EnrollmentDetails> CreateEnrollment(EnrollmentParameters enrollment, long? callerId, bool isAdmin);
+
+    /// <summary>
+    /// turns the waiting row of a token into the only key of its user; throws the same <see cref="AuthenticationFailedException"/> for every unusable token
+    /// </summary>
+    /// <param name="redemption">token and the new full key</param>
+    /// <returns>enrolled user, without any secret</returns>
+    Task<RedemptionDetails> RedeemEnrollment(RedemptionParameters redemption);
 
     /// <summary>
     /// looks up an api key by its full plaintext value and validates it

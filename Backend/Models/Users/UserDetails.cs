@@ -32,7 +32,7 @@ public class UserDetails {
 
     /// <summary>
     /// permissions for Keycloak-authenticated requests (empty array when none are set).
-    /// Allowed values: admin, write, read.
+    /// Allowed values: admin, write, read, enroll.
     /// </summary>
     public string[] Permissions { get; set; }
 
