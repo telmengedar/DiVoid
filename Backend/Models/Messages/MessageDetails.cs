@@ -1,3 +1,5 @@
+using Backend.Formatters;
+
 namespace Backend.Models.Messages;
 
 /// <summary>
@@ -5,6 +7,7 @@ namespace Backend.Models.Messages;
 /// carries internal author and recipient ids.
 /// no write-only fields; all fields round-trip unchanged on GET.
 /// </summary>
+[AcceptedReadFields("replyTransport", "externalAuthorDisplayName", "teams")]
 public class MessageDetails {
 
     /// <summary>

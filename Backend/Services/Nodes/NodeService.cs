@@ -119,6 +119,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     {
         if (node.OrganizationIdSpecified)
             throw new ArgumentException("OrganizationId is inherited on create; administrators may reassign it with PATCH.");
+        if (node.Content != null)
+            throw new ArgumentException("Content is not stored by create; write it afterwards with POST /api/nodes/{id}/content.");
         long nodeId = await units.RunAsync(async work => {
             long? organizationId = await database.Load<User>(u => u.OrganizationId).Where(u => u.Id == callerId && u.Enabled).ExecuteScalarAsync<long?>(work.Transaction);
             await OrganizationService.ValidateReference(database, organizationId, work.Transaction);

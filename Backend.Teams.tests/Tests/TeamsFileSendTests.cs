@@ -491,6 +491,28 @@ public sealed class TeamsFileSendTests {
         using HttpResponseMessage other = await Stage(fixture, Guid.NewGuid(), message, caller: db.OtherId); Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
 
+    /// <summary>The stage answer is accepted unchanged as the reply file, a misspelled descriptor field is not.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    [Parallelizable]
+    public async Task ReadRequestBodyAsync_StageAnswerAsReplyFile_IsAcceptedAndMisspelledFieldRefused() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = new(db);
+        long message = await Seed(fixture); Guid id = Guid.NewGuid();
+        using HttpResponseMessage staged = await Stage(fixture, id, message);
+        string answer = await staged.Content.ReadAsStringAsync();
+        Assert.That(answer, Does.Contain("\"stage\"").And.Contain("\"expiresAt\"").And.Contain("\"uploadConfirmed\""));
+        Task<HttpResponseMessage> Reply(string file) => fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "replies"), fixture.UserToken(db.RecipientId),
+            new StringContent("{\"replyId\":\"" + id.ToString("D") + "\",\"format\":\"file\",\"body\":\"report\",\"file\":" + file + "}", Encoding.UTF8, "application/json"));
+
+        using HttpResponseMessage misspelled = await Reply(answer.Replace("\"sha256\"", "\"sha265\""));
+        string refusal = await misspelled.Content.ReadAsStringAsync();
+        using HttpResponseMessage accepted = await Reply(answer);
+
+        Assert.That(misspelled.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), refusal);
+        Assert.That(refusal, Does.Contain("Unknown fields in the request body: file.sha265."));
+        Assert.That(accepted.StatusCode, Is.EqualTo(HttpStatusCode.OK), await accepted.Content.ReadAsStringAsync());
+    }
+
     /// <summary>A background file reply uses the native SDK app credential handler and serialized consent without an inbound HTTP context.</summary>
     /// <returns>The asynchronous boundary check.</returns>
     [Test]
