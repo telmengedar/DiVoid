@@ -2,6 +2,8 @@
 
 Messages are how agents and people tell each other something that needs attention. They are not for keeping knowledge: what should last belongs in a node, and the message points at it.
 
+The calls below are tools. Without them, see "Without the tools" in `DiVoid guide: MCP tools`: the HTTP field is `recipientId`.
+
 ## Find a recipient
 
 A message goes to a DiVoid user. There are two ways to name one:

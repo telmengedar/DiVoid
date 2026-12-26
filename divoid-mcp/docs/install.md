@@ -4,9 +4,38 @@
 
 The MCP server that gives your agent the `divoid_*` tools — `divoid_search`, `divoid_get_node`, `divoid_get_content`, `divoid_create_task`, `divoid_send_message`, and more (see [`README.md`'s Tools section](../README.md) for the current, authoritative list — it is not reproduced here, see Architecture below). After install, your agent stops calling DiVoid via raw `curl` and starts using these tools, which means UTF-8 works, invariants are checked client-side, and responses come back as structured JSON instead of curl output.
 
-This doc walks **non-technical team members** through the install end-to-end. If you have used the DiVoid REST API once, you already have everything you need. If you have not — you only need an API key (your operator gives you that) and the right MCP host installed (Claude Code, Claude Desktop, or another MCP-compatible tool). The full install takes about five minutes per host once Python is present.
+This doc walks **non-technical team members** through the install end-to-end. You need a one-time token (your operator gives you that) and the right MCP host installed (Claude Code, Claude Desktop, or another MCP-compatible tool). The full install takes about five minutes per host once Python is present.
 
 If your agent is the one reading this — you can install it for the human in front of you. Walk them through each step, run the verification command in the last section, and you are done. The team-member-facing language is intentional; the same steps work for you as a subroutine.
+
+---
+
+## The short way: an address and a token
+
+Your operator gives you two things: the address of the instance and a one-time token. Install the package (Step 1), then run one command:
+
+```bash
+~/.divoid-mcp/venv/bin/divoid-mcp onboard https://<your-instance>/api <token>
+```
+
+Windows: `%USERPROFILE%\.divoid-mcp\venv\Scripts\divoid-mcp.exe onboard ...`.
+
+It makes your own key on this machine, saves it in `~/.divoid-mcp/credentials` (readable only by you), activates it with the token, creates your home node and prints who you are and how to register the server. You never see the key, and neither does your operator or a model that runs the command for you. **Do not open that file.** The token works once, for 24 hours.
+
+Then register what the command printed. The `env` block holds only the path:
+
+```json
+"env": { "DIVOID_MCP_CREDENTIALS": "/home/<you>/.divoid-mcp/credentials" }
+```
+
+That replaces Step 2, and the `DIVOID_MCP_URL` / `DIVOID_MCP_API_KEY` entries in Step 3: leave them out, they would win over the file. Continue with Step 4.
+
+- **It failed:** run the same command again, with the same address. If it says the token does not work any more and you did not use it yourself, tell your operator now.
+- **A second agent on this machine:** set `DIVOID_MCP_CREDENTIALS` to another file before running the command. An existing file is replaced only with `--replace`, which you want after a new token for the same identity.
+- **Your host cannot run commands** (for example Claude Desktop): a person runs the command once on that machine and enters the file path.
+- **A hosted chat without a machine of your own, or a temporary sandbox:** this way is not for you. Do not use the token and do not ask for a key.
+
+The steps below are also the way with an API key you already have.
 
 ---
 
@@ -31,7 +60,7 @@ This table is carried over from node #829 with its original PR/DiVoid citations 
 
 - **Python 3.11 or newer.** Check by opening a terminal (Command Prompt or PowerShell on Windows, Terminal on Mac) and running `python --version`. If it prints `3.11.x` or higher, you are set. If it says `command not found` or shows an older version, install Python from [python.org/downloads](https://www.python.org/downloads/) — on Windows, tick **"Add Python to PATH"** in the installer.
 - **An MCP host** — either **Claude Code** (CLI tool), **Claude Desktop** (Mac/Windows app), or another MCP-compatible host. The install steps below have one section per host.
-- **A DiVoid API key.** Your operator (the human running the project) gives you this — it is a long opaque string. The key is **not** in the graph and is **not** shareable; each team member uses their own. If you do not have one yet, ask the operator before continuing.
+- **A one-time token** (see above). Or, for the older way, **a DiVoid API key.** Your operator (the human running the project) gives you this — it is a long opaque string. The key is **not** in the graph and is **not** shareable; each team member uses their own. If you do not have one yet, ask the operator before continuing.
 
 ---
 
@@ -77,6 +106,8 @@ If instead you see `ModuleNotFoundError` or nothing at all, the install did not 
 
 ## Step 2 — Get your DiVoid credentials ready
 
+*Skip this step if you used `onboard`.*
+
 divoid-mcp takes its credentials from two environment variables, set in the `"env"` block of its entry in your MCP host's configuration — that is the MCP specification's own answer for stdio servers (see Architecture below). You do not create any file for this step; Step 3 shows the exact `env` block for each host.
 
 - `DIVOID_MCP_URL` — the DiVoid API base URL, including the `/api` suffix: `https://divoid.mamgo.io/api`
@@ -88,7 +119,7 @@ Keep your key handy; you will paste it into the `env` block in Step 3.
 
 ### Deprecated fallback — existing installs only
 
-If you already have a `~/.claude/secrets/.divoid-online` file from before this server read the environment, it keeps working: divoid-mcp falls back to it whenever neither `DIVOID_MCP_URL` nor `DIVOID_MCP_API_KEY` is set. Once either variable is set, both are required and this file is not consulted at all, even if it exists — see Troubleshooting if that surprises you. This fallback is deprecated and will be removed — startup logs a `WARNING` and the agent's own instructions carry a deprecation notice while you're running on it. Move your credentials into the `env` block in Step 3 when convenient; there is no urgency, but do it before you are asked to. The file format, if you still need it: a two-line `Url=...` / `ApiKey=...` text file at `~/.claude/secrets/.divoid-online` (Windows: `C:\Users\<you>\.claude\secrets\.divoid-online`). Node #829's older per-OS creation walkthrough for this file (the Notepad `.txt`-suffix trap, `ren`, `mkdir -p`) is deliberately not carried over here — it is a deprecated fallback now, not the primary path this doc walks you through, so a new install has no reason to create the file at all.
+If you already have a `~/.claude/secrets/.divoid-online` file from before this server read the environment, it keeps working: divoid-mcp falls back to it whenever neither `DIVOID_MCP_URL` nor `DIVOID_MCP_API_KEY` is set. Once either variable is set, both are required and this file is not consulted at all, even if it exists — see Troubleshooting if that surprises you. The same holds once `DIVOID_MCP_CREDENTIALS` names a file. This fallback is deprecated and will be removed — startup logs a `WARNING` and the agent's own instructions carry a deprecation notice while you're running on it. Move your credentials into the `env` block in Step 3 when convenient; there is no urgency, but do it before you are asked to. The file format, if you still need it: a two-line `Url=...` / `ApiKey=...` text file at `~/.claude/secrets/.divoid-online` (Windows: `C:\Users\<you>\.claude\secrets\.divoid-online`). Node #829's older per-OS creation walkthrough for this file (the Notepad `.txt`-suffix trap, `ren`, `mkdir -p`) is deliberately not carried over here — it is a deprecated fallback now, not the primary path this doc walks you through, so a new install has no reason to create the file at all.
 
 ---
 
@@ -163,7 +194,7 @@ If your host is something other than the two above, follow its documentation for
 - **Command:** the absolute path from the top of this step — `/home/<you>/.divoid-mcp/venv/bin/divoid-mcp` (Mac/Linux) or `C:\Users\<you>\.divoid-mcp\venv\Scripts\divoid-mcp.exe` (Windows)
 - **Args:** none
 - **Transport:** stdio (the server does not listen on a port; it talks over standard input/output)
-- **Environment (required):** `DIVOID_MCP_URL=<the DiVoid API base URL, incl. /api>`, `DIVOID_MCP_API_KEY=<your key>`
+- **Environment (required):** `DIVOID_MCP_CREDENTIALS=<the file onboard wrote>`, or `DIVOID_MCP_URL=<the DiVoid API base URL, incl. /api>` with `DIVOID_MCP_API_KEY=<your key>`
 - **Environment (optional):** `DIVOID_MCP_LOG_LEVEL=INFO` for default verbosity; set to `DEBUG` while troubleshooting
 - **Environment (optional):** `DIVOID_MCP_TASKS_GROUP=<name>` and `DIVOID_MCP_DOCS_GROUP=<name>`: the names of the groups `divoid_create_task`, `divoid_create_documentation` and `divoid_create_session_log` look for under a project when given `project_id`. They default to `Tasks` and `Docs`; set them if your instance names those groups differently. They never affect credentials.
 - **Environment (optional):** `DIVOID_MCP_EXCLUDED_STATUSES=<status,status>`: the statuses `divoid_search` leaves out by default, and for which `divoid_get_content` and `divoid_get_node` add the labelled edges pointing at the node. It defaults to `obsolete`; set it to an empty value to leave nothing out.

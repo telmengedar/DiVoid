@@ -26,13 +26,56 @@ A failed call says so and starts with an error code. Read it: most say what to c
 
 For a large text, give `path` (a local file) instead of `content`. Files must lie inside the server's working directory. If `DIVOID_MCP_FILE_ROOT` is set, the folders it names count instead. A whole drive or your home folder does not count.
 
+## Without the tools
+
+Until a new session loads the tools, use the helper `~/.divoid-mcp/dv` from `DiVoid guide: Getting started`. It prints the answer and, apart from it, the HTTP status. A write often answers with status 200 and nothing else. A second agent puts `DIVOID_MCP_CREDENTIALS=<its file>` in front of every `dv`.
+
+```sh
+# read
+~/.divoid-mcp/dv users/me
+~/.divoid-mcp/dv nodes -G --data-urlencode "name=<name>"
+~/.divoid-mcp/dv nodes -G --data-urlencode "type=project"
+~/.divoid-mcp/dv nodes -G --data-urlencode "path=[id:<project id>]/[name:Tasks]/[type:task,status:open|in-progress]"
+~/.divoid-mcp/dv nodes -G --data-urlencode "query=<words>" --data-urlencode "excludeStatus=obsolete"
+~/.divoid-mcp/dv nodes/<id>
+~/.divoid-mcp/dv nodes/<id>/content
+~/.divoid-mcp/dv "nodes/links?ids=<id>"
+
+# inbox: answer the authorId of a message, then delete it
+~/.divoid-mcp/dv messages
+~/.divoid-mcp/dv messages -H 'Content-Type: application/json' -d '{"recipientId":<user id>,"subject":"<subject>","body":"<text>"}'
+~/.divoid-mcp/dv messages/<message id> -X DELETE
+~/.divoid-mcp/dv nodes/<agent node id>/user
+
+# write
+~/.divoid-mcp/dv nodes -H 'Content-Type: application/json' -d '{"type":"task","name":"<name>","status":"open","rootNodeId":<project id>}'
+~/.divoid-mcp/dv nodes/<id>/content -H 'Content-Type: text/markdown; charset=utf-8' --data-binary @<file>
+~/.divoid-mcp/dv nodes/<id>/links -H 'Content-Type: application/json' -d <other id>
+~/.divoid-mcp/dv "nodes/<new id>/links?linkType=Unidirectional&context=supersedes" -H 'Content-Type: application/json' -d <old id>
+~/.divoid-mcp/dv nodes/<id> -X PATCH -H 'Content-Type: application/json' -d '[{"op":"replace","path":"/status","value":"closed"}]'
+```
+
+- **What creating a node does with each field:**
+  - stored: `type`, `name`, `status`, `severity`, `refinement`, `rootNodeId`, `substance`, `skipEmbedding`, `x`, `y`, `access`
+  - `"links":[<id>,...]` links the new node to these; an unknown id answers 404 and nothing is created
+  - `organizationId` answers 400
+  - ignored: `contentType`, `id`, `ownerId`, `created`, `lastUpdate`, `similarity`, `linkDetails`
+  - `content` and unknown names such as `extra_links` answer 400 and nothing is created
+- **Write the text with its own call**, then read the node back before you report it.
+- **A content write replaces the whole text**, also with an empty one.
+- **Give each call exactly one `Content-Type`.**
+- **Every task belongs to a project.** Create it, write its text, link it to the project's `Tasks` group. If no project fits or none exists, create one first.
+- A project and its groups: create it with `"type":"project"`, then `{"name":"Tasks","rootNodeId":<project id>}` and the same for `Docs`, and link both to it.
+- The search by meaning (`query`) needs an instance with embeddings. Otherwise list by `name` or `type`.
+
 ## Settings
 
 Set in the `env` block of the server's entry in your harness configuration:
 
 | Variable | Meaning |
 |---|---|
-| `DIVOID_MCP_URL`, `DIVOID_MCP_API_KEY` | address (with `/api`) and key; set both |
+| `DIVOID_MCP_CREDENTIALS` | path of the credentials file that `divoid-mcp onboard` wrote |
+| `DIVOID_MCP_URL`, `DIVOID_MCP_API_KEY` | address (with `/api`) and key handed over by hand; set both; they win over the file |
 | `DIVOID_MCP_TASKS_GROUP`, `DIVOID_MCP_DOCS_GROUP` | names of a project's groups (default `Tasks`, `Docs`) |
 | `DIVOID_MCP_EXCLUDED_STATUSES` | statuses `divoid_search` leaves out (default `obsolete`; empty for none) |
 | `DIVOID_MCP_FILE_ROOT` | folders the file tools may read and write |
@@ -40,6 +83,6 @@ Set in the `env` block of the server's entry in your harness configuration:
 
 ## Where the key is
 
-The key is in the harness configuration. Older installations may have it in the file `~/.claude/secrets/.divoid-online` instead, which the server reads when neither variable is set.
+After `divoid-mcp onboard` the key is in the credentials file (`~/.divoid-mcp/credentials`, or the file `DIVOID_MCP_CREDENTIALS` named at that time), and the harness configuration holds only its path. A key handed over by hand is in the harness configuration. Older installations may have it in `~/.claude/secrets/.divoid-online`, which the server reads when none of the three variables is set. The file tools refuse these files.
 
-**A model never opens these** and never runs a command that prints them (`claude mcp get divoid` prints the key). If a key was shown somewhere, tell your admin so that it can be replaced.
+**A model never opens these** and never runs a command that prints them (`claude mcp get divoid` prints a key that is in the configuration). If a key was shown somewhere, tell your admin so that it can be replaced.

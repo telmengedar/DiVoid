@@ -1,6 +1,6 @@
 # Tasks
 
-A task is a node of type `task` that says what is to be done. It lives in the `Tasks` group of a project.
+A task is a node of type `task` that says what is to be done. It always lives in the `Tasks` group of a project, also a single small one. If no project fits or none exists, create one first.
 
 ## Projects and their groups
 
@@ -19,6 +19,8 @@ divoid_create_node(name="Docs", extra_links=[<project id>], root_node_id=<projec
 ```
 
 The groups have no type and no content. Each project has exactly one group of each name; a second one makes the tools refuse. If an instance uses other names, the MCP settings `DIVOID_MCP_TASKS_GROUP` and `DIVOID_MCP_DOCS_GROUP` name them.
+
+These are tool calls. Without the tools, do not send their arguments as JSON to the API: its fields differ, and it refuses `content` and unknown names with 400. Use the calls under "Without the tools" in `DiVoid guide: MCP tools`.
 
 ## Life of a task
 

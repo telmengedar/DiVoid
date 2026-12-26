@@ -2,10 +2,11 @@
 Credential loader for divoid-mcp.
 
 Resolves DiVoid credentials from the process environment (DIVOID_MCP_URL /
-DIVOID_MCP_API_KEY) as the primary source, falling back to the legacy
-secrets file (~/.claude/secrets/.divoid-online) only when the environment
-provides neither variable. Once either variable is set, both are required
-and the file is not consulted. Fail-closed: any missing/malformed/incomplete
+DIVOID_MCP_API_KEY) as the primary source, then from the credentials file named
+by DIVOID_MCP_CREDENTIALS, then from the legacy secrets file
+(~/.claude/secrets/.divoid-online). A source is used whole: once either of the
+first two variables is set, both are required, and a named file that cannot be
+used is not replaced by the legacy one. Fail-closed: any missing/malformed/incomplete
 state exits the process before the stdio loop starts.
 """
 
@@ -18,6 +19,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final, NoReturn
 
+from .paths import ENV_CREDENTIALS, LEGACY_SECRET_FILE_PATH
+
 logger = logging.getLogger(__name__)
 
 ENV_URL: Final[str] = "DIVOID_MCP_URL"
@@ -25,12 +28,12 @@ ENV_API_KEY: Final[str] = "DIVOID_MCP_API_KEY"
 ENV_TASKS_GROUP: Final[str] = "DIVOID_MCP_TASKS_GROUP"
 ENV_DOCS_GROUP: Final[str] = "DIVOID_MCP_DOCS_GROUP"
 ENV_EXCLUDED_STATUSES: Final[str] = "DIVOID_MCP_EXCLUDED_STATUSES"
+ENV_HOME_NODE_TYPE: Final[str] = "DIVOID_MCP_HOME_NODE_TYPE"
 
 DEFAULT_TASKS_GROUP: Final[str] = "Tasks"
 DEFAULT_DOCS_GROUP: Final[str] = "Docs"
 DEFAULT_EXCLUDED_STATUSES: Final[str] = "obsolete"
-
-LEGACY_SECRET_FILE_PATH = Path.home() / ".claude" / "secrets" / ".divoid-online"
+DEFAULT_HOME_NODE_TYPE: Final[str] = "agent"
 
 _ENV_HINT: Final[str] = (
     "divoid-mcp takes its credentials from the environment (MCP specification 2025-06-18, "
@@ -48,15 +51,16 @@ _ENV_HINT: Final[str] = (
     "    claude mcp add --transport stdio --scope user divoid \\\n"
     f"      -e {ENV_URL}=<url> -e {ENV_API_KEY}=<key> \\\n"
     "      -- ~/.divoid-mcp/venv/bin/divoid-mcp\n"
+    f"Alternatively set only {ENV_CREDENTIALS} to the file that 'divoid-mcp onboard' wrote.\n"
     "Full instructions: divoid-mcp/docs/install.md (DiVoid node #829)."
 )
 
 _MALFORMED_LINE_MSG: Final[str] = (
-    "The fallback credentials file {path} is malformed: no '{prefix}' line -- "
+    "The {kind} {path} is malformed: no '{prefix}' line -- "
     "divoid-mcp cannot start."
 )
 _EMPTY_VALUE_MSG: Final[str] = (
-    "The fallback credentials file {path} has an empty '{key}=' value -- "
+    "The {kind} {path} has an empty '{key}=' value -- "
     "divoid-mcp cannot start."
 )
 
@@ -80,15 +84,21 @@ def load_secret(
     path: Path = LEGACY_SECRET_FILE_PATH,
 ) -> DivoidConfig:
     """
-    Resolve DiVoid credentials from the environment, falling back to the legacy secrets
-    file at `path` when neither DIVOID_MCP_URL nor DIVOID_MCP_API_KEY is set. Exits the
+    Resolve DiVoid credentials from the environment, else from the file that
+    DIVOID_MCP_CREDENTIALS names, else from the legacy secrets file at `path`. Exits the
     process (non-zero) on any missing, malformed, or incomplete credential source.
     """
     if env is None:
         env = os.environ
 
     env_selected = bool(env.get(ENV_URL, "").strip()) or bool(env.get(ENV_API_KEY, "").strip())
-    credentials = _from_env(env, path) if env_selected else _from_fallback_file(path)
+    named = env.get(ENV_CREDENTIALS, "").strip()
+    if env_selected:
+        credentials = _from_env(env, path)
+    elif named:
+        credentials = _from_named_file(Path(named).expanduser())
+    else:
+        credentials = _from_fallback_file(path)
     excluded = env.get(ENV_EXCLUDED_STATUSES, DEFAULT_EXCLUDED_STATUSES).split(",")
 
     return replace(
@@ -131,26 +141,14 @@ def _from_env(env: "os._Environ[str] | dict[str, str]", path: Path) -> DivoidCon
     return DivoidConfig(base_url=base_url, api_key=api_key, source="env")
 
 
-def _from_fallback_file(path: Path) -> DivoidConfig:
-    """Parses the legacy two-line secrets file at path and builds a DivoidConfig; fails
-    closed on any parse error."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        _fail(
-            "No DiVoid credentials found -- divoid-mcp cannot start.\n"
-            f"Neither {ENV_URL} nor {ENV_API_KEY} is set, and the deprecated fallback "
-            f"credentials file was not found at {path}."
-        )
-    except OSError as exc:
-        _fail(
-            f"Cannot read the fallback credentials file {path}: {exc} -- divoid-mcp "
-            "cannot start."
-        )
+def format_credentials(base_url: str, api_key: str) -> str:
+    """Returns the text of a credentials file."""
+    return f"Url={base_url}\nApiKey={api_key}\n"
 
-    if not text.strip():
-        _fail(f"The fallback credentials file {path} is empty -- divoid-mcp cannot start.")
 
+def parse_credentials(text: str) -> tuple[str | None, str | None]:
+    """Returns (base_url, api_key) from the text of a credentials file; None marks a
+    missing line, an empty string an empty value."""
     base_url: str | None = None
     api_key: str | None = None
 
@@ -161,15 +159,19 @@ def _from_fallback_file(path: Path) -> DivoidConfig:
         elif line.startswith("ApiKey="):
             api_key = line[len("ApiKey="):]
 
-    if base_url is None:
-        _fail(_MALFORMED_LINE_MSG.format(path=path, prefix="Url="))
-    if api_key is None:
-        _fail(_MALFORMED_LINE_MSG.format(path=path, prefix="ApiKey="))
-    if not base_url:
-        _fail(_EMPTY_VALUE_MSG.format(path=path, key="Url"))
-    if not api_key:
-        _fail(_EMPTY_VALUE_MSG.format(path=path, key="ApiKey"))
+    return base_url, api_key
 
+
+def _from_named_file(path: Path) -> DivoidConfig:
+    """Builds a DivoidConfig from the file named by DIVOID_MCP_CREDENTIALS; fails closed."""
+    base_url, api_key = _read_file(path, "credentials file")
+    logger.info("Config loaded: source=credentials:%s base_url=%s key=***", path, base_url)
+    return DivoidConfig(base_url=base_url, api_key=api_key, source=f"credentials:{path}")
+
+
+def _from_fallback_file(path: Path) -> DivoidConfig:
+    """Builds a DivoidConfig from the legacy secrets file at path; fails closed."""
+    base_url, api_key = _read_file(path, "fallback credentials file")
     logger.warning(
         "DEPRECATED credential source: divoid-mcp started from the fallback credentials "
         "file %s.\nThis fallback will be removed. Move the credentials into the \"env\" "
@@ -178,6 +180,41 @@ def _from_fallback_file(path: Path) -> DivoidConfig:
     )
     logger.info("Config loaded: source=file:%s base_url=%s key=***", path, base_url)
     return DivoidConfig(base_url=base_url, api_key=api_key, source=f"file:{path}")
+
+
+def _read_file(path: Path, kind: str) -> tuple[str, str]:
+    """Returns (base_url, api_key) from a credentials file, exiting the process on any
+    missing, unreadable or incomplete one. `kind` names the file in the message."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if kind == "fallback credentials file":
+            _fail(
+                "No DiVoid credentials found -- divoid-mcp cannot start.\n"
+                f"Neither {ENV_URL} nor {ENV_API_KEY} is set, and the deprecated fallback "
+                f"credentials file was not found at {path}."
+            )
+        _fail(f"The {kind} {path} does not exist -- divoid-mcp cannot start.")
+    except (OSError, UnicodeDecodeError) as exc:
+        _fail(
+            f"Cannot read the {kind} {path}: {type(exc).__name__} -- divoid-mcp cannot start."
+        )
+
+    if not text.strip():
+        _fail(f"The {kind} {path} is empty -- divoid-mcp cannot start.")
+
+    base_url, api_key = parse_credentials(text)
+
+    if base_url is None:
+        _fail(_MALFORMED_LINE_MSG.format(kind=kind, path=path, prefix="Url="))
+    if api_key is None:
+        _fail(_MALFORMED_LINE_MSG.format(kind=kind, path=path, prefix="ApiKey="))
+    if not base_url:
+        _fail(_EMPTY_VALUE_MSG.format(kind=kind, path=path, key="Url"))
+    if not api_key:
+        _fail(_EMPTY_VALUE_MSG.format(kind=kind, path=path, key="ApiKey"))
+
+    return base_url, api_key
 
 
 def _fail(message: str, *, with_env_hint: bool = True) -> NoReturn:

@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from divoid_mcp import paths
+from divoid_mcp import contained_files, paths
 from divoid_mcp.errors import InvariantViolation
 from .namespace_spellings import _NAMESPACE_SPELLINGS
 
@@ -894,3 +894,61 @@ def test_gate_allows_ordinary_non_sensitive_case_variant_that_does_not_exist_on_
 
     resolved = paths.gate(candidate)
     assert os.path.normcase(resolved) == os.path.normcase(candidate)
+
+
+def _credential_layout(tmp_path, monkeypatch, configured):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    legacy = tmp_path / "home" / ".claude" / "secrets" / ".divoid-online"
+    monkeypatch.setattr(paths, "LEGACY_SECRET_FILE_PATH", legacy)
+    env = {"DIVOID_MCP_FILE_ROOT": str(tmp_path)}
+    if configured:
+        env["DIVOID_MCP_CREDENTIALS"] = str(tmp_path / "keys" / "agent")
+    return env
+
+
+@pytest.mark.parametrize("configured, refused", [
+    (True, "keys/agent"),
+    (True, "keys/agent.pending"),
+    (True, "keys/agent.ab12_cd3.tmp"),
+    (True, "home/.divoid-mcp/credentials"),
+    (False, "home/.divoid-mcp/credentials"),
+    (False, "home/.divoid-mcp/credentials.pending"),
+    (True, "home/.claude/secrets/.divoid-online"),
+])
+@pytest.mark.parametrize("exists", [True, False])
+def test_file_tools_refuse_credentials_files(tmp_path, monkeypatch, configured, refused, exists):
+    env = _credential_layout(tmp_path, monkeypatch, configured)
+    target = tmp_path / refused
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if exists:
+        target.write_text("Url=u\nApiKey=k\n")
+    paths.init(env=env)
+
+    for attempt in (lambda: paths.gate(str(target)),
+                    lambda: contained_files.prepare_destination(str(target)),
+                    lambda: contained_files.open_source(str(target)).__enter__()):
+        with pytest.raises(InvariantViolation) as raised:
+            attempt()
+        assert raised.value.code == "path_denied_sensitive"
+
+
+@pytest.mark.parametrize("alias", [os.symlink, os.link])
+def test_file_tools_refuse_another_name_of_the_credentials_file(tmp_path, monkeypatch, alias):
+    env = _credential_layout(tmp_path, monkeypatch, True)
+    target = tmp_path / "keys" / "agent"
+    target.parent.mkdir()
+    target.write_text("Url=u\nApiKey=k\n")
+    alias(target, tmp_path / "notes.txt")
+    paths.init(env=env)
+
+    with pytest.raises(InvariantViolation) as raised:
+        paths.gate(str(tmp_path / "notes.txt"))
+    assert raised.value.code == "path_denied_sensitive"
+
+
+def test_file_tools_allow_neighbours_of_the_credentials_file(tmp_path, monkeypatch):
+    paths.init(env=_credential_layout(tmp_path, monkeypatch, True))
+
+    for name in ("keys/agent.md", "keys/agent-notes", "keys/credentials"):
+        assert paths.gate(str(tmp_path / name))
