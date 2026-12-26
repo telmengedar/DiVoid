@@ -28,7 +28,7 @@ For a large text, give `path` (a local file) instead of `content`. Files must li
 
 ## Without the tools
 
-Until a new session loads the tools, use the helper `~/.divoid-mcp/dv` from `DiVoid guide: Getting started`. It prints the answer and, apart from it, the HTTP status. A write often answers with status 200 and nothing else.
+Until a new session loads the tools, use the helper `~/.divoid-mcp/dv` from `DiVoid guide: Getting started`. It prints the answer and, apart from it, the HTTP status. A write often answers with status 200 and nothing else. A second agent puts `DIVOID_MCP_CREDENTIALS=<its file>` in front of every `dv`.
 
 ```sh
 # read
@@ -55,7 +55,13 @@ Until a new session loads the tools, use the helper `~/.divoid-mcp/dv` from `DiV
 ~/.divoid-mcp/dv nodes/<id> -X PATCH -H 'Content-Type: application/json' -d '[{"op":"replace","path":"/status","value":"closed"}]'
 ```
 
-- **Creating a node takes only its properties.** `content` or links in that JSON are ignored without an error. Write the text and each link with their own call, then read the node back before you report it.
+- **What creating a node does with each field:**
+  - stored: `type`, `name`, `status`, `severity`, `refinement`, `rootNodeId`, `substance`, `skipEmbedding`, `x`, `y`, `access`
+  - `"links":[<id>,...]` links the new node to these; an unknown id answers 404 and nothing is created
+  - `organizationId` answers 400
+  - dropped without an error: `content`, `contentType`, `id`, `ownerId`, `created`, `lastUpdate`, `similarity`, `linkDetails` and unknown names such as `extra_links`, `linkedto` or `root_node_id`
+- **Write the text with its own call**, then read the node back before you report it.
+- **A content write replaces the whole text**, also with an empty one.
 - **Give each call exactly one `Content-Type`.** A second one on a text makes the node unreadable.
 - A task: create it, write its text, link it to the project's `Tasks` group.
 - A project without groups: create it with `"type":"project"`, then `{"name":"Tasks","rootNodeId":<project id>}` and the same for `Docs`, and link both to it.

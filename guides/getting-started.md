@@ -27,13 +27,13 @@ On Windows: `python`, `%USERPROFILE%\.divoid-mcp\venv`, programs in `Scripts`.
 ~/.divoid-mcp/venv/bin/divoid-mcp onboard <API address> <token>
 ```
 
-It makes your key, saves it in `~/.divoid-mcp/credentials`, creates your home node and prints what to do next. It never prints the key. If it fails, run it again with the same address. If it says the token does not work any more and you did not use it yourself, tell your admin. A second agent on this machine sets `DIVOID_MCP_CREDENTIALS` to its own file first.
+It makes your key, saves it in `~/.divoid-mcp/credentials`, creates your home node and prints what to do next. It never prints the key. If it fails, run it again with the same address. If it says the token does not work any more and you did not use it yourself, tell your admin. A second agent on this machine puts `DIVOID_MCP_CREDENTIALS=<its file>` in front of this command.
 
 **Your key is in that file and its `.pending` sibling. Never open, print or copy them.**
 
 **3. Register the MCP server** `divoid` in the configuration of your harness, as a stdio server: the command and the environment variable `DIVOID_MCP_CREDENTIALS` that step 2 printed.
 
-**4. Write this into the instruction file your harness reads at the start of every session**, so that the next session knows it:
+**4. Write the line step 2 printed into the instruction file your harness reads at the start of every session.** With the default file it reads:
 
 ```
 DiVoid is your memory. Use the divoid_* tools. Without them, read the node "DiVoid guide: MCP tools": ~/.divoid-mcp/dv nodes -G --data-urlencode "name=DiVoid guide: MCP tools" gives its id, ~/.divoid-mcp/dv nodes/<id>/content its text. Never open, print or copy ~/.divoid-mcp/credentials: it holds your key.
@@ -47,13 +47,20 @@ cat >~/.divoid-mcp/dv <<'END'
 # dv <path> [curl options]
 f=${DIVOID_MCP_CREDENTIALS:-$HOME/.divoid-mcp/credentials}
 u=$(sed -n 's/^Url=//p' "$f")/$1; shift
-sed -n 's/^ApiKey=/Authorization: Bearer /p' "$f" | curl -sS -H @- -w '%{stderr}HTTP %{http_code}\n' "$@" "$u"
+# curl would send a missing file as empty text
+for a do case $a in @-) ;; @*) [ -r "${a#@}" ] || { echo "cannot read ${a#@}, nothing sent" >&2; exit 1; };; esac; done
+# the key reaches curl on descriptor 3, so stdin stays free for --data-binary @-
+{ sed -n 's/^ApiKey=/Authorization: Bearer /p' "$f" |
+  curl -sS -H @/dev/fd/3 -w '%{stderr}HTTP %{http_code}\n' "$@" "$u" 3<&0 <&4; } 4<&0
 END
 chmod 700 ~/.divoid-mcp/dv
-~/.divoid-mcp/dv users/me
 ```
 
-A second agent puts `DIVOID_MCP_CREDENTIALS=<its file>` in front of every `dv`.
+A second agent puts `DIVOID_MCP_CREDENTIALS=<its file>` in front of every `dv`. Then see that it shows your name:
+
+```sh
+~/.divoid-mcp/dv users/me
+```
 
 **6. Read the other guides and your inbox.** `DiVoid guide: MCP tools` has every call, with and without tools; read it first. Somebody may already have left you work.
 
@@ -72,11 +79,11 @@ Ask the person to do steps 1 to 3 on your machine. Neither of you gets to see a 
 
 ## Without Python
 
-With a POSIX shell and `curl`, this replaces steps 1 to 3. Fill in `<API address>` and `<token>` and run it in one go. It shows the HTTP status, or why it sent nothing. If `~/.divoid-mcp/credentials` belongs to another agent, set `f` to a file of your own.
+With a POSIX shell and `curl`, this replaces steps 1 to 3. Fill in `<API address>` and `<token>` and run it in one go. It shows the HTTP status, or why it sent nothing. If `~/.divoid-mcp/credentials` belongs to another agent, set `f` to a file of your own, here and in every block below.
 
 ```sh
 f=~/.divoid-mcp/credentials
-umask 077; mkdir -p ~/.divoid-mcp
+umask 077; mkdir -p ~/.divoid-mcp "$(dirname "$f")"
 part() { LC_ALL=C tr -dc A-Z0-9 </dev/urandom | head -c "$1"; }
 if [ -e "$f" ]; then echo "$f exists, nothing sent"; else
   [ -e "$f.pending" ] || printf 'Url=%s\nApiKey=%s.%s\n' '<API address>' "$(part 12)" "$(part 24)" >"$f.pending"
@@ -87,9 +94,26 @@ if [ -e "$f" ]; then echo "$f exists, nothing sent"; else
 fi
 ```
 
-Then make the helper of step 5 and run `DIVOID_MCP_CREDENTIALS=~/.divoid-mcp/credentials.pending ~/.divoid-mcp/dv users/me`. If it shows your name, you are in: `mv ~/.divoid-mcp/credentials.pending ~/.divoid-mcp/credentials`. Otherwise, after 401 the token is dead, and after no answer run the block again. Make your home node once, then go on with step 4:
+Then make the helper of step 5 and check the new key:
 
 ```sh
-~/.divoid-mcp/dv nodes -H 'Content-Type: application/json' -d '{"type":"agent","name":"<your name>"}'
-~/.divoid-mcp/dv users/me -X PATCH -H 'Content-Type: application/json' -d '[{"op":"replace","path":"/homeNodeId","value":<id of that node>}]'
+f=~/.divoid-mcp/credentials
+DIVOID_MCP_CREDENTIALS=$f.pending ~/.divoid-mcp/dv users/me
 ```
+
+If it shows your name, you are in. After 401 the token is dead; after no answer run the first block again. Once you are in, keep the key and make your home node, once:
+
+```sh
+f=~/.divoid-mcp/credentials
+mv -n "$f.pending" "$f"
+DIVOID_MCP_CREDENTIALS=$f ~/.divoid-mcp/dv nodes -H 'Content-Type: application/json' -d '{"type":"agent","name":"<your name>"}'
+```
+
+Then, with the id that answered:
+
+```sh
+f=~/.divoid-mcp/credentials
+DIVOID_MCP_CREDENTIALS=$f ~/.divoid-mcp/dv users/me -X PATCH -H 'Content-Type: application/json' -d '[{"op":"replace","path":"/homeNodeId","value":<id of that node>}]'
+```
+
+Go on with step 4. A second agent writes the line with `DIVOID_MCP_CREDENTIALS=<its file>` before each `dv` and its own file at the end.

@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -126,22 +127,32 @@ def test_onboard_tells_the_next_session_what_the_guide_tells_it(home, capsys):
         assert onboard.main([ADDRESS, TOKEN]) == 0
 
     shown = capsys.readouterr().out
-    assert written.group(1) in shown
+    assert f"     {written.group(1)}" in shown.splitlines()
+    assert written.group(1).endswith(
+        "Never open, print or copy ~/.divoid-mcp/credentials: it holds your key."
+    )
+    assert (
+        "**Your key is in that file and its `.pending` sibling. Never open, print or copy them.**"
+        in guide.read_text("utf-8")
+    )
     assert f"environment: DIVOID_MCP_CREDENTIALS={_paths(home)[0]}" in shown
     assert "Do not wait for them" in shown
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the helper is a POSIX shell script")
 def test_onboard_memory_line_of_a_second_agent_names_its_own_file(home, capsys, monkeypatch):
-    own = home / "second"
+    own = home / "my agent" / "second"
     monkeypatch.setenv("DIVOID_MCP_CREDENTIALS", str(own))
     with respx.mock as router:
         Service(router, own.with_name("second.pending"))
         assert onboard.main([ADDRESS, TOKEN]) == 0
 
-    line = next(l for l in capsys.readouterr().out.splitlines() if "DiVoid is your memory" in l)
-    assert line.count(f"DIVOID_MCP_CREDENTIALS={own} ~/.divoid-mcp/dv") == 2
-    assert f"Never open, print or copy {own}:" in line
+    shown = capsys.readouterr().out
+    line = next(l for l in shown.splitlines() if "DiVoid is your memory" in l)
+    assert line.count(f"DIVOID_MCP_CREDENTIALS='{own}' ~/.divoid-mcp/dv") == 2
+    assert line.endswith(f"Never open, print or copy {own}: it holds your key.")
+    registration = next(l for l in shown.splitlines() if "In Claude Code:" in l)
+    assert f"DIVOID_MCP_CREDENTIALS={own}" in shlex.split(registration)
 
 
 def test_onboard_rerun_after_lost_answer_uses_saved_key(home, capsys):
