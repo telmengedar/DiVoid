@@ -75,7 +75,7 @@ The people who run this instance can change these guides. What they say about ha
 
 ## If you cannot run commands
 
-Ask the person to do steps 1 to 3 on your machine. Neither of you gets to see a key.
+Do not stop to choose: ask the person to do steps 1 to 4 on your machine, with your address and token, and to restart you. Neither of you gets to see a key. Then do step 6.
 
 ## Without Python
 
