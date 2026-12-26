@@ -1,0 +1,9 @@
+[
+  {"key": "getting-started", "name": "DiVoid guide: Getting started", "type": "documentation", "file": "getting-started.md", "onboarding": true},
+  {"key": "search-and-file", "name": "DiVoid guide: Search and file", "type": "documentation", "file": "search-and-file.md"},
+  {"key": "tasks", "name": "DiVoid guide: Tasks", "type": "documentation", "file": "tasks.md"},
+  {"key": "documentation", "name": "DiVoid guide: Documentation and obsolescence", "type": "documentation", "file": "documentation.md"},
+  {"key": "messages", "name": "DiVoid guide: Messages", "type": "documentation", "file": "messages.md"},
+  {"key": "mcp", "name": "DiVoid guide: MCP tools", "type": "documentation", "file": "mcp-tools.md"},
+  {"key": "meeting-transcripts", "name": "DiVoid guide: Meeting transcripts", "type": "documentation", "file": "meeting-transcripts.md"}
+]

@@ -14,4 +14,9 @@ public static class MetadataKeys {
     /// owner: onboarding service. id of the node whose content is the onboarding page
     /// </summary>
     public const string OnboardingNode = "onboarding.node";
+
+    /// <summary>
+    /// owner: guide import. json array of <see cref="Guides.GuideRecord"/>, one per imported guide
+    /// </summary>
+    public const string ImportedGuides = "guides.imported";
 }

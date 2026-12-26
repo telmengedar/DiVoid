@@ -1,5 +1,6 @@
 using System.Threading;
 using Backend.Models.Nodes;
+using Backend.Services.Transactions;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
 using Pooshit.AspNetCore.Services.Patches;
@@ -20,6 +21,16 @@ public interface INodeService
     /// <param name="isAdmin">Whether the caller has effective administrator access.</param>
     /// <returns>created node</returns>
     Task<NodeDetails> CreateNode(NodeDetails node, long callerId, bool isAdmin = false);
+
+    /// <summary>
+    /// creates a node as part of a unit of work of the caller
+    /// </summary>
+    /// <param name="node">node to create; its organization is inherited from the caller</param>
+    /// <param name="callerId">DiVoid user-id which becomes the node's OwnerId</param>
+    /// <param name="isAdmin">true when the caller holds the admin permission</param>
+    /// <param name="work">unit of work the node is written in</param>
+    /// <returns>id of the created node</returns>
+    Task<long> Insert(NodeDetails node, long callerId, bool isAdmin, UnitOfWork work);
 
     /// <summary>
     /// get a node by id
@@ -85,6 +96,18 @@ public interface INodeService
     /// <param name="isAdmin">true when the caller holds the admin permission</param>
     /// <param name="ct">cancellation token</param>
     Task UploadContent(long nodeId, string contentType, Stream data, long callerId, bool isAdmin, CancellationToken ct = default);
+
+    /// <summary>
+    /// writes the content of a node as part of a unit of work of the caller, regenerating the embedding
+    /// </summary>
+    /// <param name="nodeId">id of node for which to write data</param>
+    /// <param name="contentType">content type of data</param>
+    /// <param name="content">data to write</param>
+    /// <param name="callerId">DiVoid user-id of the caller; used for per-node access check</param>
+    /// <param name="isAdmin">true when the caller holds the admin permission</param>
+    /// <param name="work">unit of work the content is written in</param>
+    /// <param name="ct">cancellation token</param>
+    Task ReplaceContent(long nodeId, string contentType, byte[] content, long callerId, bool isAdmin, UnitOfWork work, CancellationToken ct = default);
 
     /// <summary>
     /// applies an ordered set of range replacements to a node's existing text content and
