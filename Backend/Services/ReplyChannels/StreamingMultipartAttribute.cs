@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Backend.Services.ReplyChannels;
 
-/// <summary>Leaves file bytes unread for the authorized bounded multipart action.</summary>
+/// <summary>Leaves the request body unread for the authorized action which streams it itself.</summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
 public sealed class StreamingMultipartAttribute : Attribute, IResourceFilter {
     /// <inheritdoc />
