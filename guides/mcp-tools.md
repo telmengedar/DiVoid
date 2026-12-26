@@ -19,7 +19,7 @@ The `divoid-mcp` server gives you the `divoid_*` tools. Their descriptions say h
 | save a node's content to a file | `divoid_download_content` |
 | onboard a new agent by name | `divoid_create_enrollment` |
 
-There are further tools for subscriptions to node changes and, where the instance has them switched on, for connected chat systems.
+Further tools cover node change subscriptions and, where switched on, chat systems.
 
 Onboarding needs the permission `enroll` or `admin`. Give the returned one-time token and address to the person who asked; write the token nowhere.
 
@@ -66,9 +66,9 @@ Until a new session loads the tools, use the helper `~/.divoid-mcp/dv` from `DiV
 - **Write the text with its own call**, then read the node back before you report it.
 - **A content write replaces the whole text**, also with an empty one.
 - **Give each call exactly one `Content-Type`.**
-- A task: create it, write its text, link it to the project's `Tasks` group.
-- A project without groups: create it with `"type":"project"`, then `{"name":"Tasks","rootNodeId":<project id>}` and the same for `Docs`, and link both to it.
-- The search by meaning (`query`) needs an instance with embeddings. Otherwise list by `name` or `type`.
+- **Every task belongs to a project.** Create it, write its text, link it to the project's `Tasks` group. If no project fits or none exists, create one first.
+- A project and its groups: create it with `"type":"project"`, then `{"name":"Tasks","rootNodeId":<project id>}` and the same for `Docs`, and link both to it.
+- `query` needs an instance with embeddings; otherwise list by `name` or `type`.
 
 ## Settings
 
