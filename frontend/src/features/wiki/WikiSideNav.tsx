@@ -21,6 +21,8 @@ import { X } from 'lucide-react';
 import { useNodeListLinkedTo } from '@/features/nodes/useNodeListLinkedTo';
 import { useNodeSemantic } from '@/features/nodes/useNodeSemantic';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { ObsoleteSwitch } from '@/components/common/ObsoleteSwitch';
+import { useStatusExclusion } from '@/lib/useStatusExclusion';
 import { ROUTES } from '@/lib/constants';
 import type { NodeDetails } from '@/types/divoid';
 
@@ -72,6 +74,8 @@ export function WikiSideNav({ nodeId }: WikiSideNavProps) {
 
   const isSearching = debouncedQuery.length > 0;
 
+  const exclusion = useStatusExclusion();
+
   // Linked neighbours (default state).
   const { data: neighboursData, isFetching: neighboursFetching } = useNodeListLinkedTo(
     nodeId,
@@ -79,7 +83,9 @@ export function WikiSideNav({ nodeId }: WikiSideNavProps) {
   );
 
   // Semantic search results (search state).
-  const { data: searchData, isFetching: searchFetching } = useNodeSemantic(debouncedQuery);
+  const { data: searchData, isFetching: searchFetching } = useNodeSemantic(debouncedQuery, {
+    excludeStatus: exclusion.excludeStatus,
+  });
 
   const neighbours = neighboursData?.result ?? [];
   const searchResults = searchData?.result ?? [];
@@ -120,6 +126,14 @@ export function WikiSideNav({ nodeId }: WikiSideNavProps) {
           <p className="mt-1.5 text-xs text-muted-foreground">
             Search results for "{debouncedQuery}"
           </p>
+        )}
+        {isSearching && (
+          <ObsoleteSwitch
+            excludeStatus={exclusion.excludeStatus}
+            included={exclusion.included}
+            onIncludedChange={exclusion.setIncluded}
+            className="mt-1.5"
+          />
         )}
       </div>
 

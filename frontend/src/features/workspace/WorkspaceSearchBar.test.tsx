@@ -24,7 +24,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { useState } from 'react';
-import { BASE_URL } from '@/test/msw/handlers';
+import { BASE_URL, pageByExclusion } from '@/test/msw/handlers';
 
 const semanticFixture = {
   result: [
@@ -432,5 +432,45 @@ describe('WorkspaceSearchBar — render stability (WT4)', () => {
     });
 
     expect(loopDetected).toBe(false);
+  });
+});
+
+describe('WorkspaceSearchBar — obsolete nodes', () => {
+  it('leaves them out by default and lists them once the switch is on', async () => {
+    server.use(
+      http.get(`${BASE_URL}/nodes`, ({ request }) =>
+        HttpResponse.json(pageByExclusion(new URL(request.url))),
+      ),
+    );
+    await renderBar(vi.fn());
+
+    fireEvent.change(screen.getByRole('textbox', { name: /search by id or query/i }), {
+      target: { value: 'notes' },
+    });
+
+    expect(await screen.findByRole('option', { name: /current notes/i })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /replaced notes/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Leaving out status: obsolete');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /include obsolete/i }));
+
+    expect(await screen.findByRole('option', { name: /replaced notes/i })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('No status is left out');
+  });
+
+  it('offers the switch only while a text query is typed', async () => {
+    await renderBar(vi.fn());
+    const input = screen.getByRole('textbox', { name: /search by id or query/i });
+    const toggle = () => screen.queryByRole('checkbox', { name: /include obsolete/i });
+
+    expect(input).toHaveValue('');
+    expect(toggle()).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'notes' } });
+    expect(toggle()).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: '42' } });
+    expect(input).toHaveValue('42');
+    expect(toggle()).not.toBeInTheDocument();
   });
 });

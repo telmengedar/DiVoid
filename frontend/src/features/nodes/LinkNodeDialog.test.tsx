@@ -18,7 +18,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { type ReactNode } from 'react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { BASE_URL, semanticPage } from '@/test/msw/handlers';
+import { BASE_URL, semanticPage, pageByExclusion } from '@/test/msw/handlers';
 import { LinkNodeDialog } from './LinkNodeDialog';
 
 let lastLinkUrl: URL | undefined;
@@ -171,5 +171,33 @@ describe('LinkNodeDialog', () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+});
+
+describe('LinkNodeDialog — obsolete nodes', () => {
+  it('leaves them out by default, offers them on demand and forgets the choice on close', async () => {
+    server.use(
+      http.get(`${BASE_URL}/nodes`, ({ request }) =>
+        HttpResponse.json(pageByExclusion(new URL(request.url))),
+      ),
+    );
+    const user = userEvent.setup();
+    const dialog = (open: boolean) => <LinkNodeDialog open={open} onOpenChange={vi.fn()} sourceId={1} />;
+    const { rerender } = render(dialog(true), { wrapper: Wrapper });
+
+    await user.type(screen.getByLabelText(/search for a node to link/i), 'notes');
+    await user.click(screen.getByRole('button', { name: /^search$/i }));
+
+    expect(await screen.findByRole('option', { name: /current notes/i })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /replaced notes/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Leaving out status: obsolete');
+
+    await user.click(screen.getByRole('checkbox', { name: /include obsolete/i }));
+    expect(await screen.findByRole('option', { name: /replaced notes/i })).toBeInTheDocument();
+
+    rerender(dialog(false));
+    rerender(dialog(true));
+
+    expect(screen.getByRole('checkbox', { name: /include obsolete/i })).not.toBeChecked();
   });
 });

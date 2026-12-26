@@ -35,6 +35,7 @@ public class ChangeTransportTests {
         long member = await fixture.MemberAsync();
         MessageDetails existing = await Send(fixture.Host, fixture.OwnerId);
         using JwtAuthFixture other = new(fixture.Database);
+        await fixture.SettleAsync();
         await using NodeChangeFeedConnection nodes = await OpenNodes(fixture);
         await using NodeChangeFeedConnection inbox = await OpenInbox(fixture);
         switch (write) {
