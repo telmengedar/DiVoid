@@ -60,6 +60,7 @@ COPY Backend.Teams.tests/ Backend.Teams.tests/
 COPY Backend.Embeddings.PostgresFunction.tests/ Backend.Embeddings.PostgresFunction.tests/
 COPY Backend.Embeddings.Local.tests/ Backend.Embeddings.Local.tests/
 COPY Backend.Slack.tests/ Backend.Slack.tests/
+COPY guides/ guides/
 
 # Compile Release
 RUN dotnet build DiVoid.sln -c Release --no-restore
