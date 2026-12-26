@@ -114,6 +114,8 @@ export interface NodeFilter {
   type?: string[];
   name?: string[];
   status?: string[];
+  /** Status values of nodes to leave out; nodes without a status are always kept. */
+  excludeStatus?: string[];
   linkedto?: number[];
   nostatus?: boolean;
   /**

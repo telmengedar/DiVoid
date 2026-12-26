@@ -19,6 +19,8 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { X, Search, Link2 } from 'lucide-react';
 import { useLinkNodes } from './mutations';
 import { useNodeSemantic } from './useNodeSemantic';
+import { ObsoleteSwitch } from '@/components/common/ObsoleteSwitch';
+import { useStatusExclusion } from '@/lib/useStatusExclusion';
 import { linkSearchSchema, LINK_TYPE_OPTIONS, type LinkSearchFormValues } from './schemas';
 import type { LinkType, NodeDetails } from '@/types/divoid';
 import { ROUTES } from '@/lib/constants';
@@ -36,7 +38,9 @@ export function LinkNodeDialog({ open, onOpenChange, sourceId }: LinkNodeDialogP
   const [linkType, setLinkType] = useState<LinkType>('None');
   const [context, setContext] = useState('');
 
-  const { data: searchResults, isFetching: isSearching } = useNodeSemantic(query);
+  const { excludeStatus, included, setIncluded } = useStatusExclusion();
+
+  const { data: searchResults, isFetching: isSearching } = useNodeSemantic(query, { excludeStatus });
 
   const {
     register,
@@ -60,6 +64,7 @@ export function LinkNodeDialog({ open, onOpenChange, sourceId }: LinkNodeDialogP
       setSelected(null);
       setLinkType('None');
       setContext('');
+      setIncluded(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -133,6 +138,13 @@ export function LinkNodeDialog({ open, onOpenChange, sourceId }: LinkNodeDialogP
               Search
             </button>
           </form>
+
+          <ObsoleteSwitch
+            excludeStatus={excludeStatus}
+            included={included}
+            onIncludedChange={setIncluded}
+            className="-mt-2 mb-4"
+          />
 
           {/* Results list */}
           {searchResults && searchResults.result.length > 0 && (
