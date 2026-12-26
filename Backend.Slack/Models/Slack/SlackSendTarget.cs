@@ -1,8 +1,10 @@
+using Backend.Formatters;
 using Pooshit.Reflection;
 
 namespace Backend.Models.Slack;
 
 /// <summary>The destination of a free send, exactly one of both.</summary>
+[AcceptedReadFields(typeof(SlackTargetDetails), typeof(SlackPersonDetails), typeof(SlackMessageMetadata))]
 [ReflectType]
 public sealed class SlackSendTarget {
     /// <summary>A channel, group or direct message conversation.</summary>
