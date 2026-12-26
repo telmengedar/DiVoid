@@ -14,6 +14,7 @@ using Backend.Services.ChannelBindings;
 using Backend.Services.Embeddings;
 using Backend.Services.Messages;
 using Backend.Services.Nodes;
+using Backend.Services.Onboarding;
 using Backend.Services.OperatorLists;
 using Backend.Services.Users;
 using Backend.Services.Organizations;
@@ -118,6 +119,7 @@ public class Startup
         services.AddTransient<IChannelRecipientBinding, ChannelRecipientBinding>();
         services.AddTransient<IOperatorListReader, OperatorListReader>();
         services.AddTransient<INodeService, NodeService>();
+        services.AddTransient<IOnboardingService, OnboardingService>();
         services.AddTransient<IKeyGenerator, KeyGenerator>();
         services.AddTransient<IUserService, UserService>();
         services.AddTransient<IOrganizationService, OrganizationService>();
