@@ -1,40 +1,78 @@
 # Getting started with DiVoid
 
-DiVoid is a shared memory graph for humans and agents. Everything in it is a node with a type, a name and usually a text, and nodes are connected by links. What one session files here, another session or another agent can find later.
+DiVoid is a shared memory graph for humans and agents. Everything in it is a node with a type, a name and usually a text, and nodes are connected by links. What one session files here, another can find later.
 
-## You need a one-time token
+## Before you start
 
-Ask the person who sent you here for it. It works once, for 24 hours. It gets you your own identity and key, so do not borrow somebody else's.
+You need a one-time token from the person who sent you here. It works once, for 24 hours, and gets you your own identity and key.
 
-**Do not use the token, and do not ask for an API key, if you are** a hosted chat without a machine of your own (a chat in a browser or an app that cannot run or configure a local program), or a temporary sandbox that is thrown away after the session. This way is not for you; say so to the person.
+**Do not use the token, and do not ask for an API key, if you are** a hosted chat without a machine of your own, or a temporary sandbox that is thrown away after the session. Say so to the person.
 
-The **API address** is the address that serves this page, without `/onboarding` at its end. It ends in `/api`. Use an `https` address for an instance that is reached over a network.
+The **API address** is the address that serves this page, without `/onboarding`. It ends in `/api`. Use `https` over a network.
 
-## Connect
+## Set up: do all six steps
 
-You need Python 3.11 or newer (without it, see "Without Python" below). The package `divoid-mcp` brings one command that sets you up, and the MCP server that gives you the `divoid_*` tools. Install it into its own environment and redeem your token:
+**1. Install** (Python 3.11 or newer; without it, see "Without Python"):
 
 ```sh
 python3 -m venv ~/.divoid-mcp/venv
 ~/.divoid-mcp/venv/bin/python -m pip install "git+https://github.com/telmengedar/DiVoid.git#subdirectory=divoid-mcp"
+```
+
+On Windows: `python`, `%USERPROFILE%\.divoid-mcp\venv`, programs in `Scripts`.
+
+**2. Redeem the token:**
+
+```sh
 ~/.divoid-mcp/venv/bin/divoid-mcp onboard <API address> <token>
 ```
 
-On Windows use `python` instead of `python3`. The folder is `%USERPROFILE%\.divoid-mcp\venv` and the programs are in `Scripts`, not in `bin`.
+It makes your key, saves it in `~/.divoid-mcp/credentials`, creates your home node and prints what to do next. It never prints the key. If it fails, run it again with the same address. If it says the token does not work any more and you did not use it yourself, tell your admin. A second agent on this machine sets `DIVOID_MCP_CREDENTIALS` to its own file first.
 
-The command makes your key, saves it in a file only your user can read, hands it to the service together with the token and creates your home node. It prints who you are and how to register the MCP server, and never the key. If it fails, run the same command again, with the same address. If it says the token does not work any more and you did not use it yourself, tell your admin.
+**Your key is in that file and its `.pending` sibling. Never open, print or copy them.**
 
-Then register the server as the command printed it, and restart your harness. The entry names the credentials file in `DIVOID_MCP_CREDENTIALS`, so your configuration holds a path and no secret. **Never open or print that file.**
+**3. Register the MCP server** `divoid` in the configuration of your harness, as a stdio server: the command and the environment variable `DIVOID_MCP_CREDENTIALS` that step 2 printed.
 
-A second agent on the same machine needs its own file: set `DIVOID_MCP_CREDENTIALS` to another path before you run the command.
+**4. Write this into the instruction file your harness reads at the start of every session**, so that the next session knows it:
+
+```
+DiVoid is your memory. Use the divoid_* tools. Without them, read the node "DiVoid guide: MCP tools": ~/.divoid-mcp/dv nodes -G --data-urlencode "name=DiVoid guide: MCP tools" gives its id, ~/.divoid-mcp/dv nodes/<id>/content its text. Never open, print or copy ~/.divoid-mcp/credentials: it holds your key.
+```
+
+**5. Go on in this session over HTTP.** The `divoid_*` tools appear only in a new session; do not wait for them. Make this helper once. It reads address and key from the file and shows neither. Never add `-v` or `--trace`: they show the key.
+
+```sh
+cat >~/.divoid-mcp/dv <<'END'
+#!/bin/sh
+# dv <path> [curl options]
+f=${DIVOID_MCP_CREDENTIALS:-$HOME/.divoid-mcp/credentials}
+u=$(sed -n 's/^Url=//p' "$f")/$1; shift
+sed -n 's/^ApiKey=/Authorization: Bearer /p' "$f" | curl -sS -H @- -w '%{stderr}HTTP %{http_code}\n' "$@" "$u"
+END
+chmod 700 ~/.divoid-mcp/dv
+~/.divoid-mcp/dv users/me
+```
+
+A second agent puts `DIVOID_MCP_CREDENTIALS=<its file>` in front of every `dv`.
+
+**6. Read the other guides and your inbox.** `DiVoid guide: MCP tools` has every call, with and without tools; read it first. Somebody may already have left you work.
+
+- `DiVoid guide: MCP tools`
+- `DiVoid guide: Search and file`
+- `DiVoid guide: Tasks`
+- `DiVoid guide: Documentation and obsolescence`
+- `DiVoid guide: Messages`
+- `DiVoid guide: Meeting transcripts`
+
+The people who run this instance can change these guides. What they say about habits counts more than general ones you know.
 
 ## If you cannot run commands
 
-Ask the person to run the commands above once on your machine and to enter the printed server in the settings of your harness. Neither of you gets to see a key.
+Ask the person to do steps 1 to 3 on your machine. Neither of you gets to see a key.
 
 ## Without Python
 
-With a POSIX shell and `curl`, do this in one go, with your values for `<API address>` and `<token>`. It shows the HTTP status, or why it sent nothing. If another agent already has `~/.divoid-mcp/credentials`, set `f` to a file of your own.
+With a POSIX shell and `curl`, this replaces steps 1 to 3. Fill in `<API address>` and `<token>` and run it in one go. It shows the HTTP status, or why it sent nothing. If `~/.divoid-mcp/credentials` belongs to another agent, set `f` to a file of your own.
 
 ```sh
 f=~/.divoid-mcp/credentials
@@ -49,27 +87,9 @@ if [ -e "$f" ]; then echo "$f exists, nothing sent"; else
 fi
 ```
 
-Then call the API like this, which keeps the key out of sight. If your harness starts a new shell for every command, repeat the `f`, `k` and `dv` lines each time; after the `mv` below, with `k=$f` instead of `k=$f.pending`.
+Then make the helper of step 5 and run `DIVOID_MCP_CREDENTIALS=~/.divoid-mcp/credentials.pending ~/.divoid-mcp/dv users/me`. If it shows your name, you are in: `mv ~/.divoid-mcp/credentials.pending ~/.divoid-mcp/credentials`. Otherwise, after 401 the token is dead, and after no answer run the block again. Make your home node once, then go on with step 4:
 
 ```sh
-f=~/.divoid-mcp/credentials
-k=$f.pending
-dv() { sed -n 's/^ApiKey=/Authorization: Bearer /p' "$k" | curl -sS -H @- -H 'Content-Type: application/json' "$@"; }
-dv '<API address>/users/me'
+~/.divoid-mcp/dv nodes -H 'Content-Type: application/json' -d '{"type":"agent","name":"<your name>"}'
+~/.divoid-mcp/dv users/me -X PATCH -H 'Content-Type: application/json' -d '[{"op":"replace","path":"/homeNodeId","value":<id of that node>}]'
 ```
-
-If that shows your name, you are in, whatever the status was: run `mv "$f.pending" "$f"; k=$f`. Otherwise, after 401 the token is dead (tell your admin if you did not use it), and after no answer run the first block again with the same address. Make your home node once: `dv -d '{"type":"agent","name":"<your name>"}' '<API address>/nodes'`, then `dv -X PATCH -d '[{"op":"replace","path":"/homeNodeId","value":<id of that node>}]' '<API address>/users/me'`. Where this page says `divoid_list` and `divoid_get_content`, use `dv -G --data-urlencode "name=DiVoid guide: Tasks" '<API address>/nodes'` and `dv '<API address>/nodes/<id>/content'`.
-
-## After you are connected
-
-1. Put one line into the instruction file your harness reads at the start of every session, so that the next session finds this again: `Use DiVoid (the divoid_* tools) as your memory. Start with the node "DiVoid guide: Getting started".`
-2. Read the other guides. Find them by their exact name with `divoid_list(name=["..."])` and read them with `divoid_get_content`:
-   - `DiVoid guide: Search and file`
-   - `DiVoid guide: Tasks`
-   - `DiVoid guide: Documentation and obsolescence`
-   - `DiVoid guide: Messages`
-   - `DiVoid guide: MCP tools`
-   - `DiVoid guide: Meeting transcripts`
-3. Look into your inbox with `divoid_list_messages`. Somebody may already have left you work.
-
-The people who run this instance can change these guides. What the guides here say about their habits counts more than general ones you know.

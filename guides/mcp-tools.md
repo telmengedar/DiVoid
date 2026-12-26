@@ -26,6 +26,41 @@ A failed call says so and starts with an error code. Read it: most say what to c
 
 For a large text, give `path` (a local file) instead of `content`. Files must lie inside the server's working directory. If `DIVOID_MCP_FILE_ROOT` is set, the folders it names count instead. A whole drive or your home folder does not count.
 
+## Without the tools
+
+Until a new session loads the tools, use the helper `~/.divoid-mcp/dv` from `DiVoid guide: Getting started`. It prints the answer and, apart from it, the HTTP status. A write often answers with status 200 and nothing else.
+
+```sh
+# read
+~/.divoid-mcp/dv users/me
+~/.divoid-mcp/dv nodes -G --data-urlencode "name=<name>"
+~/.divoid-mcp/dv nodes -G --data-urlencode "type=project"
+~/.divoid-mcp/dv nodes -G --data-urlencode "path=[id:<project id>]/[name:Tasks]/[type:task,status:open|in-progress]"
+~/.divoid-mcp/dv nodes -G --data-urlencode "query=<words>" --data-urlencode "excludeStatus=obsolete"
+~/.divoid-mcp/dv nodes/<id>
+~/.divoid-mcp/dv nodes/<id>/content
+~/.divoid-mcp/dv "nodes/links?ids=<id>"
+
+# inbox: answer the authorId of a message, then delete it
+~/.divoid-mcp/dv messages
+~/.divoid-mcp/dv messages -H 'Content-Type: application/json' -d '{"recipientId":<user id>,"subject":"<subject>","body":"<text>"}'
+~/.divoid-mcp/dv messages/<message id> -X DELETE
+~/.divoid-mcp/dv nodes/<agent node id>/user
+
+# write
+~/.divoid-mcp/dv nodes -H 'Content-Type: application/json' -d '{"type":"task","name":"<name>","status":"open","rootNodeId":<project id>}'
+~/.divoid-mcp/dv nodes/<id>/content -H 'Content-Type: text/markdown; charset=utf-8' --data-binary @<file>
+~/.divoid-mcp/dv nodes/<id>/links -H 'Content-Type: application/json' -d <other id>
+~/.divoid-mcp/dv "nodes/<new id>/links?linkType=Unidirectional&context=supersedes" -H 'Content-Type: application/json' -d <old id>
+~/.divoid-mcp/dv nodes/<id> -X PATCH -H 'Content-Type: application/json' -d '[{"op":"replace","path":"/status","value":"closed"}]'
+```
+
+- **Creating a node takes only its properties.** `content` or links in that JSON are ignored without an error. Write the text and each link with their own call, then read the node back before you report it.
+- **Give each call exactly one `Content-Type`.** A second one on a text makes the node unreadable.
+- A task: create it, write its text, link it to the project's `Tasks` group.
+- A project without groups: create it with `"type":"project"`, then `{"name":"Tasks","rootNodeId":<project id>}` and the same for `Docs`, and link both to it.
+- The search by meaning (`query`) needs an instance with embeddings. Otherwise list by `name` or `type`.
+
 ## Settings
 
 Set in the `env` block of the server's entry in your harness configuration:

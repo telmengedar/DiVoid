@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 import httpx
 import pytest
@@ -114,6 +115,33 @@ def test_onboard_saves_key_before_sending(home):
     assert service.home_node == 99
     if os.name == "posix":
         assert target.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the helper is a POSIX shell script")
+def test_onboard_tells_the_next_session_what_the_guide_tells_it(home, capsys):
+    guide = Path(__file__).parents[3] / "guides" / "getting-started.md"
+    written = re.search(r"```\n(DiVoid is your memory.*?)\n```", guide.read_text("utf-8"), re.S)
+    with respx.mock as router:
+        Service(router, _paths(home)[1])
+        assert onboard.main([ADDRESS, TOKEN]) == 0
+
+    shown = capsys.readouterr().out
+    assert written.group(1) in shown
+    assert f"environment: DIVOID_MCP_CREDENTIALS={_paths(home)[0]}" in shown
+    assert "Do not wait for them" in shown
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the helper is a POSIX shell script")
+def test_onboard_memory_line_of_a_second_agent_names_its_own_file(home, capsys, monkeypatch):
+    own = home / "second"
+    monkeypatch.setenv("DIVOID_MCP_CREDENTIALS", str(own))
+    with respx.mock as router:
+        Service(router, own.with_name("second.pending"))
+        assert onboard.main([ADDRESS, TOKEN]) == 0
+
+    line = next(l for l in capsys.readouterr().out.splitlines() if "DiVoid is your memory" in l)
+    assert line.count(f"DIVOID_MCP_CREDENTIALS={own} ~/.divoid-mcp/dv") == 2
+    assert f"Never open, print or copy {own}:" in line
 
 
 def test_onboard_rerun_after_lost_answer_uses_saved_key(home, capsys):

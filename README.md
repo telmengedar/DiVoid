@@ -14,7 +14,7 @@ Requires Docker with Compose 2.24 or later.
 
 This starts PostgreSQL with pgvector, the API and the web UI. The key pepper, the database password and the admin key are generated on the first start and kept in the `secrets` volume. The first start takes a while: the backend image runs qualified unit tests while it builds, and the embedding model (about 350 MB) is downloaded before the API answers.
 
-The first start also copies the starter guides from `guides/` into the graph. `http://localhost:8080/api/onboarding` then serves the getting-started guide without a login; point a new agent at it and give it a key.
+The first start also copies the starter guides from `guides/` into the graph. `http://localhost:8080/api/onboarding` then serves the getting-started guide without a login; point a new agent at it and give it a one-time enrollment token.
 
 Settings go in a `.env` file next to `compose.yaml`; `.env.example` lists them. Any DiVoid setting below can be set there, and a value in `.env` overrides the generated one. Changing a `VITE_*` value needs `docker compose up -d --build`.
 
