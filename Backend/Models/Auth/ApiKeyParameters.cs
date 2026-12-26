@@ -1,8 +1,11 @@
+using Backend.Formatters;
+
 namespace Backend.Models.Auth;
 
 /// <summary>
 /// parameters used to generate api key
 /// </summary>
+[AcceptedReadFields(typeof(ApiKeyDetails))]
 public class ApiKeyParameters {
 	
 	/// <summary>

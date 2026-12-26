@@ -95,6 +95,12 @@ public interface INodeService
     /// <param name="callerId">DiVoid user-id of the caller; used for per-node access check</param>
     /// <param name="isAdmin">true when the caller holds the admin permission</param>
     /// <param name="ct">cancellation token</param>
+    /// <exception cref="Pooshit.AspNetCore.Services.Errors.Exceptions.NotFoundException{Node}">
+    /// thrown when the node does not exist or is not writable by the caller (→ 404).
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// thrown when the content type is not a single media type in printable ASCII (→ 400).
+    /// </exception>
     Task UploadContent(long nodeId, string contentType, Stream data, long callerId, bool isAdmin, CancellationToken ct = default);
 
     /// <summary>
@@ -124,8 +130,8 @@ public interface INodeService
     /// thrown when the node does not exist, is not writable by the caller, or has no content (→ 404).
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// thrown when the content is not text, is not valid UTF-8, or the edits are empty, out of
-    /// bounds, or overlapping (→ 400).
+    /// thrown when the content is not text, is not valid UTF-8, its stored content type cannot be
+    /// served, or the edits are empty, out of bounds, or overlapping (→ 400).
     /// </exception>
     Task<NodeDetails> PatchContent(long nodeId, ContentEdit[] edits, long callerId, bool isAdmin, CancellationToken ct);
 

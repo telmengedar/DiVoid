@@ -7,6 +7,7 @@ using Backend.Query;
 using Backend.Services.Embeddings;
 using Backend.Services.Organizations;
 using Backend.Services.Transactions;
+using Microsoft.Net.Http.Headers;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Errors.Exceptions;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
@@ -118,6 +119,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     public async Task<NodeDetails> CreateNode(NodeDetails node, long callerId, bool isAdmin = false) {
         if (node.OrganizationIdSpecified)
             throw new ArgumentException("OrganizationId is inherited on create; administrators may reassign it with PATCH.");
+        if (node.Content != null)
+            throw new ArgumentException("Content is not stored by create; write it afterwards with POST /api/nodes/{id}/content.");
         long nodeId = await units.RunAsync(work => Insert(node, callerId, isAdmin, work), serializable: true);
         return await GetNodeById(nodeId, callerId, isAdmin: true);
     }
@@ -1198,6 +1201,9 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
     /// <inheritdoc />
     public async Task UploadContent(long nodeId, string contentType, Stream data, long callerId, bool isAdmin, CancellationToken ct = default) {
+        if (!IsServableContentType(contentType))
+            throw new ArgumentException("Content-Type must be a single media type in printable ASCII, such as 'text/markdown; charset=utf-8'");
+
         byte[] blob = await data.ToByteArray();
         await units.RunAsync(work => ReplaceContent(nodeId, contentType, blob, callerId, isAdmin, work, ct), serializable: true, ct);
     }
@@ -1223,6 +1229,9 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
         await work.RecordAsync(before, await Snapshot(work.Transaction, nodeId, includeContent: true));
     }
+
+    static bool IsServableContentType(string contentType) =>
+        MediaTypeHeaderValue.TryParse(contentType, out _) && contentType.All(c => c is '\t' or >= ' ' and <= '~');
 
     async Task RegenerateContentEmbedding(Transaction transaction, long nodeId, byte[] content, string contentType, CancellationToken ct)
     {
@@ -1260,6 +1269,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
                 throw new NotFoundException<Node>($"Node '{nodeId}' has no content");
 
             byte[] edited = ContentEditor.Apply(node.Content, node.ContentType, edits);
+            if (!IsServableContentType(node.ContentType))
+                throw new ArgumentException("The stored Content-Type cannot be served; upload the content again with a valid one");
 
             DateTime editedAt = DateTime.UtcNow;
             await database.Update<Node>()

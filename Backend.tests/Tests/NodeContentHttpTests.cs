@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using NUnit.Framework;
 using Pooshit.AspNetCore.Services.Errors;
 using Pooshit.Http;
+using Pooshit.Http.Paths;
 using Pooshit.Json;
 
 namespace Backend.tests.Tests;
@@ -118,5 +119,75 @@ public class NodeContentHttpTests
         byte[] returned = await getResp.Content.ReadAsByteArrayAsync();
         Assert.That(returned, Is.EqualTo(payload),
             "returned bytes must match what was uploaded");
+    }
+
+    async Task<HttpResponseMessage> UploadContentAsync(long nodeId, string? contentType, byte[] payload)
+    {
+        using HttpRequestMessage request = await http.CreateRequest(Rest.Path(TestSetup.BaseUrl, "api/nodes", nodeId, "content"), HttpMethod.Post, null);
+        request.Content = new ByteArrayContent(payload);
+        if (contentType != null)
+            request.Content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+        return await http.Send<HttpResponseMessage>(request, null);
+    }
+
+    [Test, Parallelizable]
+    public async Task UploadContent_UnservableContentType_AnswersBadParameterAndKeepsContent(
+        [Values(null, "garbage", "application/json,text/markdown; charset=utf-8", "text/plain, text/plain",
+            "text/plain; title=\"\u00fc\"", "text/plain; title=\"a\u0001b\"", "text/plain; title=\"c\u007fd\"",
+            "text/plain; title=\"e\\\u0001f\"", "text/plain garbage")] string? contentType)
+    {
+        long id = await CreateNodeAsync(name: "UnservableTypeNode");
+        byte[] stored = Encoding.UTF8.GetBytes("stored before");
+        using HttpResponseMessage seed = await UploadContentAsync(id, "text/plain", stored);
+        Assert.That((int) seed.StatusCode, Is.EqualTo(200));
+
+        using HttpResponseMessage response = await UploadContentAsync(id, contentType, Encoding.UTF8.GetBytes("refused"));
+
+        string wire = await response.Content.ReadAsStringAsync();
+        Assert.That((int) response.StatusCode, Is.EqualTo(400), wire);
+        ErrorResponse error = Json.Read<ErrorResponse>(wire);
+        using HttpResponseMessage read = await GetContentAsync(id);
+        byte[] returned = await read.Content.ReadAsByteArrayAsync();
+        Assert.Multiple(() => {
+            Assert.That(error.Code, Is.EqualTo("badparameter"));
+            Assert.That(error.Text, Is.EqualTo("Content-Type must be a single media type in printable ASCII, such as 'text/markdown; charset=utf-8'"));
+            Assert.That((int) read.StatusCode, Is.EqualTo(200));
+            Assert.That(returned, Is.EqualTo(stored));
+        });
+    }
+
+    [Test, Parallelizable]
+    public async Task UploadContent_ServableContentType_IsReadBackUnchanged(
+        [Values("text/markdown; charset=utf-8", "text/plain; title=\"a\tb ~\"", "text/plain; title=\"a,b\"")] string contentType)
+    {
+        long id = await CreateNodeAsync(name: "ServableTypeNode");
+
+        using HttpResponseMessage upload = await UploadContentAsync(id, contentType, Encoding.UTF8.GetBytes("body"));
+        using HttpResponseMessage read = await GetContentAsync(id);
+
+        Assert.Multiple(() => {
+            Assert.That((int) upload.StatusCode, Is.EqualTo(200));
+            Assert.That((int) read.StatusCode, Is.EqualTo(200));
+            Assert.That(read.Content.Headers.NonValidated["Content-Type"].ToString(), Is.EqualTo(contentType));
+        });
+    }
+
+    [Test, Parallelizable]
+    public async Task UploadContent_FormContentType_StoresSentBytes(
+        [Values("application/x-www-form-urlencoded", "multipart/form-data; boundary=cut")] string contentType,
+        [Values("# new body", "a=1&b=%20", "--cut\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--cut--\r\n")] string body)
+    {
+        long id = await CreateNodeAsync(name: "FormTypeNode");
+        byte[] payload = Encoding.UTF8.GetBytes(body);
+
+        using HttpResponseMessage upload = await UploadContentAsync(id, contentType, payload);
+        using HttpResponseMessage read = await GetContentAsync(id);
+
+        byte[] returned = await read.Content.ReadAsByteArrayAsync();
+        Assert.Multiple(() => {
+            Assert.That((int) upload.StatusCode, Is.EqualTo(200));
+            Assert.That((int) read.StatusCode, Is.EqualTo(200));
+            Assert.That(returned, Is.EqualTo(payload));
+        });
     }
 }

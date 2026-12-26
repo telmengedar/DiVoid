@@ -84,4 +84,19 @@ public class RequestBodyHttpTests {
     [Test, Parallelizable]
     public Task ReadRequestBodyAsync_EmptyBodyForValueParameter_AnswersBodyRequired() =>
         AssertBadParameter("POST api/nodes/1/links", "", "A request body is required");
+
+    static readonly string[] BoundObjectEndpoints = [
+        "POST api/nodes", "POST api/nodehooks", "DELETE api/nodehooks", "POST api/messages", "POST api/messages/1/replies",
+        "POST api/organizations", "POST api/apikeys", "POST api/users", "PUT api/onboarding"
+    ];
+
+    [Test, Parallelizable]
+    public Task ReadRequestBodyAsync_UnknownFieldInObjectBody_AnswersBadParameterNamingIt(
+        [ValueSource(nameof(BoundObjectEndpoints))] string endpoint) =>
+        AssertBadParameter(endpoint, "{\"nope\":null}", "Unknown fields in the request body: nope.");
+
+    [Test, Parallelizable]
+    public Task ReadRequestBodyAsync_UnknownFieldInArrayBody_AnswersBadParameterNamingIt(
+        [ValueSource(nameof(ArrayEndpoints))] string endpoint) =>
+        AssertBadParameter(endpoint, "[{\"nope\":1}]", "Unknown fields in the request body: [0].nope.");
 }
