@@ -27,6 +27,8 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { Search } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useNodeSemantic } from '@/features/nodes/useNodeSemantic';
+import { ObsoleteSwitch } from '@/components/common/ObsoleteSwitch';
+import { useStatusExclusion } from '@/lib/useStatusExclusion';
 import type { NodeDetails } from '@/types/divoid';
 
 const DEBOUNCE_MS = 250;
@@ -80,6 +82,7 @@ export function WorkspaceSearchBar({ onOpenPeek }: WorkspaceSearchBarProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   const mode = classifyInput(input);
+  const exclusion = useStatusExclusion();
 
   useEffect(() => {
     if (mode !== 'query') {
@@ -96,7 +99,10 @@ export function WorkspaceSearchBar({ onOpenPeek }: WorkspaceSearchBarProps) {
     };
   }, [input, mode]);
 
-  const { data: semanticPage } = useNodeSemantic(debouncedQuery, { count: 8 });
+  const { data: semanticPage } = useNodeSemantic(debouncedQuery, {
+    count: 8,
+    excludeStatus: exclusion.excludeStatus,
+  });
   const semanticRows: NodeDetails[] = semanticPage?.result ?? [];
 
   useEffect(() => {
@@ -186,6 +192,15 @@ export function WorkspaceSearchBar({ onOpenPeek }: WorkspaceSearchBarProps) {
             )}
           />
         </div>
+
+        {mode === 'query' && (
+          <ObsoleteSwitch
+            excludeStatus={exclusion.excludeStatus}
+            included={exclusion.included}
+            onIncludedChange={exclusion.setIncluded}
+            className="mt-1 w-52 rounded-md border border-border bg-background/90 px-2 py-1"
+          />
+        )}
 
         {dropdownOpen && semanticRows.length > 0 && (
           <ul

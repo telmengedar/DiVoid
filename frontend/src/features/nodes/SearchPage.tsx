@@ -22,6 +22,8 @@ import { useNodeListLinkedTo } from './useNodeListLinkedTo';
 import { useNodePath } from './useNodePath';
 import { CreateNodeDialog } from './CreateNodeDialog';
 import { NodeResultTable } from '@/components/common/NodeResultTable';
+import { ObsoleteSwitch } from '@/components/common/ObsoleteSwitch';
+import { useStatusExclusion } from '@/lib/useStatusExclusion';
 import { DivoidApiError } from '@/types/divoid';
 import { ROUTES } from '@/lib/constants';
 import { cn } from '@/lib/cn';
@@ -166,10 +168,13 @@ function SemanticPanel() {
   const [statusFilter, setStatusFilter] = useState('');
   const [refinementFilter, setRefinementFilter] = useState('');
   const [noRefinement, setNoRefinement] = useState(false);
+  const statuses = statusFilter ? statusFilter.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+  const exclusion = useStatusExclusion(statuses);
 
   const filter = {
     type: typeFilter ? typeFilter.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
-    status: statusFilter ? statusFilter.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+    status: statuses,
+    excludeStatus: exclusion.excludeStatus,
     refinement: !noRefinement && refinementFilter
       ? refinementFilter.split(',').map((s) => s.trim()).filter(Boolean)
       : undefined,
@@ -228,6 +233,13 @@ function SemanticPanel() {
         onStatusChange={setStatusFilter}
         onRefinementChange={setRefinementFilter}
         onNoRefinementChange={setNoRefinement}
+      />
+
+      <ObsoleteSwitch
+        excludeStatus={exclusion.excludeStatus}
+        included={exclusion.included}
+        overridden={exclusion.overridden}
+        onIncludedChange={exclusion.setIncluded}
       />
 
       {error && !(error instanceof DivoidApiError) && (
