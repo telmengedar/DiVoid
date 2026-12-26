@@ -1764,6 +1764,29 @@ public class NodeServiceTests
             () => svc.UploadContent(99999, "text/plain", new MemoryStream("x"u8.ToArray()), callerId: 0, isAdmin: true));
     }
 
+    [Test, Parallelizable]
+    public async Task PatchContent_StoredContentTypeUnservable_ThrowsAndKeepsContent()
+    {
+        using DatabaseFixture fixture = new();
+        NodeService svc = MakeService(fixture);
+        NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "doc", Name = "stored before" }, callerId: 0);
+        await svc.UploadContent(node.Id, "text/plain", new MemoryStream("hello"u8.ToArray()), callerId: 0, isAdmin: true);
+        await fixture.EntityManager.Update<Node>()
+                     .Set(n => n.ContentType == "text/plain, text/plain")
+                     .Where(n => n.Id == node.Id)
+                     .ExecuteAsync();
+
+        ArgumentException refusal = Assert.ThrowsAsync<ArgumentException>(
+            () => svc.PatchContent(node.Id, [new ContentEdit { Unit = ContentEditUnit.Char, Start = 0, Length = 1, Value = "J" }], callerId: 0, isAdmin: true, CancellationToken.None))!;
+
+        (string _, Stream data) = await svc.GetNodeData(node.Id, callerId: 0, isAdmin: true);
+        using StreamReader reader = new(data);
+        Assert.Multiple(() => {
+            Assert.That(refusal.Message, Is.EqualTo("The stored Content-Type cannot be served; upload the content again with a valid one"));
+            Assert.That(reader.ReadToEnd(), Is.EqualTo("hello"));
+        });
+    }
+
     // -----------------------------------------------------------------------
     // Timestamps — CreateNode sets Created and LastUpdate
     // -----------------------------------------------------------------------

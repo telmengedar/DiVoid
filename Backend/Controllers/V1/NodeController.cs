@@ -3,6 +3,7 @@ using Backend.Auth;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.Services.Nodes;
+using Backend.Services.ReplyChannels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Pooshit.AspNetCore.Services.Data;
@@ -184,6 +185,7 @@ namespace Backend.Controllers.V1
         /// <param name="ct">cancellation token bound to the HTTP request lifetime</param>
         [HttpPost("{nodeId:long}/content")]
         [Authorize(Policy = "write")]
+        [StreamingMultipart]
         public Task UploadContent(long nodeId, CancellationToken ct)
         {
             logger.LogInformation("Updating content of node '{nodeId}'", nodeId);
