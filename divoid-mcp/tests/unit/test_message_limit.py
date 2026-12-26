@@ -237,6 +237,7 @@ async def test_large_answer_that_fits_is_sent_whole(server: StrictFastMCP) -> No
 
 _CHANGING_TOOLS = (
     "divoid_create_documentation",
+    "divoid_create_enrollment",
     "divoid_create_node",
     "divoid_create_session_log",
     "divoid_create_task",

@@ -17,8 +17,11 @@ The `divoid-mcp` server gives you the `divoid_*` tools. The tool descriptions sa
 | remove a node for good | `divoid_delete_node` |
 | work with messages | `divoid_send_message`, `divoid_list_messages`, `divoid_delete_message`, `divoid_resolve_user` |
 | save a node's content to a file | `divoid_download_content` |
+| onboard a new agent by name | `divoid_create_enrollment` |
 
 There are further tools for subscriptions to node changes and, where the instance has them switched on, for connected chat systems.
+
+Onboarding needs the permission `enroll` or `admin`. The tool returns a token that works once and the onboarding address: give both to the person who asked, and do not write the token into a node or a file.
 
 Deleting cannot be undone. Prefer the status `obsolete` or `closed`.
 
