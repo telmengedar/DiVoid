@@ -119,6 +119,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     public async Task<NodeDetails> CreateNode(NodeDetails node, long callerId, bool isAdmin = false) {
         if (node.OrganizationIdSpecified)
             throw new ArgumentException("OrganizationId is inherited on create; administrators may reassign it with PATCH.");
+        if (node.Content != null)
+            throw new ArgumentException("Content is not stored by create; write it afterwards with POST /api/nodes/{id}/content.");
         long nodeId = await units.RunAsync(work => Insert(node, callerId, isAdmin, work), serializable: true);
         return await GetNodeById(nodeId, callerId, isAdmin: true);
     }

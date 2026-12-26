@@ -1,8 +1,11 @@
+using Backend.Formatters;
+
 namespace Backend.Models.Users;
 
 /// <summary>
 /// parameters used to create a new user
 /// </summary>
+[AcceptedReadFields(typeof(UserDetails))]
 public class UserParameters {
 
     /// <summary>

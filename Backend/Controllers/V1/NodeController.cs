@@ -57,6 +57,8 @@ namespace Backend.Controllers.V1
         {
             logger.LogInformation("Creating node '{name}'", node.Name);
             (long callerId, bool isAdmin) = ResolveCaller();
+            if (node.Content != null)
+                logger.LogWarning("event=request.fields.refused route={Route} callerId={CallerId} fields={Fields}", "POST /api/nodes", callerId, "content");
             return nodeService.CreateNode(node, callerId, isAdmin);
         }
 
