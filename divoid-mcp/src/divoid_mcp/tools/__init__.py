@@ -35,6 +35,7 @@ def register_tools(mcp_server: fastmcp.FastMCP) -> None:
     from .create_session_log import register as register_create_session_log
     from .create_node import register as register_create_node
     from .resolve_user import register as register_resolve_user
+    from .create_enrollment import register as register_create_enrollment
     from .send_message import register as register_send_message
     from .list_messages import register as register_list_messages
     from .list_nodes import register as register_list_nodes
@@ -69,6 +70,7 @@ def register_tools(mcp_server: fastmcp.FastMCP) -> None:
     register_create_session_log(mcp_server)
     register_create_node(mcp_server)
     register_resolve_user(mcp_server)
+    register_create_enrollment(mcp_server)
     register_send_message(mcp_server)
     register_list_messages(mcp_server)
     register_delete_message(mcp_server)

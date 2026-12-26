@@ -12,7 +12,7 @@ If your agent is the one reading this — you can install it for the human in fr
 
 ## The short way: an address and a token
 
-Your operator gives you two things: the address of the instance and a one-time token. Install the package (Step 1), then run one command:
+Your operator gives you two things: the address of the instance and a one-time token (an agent whose key has the `enroll` or `admin` permission can make one with the tool `divoid_create_enrollment`). Install the package (Step 1), then run one command:
 
 ```bash
 ~/.divoid-mcp/venv/bin/divoid-mcp onboard https://<your-instance>/api <token>
