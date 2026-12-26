@@ -9,8 +9,10 @@ using Backend.Modules;
 using Backend.Services.Auth;
 using Backend.Services.ChangeStreams;
 using Backend.Services.Embeddings;
+using Backend.Services.Guides;
 using Backend.Services.Layout;
 using Backend.Services.Nodes;
+using Backend.Services.Onboarding;
 using Backend.Services.Transactions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,7 +32,7 @@ public static class CliDispatcher {
     /// runs the CLI verb indicated by <paramref name="args"/>
     /// </summary>
     /// <param name="args">command-line arguments; first element is the verb</param>
-    /// <param name="modules">modules the distribution ships with; only backfill-embeddings registers their services</param>
+    /// <param name="modules">modules the distribution ships with; only backfill-embeddings and import-guides register their services</param>
     /// <returns>process exit code of the verb</returns>
     public static Task<int> RunAsync(string[] args, params IServerModule[] modules) {
         string verb = args[0];
@@ -43,8 +45,10 @@ public static class CliDispatcher {
                 return LayoutNodesAsync();
             case "ensure-key":
                 return EnsureKeyAsync(args[1..]);
+            case "import-guides":
+                return ImportGuidesAsync(args[1..], modules);
             default:
-                Console.Error.WriteLine($"Unknown verb '{verb}'. Supported verbs: create-admin, ensure-key, backfill-embeddings, layout-nodes");
+                Console.Error.WriteLine($"Unknown verb '{verb}'. Supported verbs: create-admin, ensure-key, backfill-embeddings, layout-nodes, import-guides");
                 return Task.FromResult(1);
         }
     }
@@ -68,27 +72,14 @@ public static class CliDispatcher {
             }
         }
 
-        return RunWithContainerAsync(
+        return RunJobAsync("backfill-embeddings",
             (services, configuration) => {
                 services.AddEmbedding(configuration);
                 foreach (IServerModule module in modules)
                     module.ConfigureServices(services, configuration);
                 services.AddTransient<EmbeddingBackfillService>();
             },
-            async provider => {
-                ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("CliDispatcher");
-
-                try {
-                    EmbeddingBackfillService backfill = provider.GetRequiredService<EmbeddingBackfillService>();
-                    await backfill.RunAsync(ids, longOnly);
-                    logger.LogInformation("event=cli.backfill-embeddings exitCode=0");
-                    return 0;
-                } catch (Exception ex) {
-                    Console.Error.WriteLine($"error: {ex.Message}");
-                    logger.LogError(ex, "event=cli.backfill-embeddings exitCode=1");
-                    return 1;
-                }
-            });
+            provider => provider.GetRequiredService<EmbeddingBackfillService>().RunAsync(ids, longOnly));
     }
 
     static bool TryParseIds(string value, out long[] ids) {
@@ -105,27 +96,55 @@ public static class CliDispatcher {
         return true;
     }
 
+    static Task<int> ImportGuidesAsync(string[] args, IServerModule[] modules) {
+        if (args.Length != 1) {
+            Console.Error.WriteLine("error: Usage: import-guides <directory>");
+            return Task.FromResult(1);
+        }
+
+        return RunJobAsync("import-guides",
+            (services, configuration) => {
+                services.AddEmbedding(configuration);
+                foreach (IServerModule module in modules)
+                    module.ConfigureServices(services, configuration);
+                services.AddTransient<INodeService, NodeService>();
+                services.AddTransient<IOnboardingService, OnboardingService>();
+                services.AddTransient<GuideImportService>();
+            },
+            provider => provider.GetRequiredService<GuideImportService>().RunAsync(args[0]));
+    }
+
     static Task<int> LayoutNodesAsync() {
-        return RunWithContainerAsync(
+        return RunJobAsync("layout-nodes",
             (services, _) => {
                 services.AddSingleton<IEmbeddingCapability>(new EmbeddingCapability(false));
                 services.AddTransient<INodeService, NodeService>();
                 services.AddTransient<LayoutNodesService>();
             },
-            async provider => {
-                LayoutNodesService layoutService = provider.GetRequiredService<LayoutNodesService>();
-                ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("CliDispatcher");
+            provider => provider.GetRequiredService<LayoutNodesService>().RunAsync());
+    }
 
-                try {
-                    await layoutService.RunAsync();
-                    logger.LogInformation("event=cli.layout-nodes exitCode=0");
-                    return 0;
-                } catch (Exception ex) {
-                    Console.Error.WriteLine($"error: {ex.Message}");
-                    logger.LogError(ex, "event=cli.layout-nodes exitCode=1");
-                    return 1;
-                }
-            });
+    /// <summary>
+    /// runs a verb which has no result of its own and turns its outcome into the exit code
+    /// </summary>
+    /// <param name="verb">name of the verb for the log</param>
+    /// <param name="register">adds the verb-specific registrations</param>
+    /// <param name="job">the verb's work</param>
+    /// <returns>exit code of the verb, 1 if the work failed</returns>
+    static Task<int> RunJobAsync(string verb, Action<IServiceCollection, IConfiguration> register, Func<IServiceProvider, Task> job) {
+        return RunWithContainerAsync(register, async provider => {
+            ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("CliDispatcher");
+
+            try {
+                await job(provider);
+                logger.LogInformation("event=cli.{Verb} exitCode=0", verb);
+                return 0;
+            } catch (Exception ex) {
+                Console.Error.WriteLine($"error: {ex.Message}");
+                logger.LogError(ex, "event=cli.{Verb} exitCode=1", verb);
+                return 1;
+            }
+        });
     }
 
 

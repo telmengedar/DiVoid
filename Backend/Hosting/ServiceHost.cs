@@ -14,7 +14,7 @@ public static class ServiceHost {
     /// runs the CLI when the first argument is a verb, otherwise hosts the web service with the given modules
     /// </summary>
     /// <param name="args">command line arguments</param>
-    /// <param name="modules">modules the distribution ships with; the CLI registers their services for the backfill-embeddings verb only</param>
+    /// <param name="modules">modules the distribution ships with; the CLI registers their services for the backfill-embeddings and import-guides verbs only</param>
     /// <returns>task which completes when the service stopped</returns>
     public static async Task RunAsync(string[] args, params IServerModule[] modules) {
         bool isCli = args.Length > 0 && !args[0].StartsWith("--");

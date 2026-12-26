@@ -70,6 +70,22 @@ services:
       db:
         condition: service_healthy
 
+  guides:
+    <<: *backend
+    entrypoint: ["sh", "-c"]
+    command:
+      - dotnet Backend.Host.dll import-guides guides || echo "guide import failed, the service starts without it; repeat with 'docker compose run --rm guides'"
+    environment: *backend-environment
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - divoid-data:/data
+      - secrets:/run/secrets:ro
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
   divoid:
     <<: *backend
     environment: *backend-environment
@@ -80,7 +96,7 @@ services:
       - divoid-data:/data
       - secrets:/run/secrets:ro
     depends_on:
-      bootstrap:
+      guides:
         condition: service_completed_successfully
     restart: unless-stopped
 
