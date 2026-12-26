@@ -1,6 +1,6 @@
 # Tasks
 
-A task is a node of type `task` that says what is to be done. It lives in the `Tasks` group of a project.
+A task is a node of type `task` that says what is to be done. It always lives in the `Tasks` group of a project, also a single small one. If no project fits or none exists, create one first.
 
 ## Projects and their groups
 

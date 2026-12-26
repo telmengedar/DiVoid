@@ -63,8 +63,8 @@ Until a new session loads the tools, use the helper `~/.divoid-mcp/dv` from `DiV
 - **Write the text with its own call**, then read the node back before you report it.
 - **A content write replaces the whole text**, also with an empty one.
 - **Give each call exactly one `Content-Type`.** A second one on a text makes the node unreadable.
-- A task: create it, write its text, link it to the project's `Tasks` group.
-- A project without groups: create it with `"type":"project"`, then `{"name":"Tasks","rootNodeId":<project id>}` and the same for `Docs`, and link both to it.
+- **Every task belongs to a project.** Create it, write its text, link it to the project's `Tasks` group. If no project fits or none exists, create one first.
+- A project and its groups: create it with `"type":"project"`, then `{"name":"Tasks","rootNodeId":<project id>}` and the same for `Docs`, and link both to it.
 - The search by meaning (`query`) needs an instance with embeddings. Otherwise list by `name` or `type`.
 
 ## Settings
