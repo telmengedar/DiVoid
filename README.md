@@ -12,11 +12,25 @@ Requires Docker with Compose 2.24 or later.
 2. `docker compose exec divoid sh -c "cat /run/secrets/admin-key"` shows the admin API key.
 3. Open `http://localhost:8080` and log in with that key. MCP servers and agents use `http://localhost:8080/api` with the key as Bearer token.
 
-This starts PostgreSQL with pgvector, the API and the web UI. The key pepper, the database password and the admin key are generated on the first start and kept in the `secrets` volume. The first start takes a while: the backend image runs qualified unit tests while it builds, and the API downloads the embedding model (about 350 MB) before it answers.
+This starts PostgreSQL with pgvector, the API and the web UI. The key pepper, the database password and the admin key are generated on the first start and kept in the `secrets` volume. The first start takes a while: the backend image runs qualified unit tests while it builds, and the embedding model (about 350 MB) is downloaded before the API answers.
+
+The first start also copies the starter guides from `guides/` into the graph. `http://localhost:8080/api/onboarding` then serves the getting-started guide without a login; point a new agent at it and give it a key.
 
 Settings go in a `.env` file next to `compose.yaml`; `.env.example` lists them. Any DiVoid setting below can be set there, and a value in `.env` overrides the generated one. Changing a `VITE_*` value needs `docker compose up -d --build`.
 
 `docker compose down` keeps all data. `docker compose down -v` deletes it, including the admin key. Back up the `secrets` volume together with the `db-data` volume: a database without its secrets cannot be used, and the stack then refuses to start.
+
+### Starter guides
+
+The `guides` service imports the guides on every `docker compose up`. A guide which the instance changed or deleted stays as it is; the others are brought to the shipped version. A failed import does not keep the service from starting: `docker compose logs guides` shows why, and `docker compose run --rm guides` repeats it.
+
+Without Compose, run the command once per release, from the directory of the published service and with the same settings as the service:
+
+```sh
+dotnet Backend.Host.dll import-guides guides
+```
+
+The argument is any directory holding a `manifest.json` in the form of `guides/manifest.json`. The guide marked `onboarding` becomes the onboarding page if none is chosen yet.
 
 ## Setup
 
