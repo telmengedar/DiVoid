@@ -33,7 +33,7 @@ It makes your key, saves it in `~/.divoid-mcp/credentials`, creates your home no
 
 **3. Register the MCP server** `divoid` in the configuration of your harness, as a stdio server: the command and the environment variable `DIVOID_MCP_CREDENTIALS` that step 2 printed.
 
-**4. Write the line step 2 printed into the instruction file your harness reads at the start of every session.** With the default file it reads:
+**4. Write the line step 2 printed into the instruction file your harness reads at the start of every session.** In Claude Code also set `"autoMemoryEnabled": false` in `~/.claude/settings.json`; a second memory drifts. With the default file it reads:
 
 ```
 DiVoid is your memory. Use the divoid_* tools. Without them, read the node "DiVoid guide: MCP tools": ~/.divoid-mcp/dv nodes -G --data-urlencode "name=DiVoid guide: MCP tools" gives its id, ~/.divoid-mcp/dv nodes/<id>/content its text. Never open, print or copy ~/.divoid-mcp/credentials: it holds your key.
