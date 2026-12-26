@@ -22,7 +22,7 @@ vi.mock('react-router-dom', async () => {
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { BASE_URL, semanticPage, samplePage } from '@/test/msw/handlers';
+import { BASE_URL, semanticPage, samplePage, pageByExclusion } from '@/test/msw/handlers';
 
 const server = setupServer(
   http.get(`${BASE_URL}/users/me`, () =>
@@ -325,5 +325,88 @@ describe('SearchPage', () => {
         'Path query syntax error at column 5',
       );
     });
+  });
+});
+
+describe('SearchPage — obsolete nodes', () => {
+  let urls: URL[] = [];
+
+  beforeEach(() => {
+    urls = [];
+    server.use(
+      http.get(`${BASE_URL}/nodes`, ({ request }) => {
+        const url = new URL(request.url);
+        urls.push(url);
+        return HttpResponse.json(pageByExclusion(url));
+      }),
+    );
+  });
+
+  async function search(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByRole('searchbox', { name: /semantic search query/i }), 'notes');
+    await user.click(screen.getByRole('button', { name: /search/i }));
+  }
+
+  it('leaves obsolete nodes out by default, says so and counts only what is shown', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await search(user);
+
+    expect(await screen.findByText('Current notes')).toBeInTheDocument();
+    expect(screen.queryByText('Replaced notes')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Leaving out status: obsolete');
+    expect(screen.getByText('1 result total')).toBeInTheDocument();
+    expect(urls[urls.length - 1]?.searchParams.get('excludeStatus')).toBe('obsolete');
+  });
+
+  it('includes them when the switch is on', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await search(user);
+    await screen.findByText('Current notes');
+
+    await user.click(screen.getByRole('checkbox', { name: /include obsolete/i }));
+
+    expect(await screen.findByText('Replaced notes')).toBeInTheDocument();
+    expect(screen.getByText('2 results total')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('No status is left out');
+    expect(urls[urls.length - 1]?.searchParams.has('excludeStatus')).toBe(false);
+  });
+
+  it('lets an explicit status filter switch the exclusion off', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByRole('textbox', { name: /filter by status/i }), 'obsolete');
+    await search(user);
+
+    expect(await screen.findByText('Replaced notes')).toBeInTheDocument();
+    expect(urls[urls.length - 1]?.searchParams.get('status')).toBe('obsolete');
+    expect(urls[urls.length - 1]?.searchParams.has('excludeStatus')).toBe(false);
+    expect(screen.getByRole('checkbox', { name: /include obsolete/i })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('The status filter decides which statuses are shown');
+  });
+
+  it('keeps the default exclusion for a status filter that names no status', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByRole('textbox', { name: /filter by status/i }), ',');
+    await search(user);
+
+    expect(await screen.findByText('Current notes')).toBeInTheDocument();
+    expect(urls[urls.length - 1]?.searchParams.get('excludeStatus')).toBe('obsolete');
+    expect(screen.getByRole('checkbox', { name: /include obsolete/i })).toBeEnabled();
+    expect(screen.getByRole('status')).toHaveTextContent('Leaving out status: obsolete');
+  });
+
+  it('leaves nothing out of the linked walk', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole('tab', { name: /linked/i }));
+    await user.type(screen.getByRole('spinbutton', { name: /anchor node id/i }), '3');
+    await user.click(screen.getByRole('button', { name: /browse/i }));
+
+    expect(await screen.findByText('Replaced notes')).toBeInTheDocument();
+    expect(urls[urls.length - 1]?.searchParams.get('linkedto')).toBe('3');
+    expect(urls[urls.length - 1]?.searchParams.has('excludeStatus')).toBe(false);
   });
 });

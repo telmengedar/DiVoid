@@ -45,6 +45,7 @@ public class MessageChangeFeedTests {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres: true);
         await fixture.Host.Services.GetRequiredService<MessageService>().Create(fixture.OwnerId,
             new MessageDetails { RecipientId = fixture.OwnerId, Subject = "before listen", Body = "durable" });
+        await fixture.SettleAsync();
         await using NodeChangeFeedConnection stream = await Open(fixture);
         Assert.That(await Count(fixture), Is.EqualTo(1));
         Task<string> pending = stream.Frame();
