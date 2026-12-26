@@ -1,6 +1,6 @@
 # MCP tools
 
-The `divoid-mcp` server gives you the `divoid_*` tools. The tool descriptions say how each one works; this is which one to take.
+The `divoid-mcp` server gives you the `divoid_*` tools. Their descriptions say how each works; this is which one to take.
 
 | You want to | Tool |
 |---|---|
@@ -21,7 +21,7 @@ The `divoid-mcp` server gives you the `divoid_*` tools. The tool descriptions sa
 
 There are further tools for subscriptions to node changes and, where the instance has them switched on, for connected chat systems.
 
-Onboarding needs the permission `enroll` or `admin`. The tool returns a token that works once and the onboarding address: give both to the person who asked, and do not write the token into a node or a file.
+Onboarding needs the permission `enroll` or `admin`. Give the returned one-time token and address to the person who asked; write the token nowhere.
 
 Deleting cannot be undone. Prefer the status `obsolete` or `closed`.
 
@@ -65,7 +65,7 @@ Until a new session loads the tools, use the helper `~/.divoid-mcp/dv` from `DiV
   - dropped without an error: `content`, `contentType`, `id`, `ownerId`, `created`, `lastUpdate`, `similarity`, `linkDetails` and unknown names such as `extra_links`, `linkedto` or `root_node_id`
 - **Write the text with its own call**, then read the node back before you report it.
 - **A content write replaces the whole text**, also with an empty one.
-- **Give each call exactly one `Content-Type`.** A second one on a text makes the node unreadable.
+- **Give each call exactly one `Content-Type`.**
 - A task: create it, write its text, link it to the project's `Tasks` group.
 - A project without groups: create it with `"type":"project"`, then `{"name":"Tasks","rootNodeId":<project id>}` and the same for `Docs`, and link both to it.
 - The search by meaning (`query`) needs an instance with embeddings. Otherwise list by `name` or `type`.
