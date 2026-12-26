@@ -322,6 +322,27 @@ def _quote(arguments: list[str]) -> str:
     return subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
 
 
+def _memory_line(target: Path) -> str:
+    """The line a later session reads: it has to work without the MCP tools and keep the key
+    out of that session. For the default file it is the text of the getting-started guide."""
+    own = target == Path.home() / ".divoid-mcp" / "credentials"
+    fallback = ""
+    if os.name != "nt":
+        dv = "~/.divoid-mcp/dv"
+        if not own:
+            dv = f"{ENV_CREDENTIALS}={_quote([str(target)])} {dv}"
+        fallback = (
+            ' Without them, read the node "DiVoid guide: MCP tools": '
+            f'{dv} nodes -G --data-urlencode "name=DiVoid guide: MCP tools" gives its id, '
+            f"{dv} nodes/<id>/content its text."
+        )
+    shown = "~/.divoid-mcp/credentials" if own else target
+    return (
+        f"DiVoid is your memory. Use the divoid_* tools.{fallback} Never open, print or copy "
+        f"{shown}: it holds your key."
+    )
+
+
 def _report(me: dict[str, Any], home_node: int | None, target: Path, token_used: bool) -> bool:
     """Prints the result. Returns False if the console cannot show the paths, which are then
     left out, so the run has to be repeated to see them."""
@@ -349,17 +370,21 @@ def _report(me: dict[str, Any], home_node: int | None, target: Path, token_used:
         return False
     print(f"Credentials file: {target} (never open or print it)")
     print()
-    print("Register the MCP server in your harness, then restart the harness.")
-    print(f"  Claude Code: {registration}")
-    print(f"  Other harnesses: command {_quote(command)}, environment {setting}")
+    print("Now do these three things.")
+    print('1. Register the MCP server "divoid" in the configuration of your harness (stdio):')
+    print(f"     command: {_quote(command)}")
+    print(f"     environment: {setting}")
+    print(f"   In Claude Code: {registration}")
     print(
-        "  Remove an existing divoid entry first (claude mcp remove divoid -s user). The "
-        f"new entry must not set {ENV_URL} or {ENV_API_KEY}: they win over the file."
+        f"   Remove an existing divoid entry first. Do not set {ENV_URL} or {ENV_API_KEY} in "
+        "it: they win over the file."
     )
-    print()
+    print("2. Write this into the instruction file your harness reads at every session start:")
+    print(f"     {_memory_line(target)}")
     print(
-        'Then read the node "DiVoid guide: Getting started" and look into your inbox '
-        "(divoid_list_messages).",
+        "3. The divoid_* tools appear only in a new session. Do not wait for them: go on now "
+        'over HTTP, as step 5 of "DiVoid guide: Getting started" shows, and look into your '
+        "inbox.",
         flush=True,
     )
     return True

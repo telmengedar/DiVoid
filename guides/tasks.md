@@ -20,6 +20,8 @@ divoid_create_node(name="Docs", extra_links=[<project id>], root_node_id=<projec
 
 The groups have no type and no content. Each project has exactly one group of each name; a second one makes the tools refuse. If an instance uses other names, the MCP settings `DIVOID_MCP_TASKS_GROUP` and `DIVOID_MCP_DOCS_GROUP` name them.
 
+These are tool calls. Without the tools, do not send their arguments as JSON to the API: its fields differ, and it drops `content`, `extra_links` and `root_node_id` while still answering 200. Use the calls under "Without the tools" in `DiVoid guide: MCP tools`.
+
 ## Life of a task
 
 | Status | Meaning |
