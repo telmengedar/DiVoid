@@ -56,6 +56,17 @@ export const semanticPage: Page<NodeDetails> = {
   total: 2,
 };
 
+/** Answers a semantic search like the backend: one current and one obsolete node, filtered by `excludeStatus`. */
+export function pageByExclusion(url: URL): Page<NodeDetails> {
+  const all: NodeDetails[] = [
+    { id: 20, type: 'documentation', name: 'Current notes', status: null, similarity: 0.9 },
+    { id: 21, type: 'documentation', name: 'Replaced notes', status: 'obsolete', similarity: 0.8 },
+  ];
+  const excluded = url.searchParams.get('excludeStatus')?.split(',') ?? [];
+  const result = all.filter((n) => n.status === null || !excluded.includes(n.status));
+  return { result, total: result.length };
+}
+
 /** Fixture: positioned nodes for workspace viewport queries (includes inline links). */
 export const viewportPage: Page<PositionedNodeDetails> = {
   result: [
