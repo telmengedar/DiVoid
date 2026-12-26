@@ -22,7 +22,7 @@ import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { BASE_URL } from '@/test/msw/handlers';
+import { BASE_URL, pageByExclusion } from '@/test/msw/handlers';
 import type { Page, NodeDetails } from '@/types/divoid';
 
 vi.mock('@/features/auth/AppSession', () => ({
@@ -644,5 +644,40 @@ describe('Test 10 — StatusBadge renders with theme-aware classes', () => {
     const badge = screen.getByText('open');
     // Dark-mode class IS present in production — if we were to remove it, this would fail.
     expect(badge).toHaveClass('dark:bg-emerald-900/30');
+  });
+});
+
+describe('WikiSideNav — obsolete nodes', () => {
+  it('leaves them out of the search by default, includes them on demand, never filters neighbours', async () => {
+    const urls: URL[] = [];
+    server.use(
+      http.get(`${BASE_URL}/nodes`, ({ request }) => {
+        const url = new URL(request.url);
+        urls.push(url);
+        return HttpResponse.json(url.searchParams.get('query') ? pageByExclusion(url) : neighbourFixtures);
+      }),
+    );
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={makeQC()}>
+          <WikiSideNavComponent nodeId={3} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Task Alpha')).toBeInTheDocument();
+    expect(urls[urls.length - 1]?.searchParams.has('excludeStatus')).toBe(false);
+    expect(screen.queryByRole('checkbox', { name: /include obsolete/i })).not.toBeInTheDocument();
+
+    await user.type(screen.getByRole('searchbox', { name: /search nodes/i }), 'notes');
+
+    expect(await screen.findByText('Current notes')).toBeInTheDocument();
+    expect(screen.queryByText('Replaced notes')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Leaving out status: obsolete');
+
+    await user.click(screen.getByRole('checkbox', { name: /include obsolete/i }));
+
+    expect(await screen.findByText('Replaced notes')).toBeInTheDocument();
   });
 });

@@ -64,7 +64,6 @@ public class Startup
     /// <param name="options">options to modify</param>
     void ConfigureMvc(MvcOptions options)
     {
-        options.InputFormatters.Insert(0, new JsonInputFormatter { RequireBody = true });
         options.OutputFormatters.Insert(0, new JsonOutputFormatter());
         options.OutputFormatters.Insert(0, new JsonStreamOutputFormatter());
     }
@@ -102,6 +101,8 @@ public class Startup
         });
 
         services.ConfigureMvc(ConfigureMvc);
+        services.AddOptions<MvcOptions>().Configure<ILogger<StrictJsonInputFormatter>>((options, logger) =>
+            options.InputFormatters.Insert(0, new StrictJsonInputFormatter(logger) { RequireBody = true }));
         services.AddControllers(o =>
         {
             o.ModelBinderProviders.Insert(0, new ArrayParameterBinderProvider());

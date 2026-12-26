@@ -88,6 +88,24 @@ public class TeamsRequestBodyTests {
         await Error(response, HttpStatusCode.BadRequest, "badparameter");
     }
 
+    /// <summary>A misspelled field inside a reply is refused with its path and reaches no Connector.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task ReadRequestBodyAsync_UnknownNestedFieldInReply_RefusesWithItsPath() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        long id = await Receive(fixture);
+
+        HttpResponseMessage response = await Post(fixture, Rest.Path("api/messages", id, "reply"),
+            "{\"body\":\"b\",\"mentions\":[{\"id\":\"a\",\"name\":\"A\",\"aadObjectId\":\"o\",\"text\":\"A\",\"extra\":1}]}"u8.ToArray(),
+            fixture.UserToken(database.RecipientId));
+
+        string wire = await response.Content.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), wire);
+        Assert.That(Json.Read<Dictionary<string, object>>(wire)["text"], Is.EqualTo("Unknown fields in the request body: mentions[0].extra."));
+        Assert.That(fixture.Host.Connector.Methods, Is.Empty);
+    }
+
     /// <summary>Every way the send body fails to deserialize answers invalid-body.</summary>
     /// <param name="body">The raw request body.</param>
     /// <returns>The asynchronous check.</returns>

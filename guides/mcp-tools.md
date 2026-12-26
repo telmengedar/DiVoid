@@ -62,7 +62,8 @@ Until a new session loads the tools, use the helper `~/.divoid-mcp/dv` from `DiV
   - stored: `type`, `name`, `status`, `severity`, `refinement`, `rootNodeId`, `substance`, `skipEmbedding`, `x`, `y`, `access`
   - `"links":[<id>,...]` links the new node to these; an unknown id answers 404 and nothing is created
   - `organizationId` answers 400
-  - dropped without an error: `content`, `contentType`, `id`, `ownerId`, `created`, `lastUpdate`, `similarity`, `linkDetails` and unknown names such as `extra_links`, `linkedto` or `root_node_id`
+  - ignored: `contentType`, `id`, `ownerId`, `created`, `lastUpdate`, `similarity`, `linkDetails`
+  - `content` and unknown names such as `extra_links` answer 400 and nothing is created
 - **Write the text with its own call**, then read the node back before you report it.
 - **A content write replaces the whole text**, also with an empty one.
 - **Give each call exactly one `Content-Type`.**

@@ -8,6 +8,7 @@ interface ImportMetaEnv {
   readonly VITE_OIDC_REDIRECT_URI: string;
   readonly VITE_OIDC_POST_LOGOUT_REDIRECT_URI: string;
   readonly VITE_TASKS_GROUP_NAME?: string;
+  readonly VITE_EXCLUDED_STATUSES?: string;
 }
 
 interface ImportMeta {

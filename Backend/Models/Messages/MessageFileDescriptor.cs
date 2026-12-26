@@ -1,6 +1,9 @@
+using Backend.Formatters;
+
 namespace Backend.Models.Messages;
 
 /// <summary>The immutable exact staged-file identity.</summary>
+[AcceptedReadFields("stage", "expiresAt", "consentCardActivityId", "uploadConfirmed", "finalActivityId", "errorStage", "errorCode")]
 public class MessageFileDescriptor {
     /// <summary>The requested basename.</summary>
     public string Name { get; set; }
