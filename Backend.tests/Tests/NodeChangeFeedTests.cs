@@ -595,6 +595,7 @@ public class NodeChangeFeedTests {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
         long member = await fixture.MemberAsync();
         await fixture.Nodes.RegisterHook(new NodeHook { NodeId = member, UserId = fixture.OwnerId, Tag = "rollback" }, fixture.OwnerId, false);
+        await fixture.SettleAsync();
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
         if (postgres) {
             await fixture.Database.DBClient.NonQueryAsync("CREATE FUNCTION reject_feed_hint() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic hint failure'; END $$");
@@ -616,6 +617,7 @@ public class NodeChangeFeedTests {
     public async Task NodeChanges_SerializationRetry_PublishConfirmedCommitOnly(bool atCommit, int failures) {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(true);
         long member = await fixture.MemberAsync();
+        await fixture.SettleAsync();
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
         await fixture.Database.DBClient.NonQueryAsync("CREATE SEQUENCE feed_attempts");
         await fixture.Database.DBClient.NonQueryAsync("CREATE FUNCTION abort_feed_attempt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF nextval('feed_attempts') <= " + failures + " THEN RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'synthetic serialization abort'; END IF; RETURN NEW; END $$");
