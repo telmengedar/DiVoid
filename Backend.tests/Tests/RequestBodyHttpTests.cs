@@ -19,19 +19,20 @@ namespace Backend.tests.Tests;
 /// <summary>Qualifies how every JSON body endpoint of the core answers a body it cannot use.</summary>
 [TestFixture, Parallelizable]
 public class RequestBodyHttpTests {
-    static readonly string[] BoundObjectEndpoints = [
-        "POST api/nodes", "POST api/nodehooks", "DELETE api/nodehooks", "POST api/messages", "POST api/messages/1/replies",
-        "POST api/organizations", "POST api/apikeys", "POST api/users", "PUT api/onboarding"
+    static readonly string[] ObjectEndpoints = [
+        "POST api/nodes", "POST api/nodes/1/links", "POST api/nodehooks", "DELETE api/nodehooks", "POST api/messages",
+        "POST api/messages/1/replies", "POST api/organizations", "POST api/apikeys", "POST api/users"
     ];
-
-    static readonly string[] ObjectEndpoints = [.. BoundObjectEndpoints, "POST api/nodes/1/links"];
 
     static readonly string[] ArrayEndpoints = [
         "PATCH api/nodes/1", "PATCH api/nodes/1/content", "PATCH api/nodes/1/links/2", "PATCH api/organizations/1",
         "PATCH api/apikeys/1", "PATCH api/users/me", "PATCH api/users/1"
     ];
 
-    static readonly string[] ReferenceBodyEndpoints = [.. BoundObjectEndpoints, .. ArrayEndpoints];
+    static readonly string[] ReferenceBodyEndpoints = [
+        "POST api/nodes", "POST api/nodehooks", "DELETE api/nodehooks", "POST api/messages", "POST api/messages/1/replies",
+        "POST api/organizations", "POST api/apikeys", "POST api/users", .. ArrayEndpoints
+    ];
 
     static async Task AssertBadParameter(string endpoint, string body, string text) {
         await using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory(configuration: new Dictionary<string, string?> {
@@ -81,6 +82,11 @@ public class RequestBodyHttpTests {
     [Test, Parallelizable]
     public Task ReadRequestBodyAsync_EmptyBodyForValueParameter_AnswersBodyRequired() =>
         AssertBadParameter("POST api/nodes/1/links", "", "A request body is required");
+
+    static readonly string[] BoundObjectEndpoints = [
+        "POST api/nodes", "POST api/nodehooks", "DELETE api/nodehooks", "POST api/messages", "POST api/messages/1/replies",
+        "POST api/organizations", "POST api/apikeys", "POST api/users", "PUT api/onboarding"
+    ];
 
     [Test, Parallelizable]
     public Task ReadRequestBodyAsync_UnknownFieldInObjectBody_AnswersBadParameterNamingIt(
