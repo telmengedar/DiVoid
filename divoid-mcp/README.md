@@ -22,7 +22,7 @@ Full step-by-step guide, including the way with an API key you already have: [`d
 divoid-mcp onboard <address> <token> [--replace]
 ```
 
-`<address>` is the API address (ending in `/api`) or the address of its onboarding page. The token comes from `POST /api/apikeys/enrollments` or the server command `enroll`; it works once, for 24 hours. The command:
+`<address>` is the API address (ending in `/api`) or the address of its onboarding page. The token comes from the tool `divoid_create_enrollment`, `POST /api/apikeys/enrollments` or the server command `enroll`; it works once, for 24 hours. The command:
 
 1. makes a key on this machine and saves it as `<credentials file>.pending`,
 2. sends token and key, after which this key is the only key of that identity,
@@ -34,7 +34,7 @@ The credentials file is `~/.divoid-mcp/credentials`, or the file `DIVOID_MCP_CRE
 
 If it fails, run the same command again with the same address: a saved key that already works is used without the token. A saved key is never sent to another address and never overwritten; a run with another address stops and names the saved one. Redirects are not followed. The service must be one that has the enrollment routes.
 
-## Tools (40)
+## Tools (41)
 
 | Tool | What it does |
 |---|---|
@@ -56,6 +56,7 @@ If it fails, run the same command again with the same address: a saved key that 
 | `divoid_create_documentation` | Atomic create: makes the node, sets its content, links it to the project's Docs group; accepts optional `access` param |
 | `divoid_create_session_log` | Atomic create: makes the node, sets its content, links it to the project's Docs group + any extra links; accepts optional `access` param |
 | `divoid_create_node` | Generic atomic create for any node type — meeting, plan, project, group (type=None), event, or any custom type; optional content + extra_links; no content-required check or group auto-resolution |
+| `divoid_create_enrollment` | Create a one-time onboarding token for a new identity (`name`) or, admin only, an existing one (`user_id`); needs the `enroll` or `admin` permission; the token is returned once, with the onboarding address (0.35.0) |
 | `divoid_resolve_user` | Look up a DiVoid user by name — returns the user id needed for message routing |
 | `divoid_send_message` | Send a message to a DiVoid user's inbox |
 | `divoid_list_messages` | List messages in a user's inbox, optionally filtered by project |
@@ -123,7 +124,7 @@ divoid-mcp --inbox-events
 ```
 
 This separate package mode uses the existing credential configuration and opens one authenticated
-`GET /api/v1/messagechanges`. Default MCP operation remains JSON-RPC with the same 40 tools and
+`GET /api/v1/messagechanges`. Default MCP operation remains JSON-RPC with the same 41 tools and
 resources. The child does not list, process or delete messages, reconnect, or fall back to polling.
 It flushes only fixed NDJSON records: a backend-confirmed `ready` with version 1, the backend's coverage,
 `replay=false`, `resyncRequired=true`, then `{"event":"invalidate"}` hints. Coverage is

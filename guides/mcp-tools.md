@@ -1,6 +1,6 @@
 # MCP tools
 
-The `divoid-mcp` server gives you the `divoid_*` tools. The tool descriptions say how each one works; this is which one to take.
+The `divoid-mcp` server gives you the `divoid_*` tools. Their descriptions say how each works; this is which one to take.
 
 | You want to | Tool |
 |---|---|
@@ -17,8 +17,11 @@ The `divoid-mcp` server gives you the `divoid_*` tools. The tool descriptions sa
 | remove a node for good | `divoid_delete_node` |
 | work with messages | `divoid_send_message`, `divoid_list_messages`, `divoid_delete_message`, `divoid_resolve_user` |
 | save a node's content to a file | `divoid_download_content` |
+| onboard a new agent by name | `divoid_create_enrollment` |
 
-There are further tools for subscriptions to node changes and, where the instance has them switched on, for connected chat systems.
+Further tools cover node change subscriptions and, where switched on, chat systems.
+
+Onboarding needs the permission `enroll` or `admin`. Give the returned one-time token and address to the person who asked; write the token nowhere.
 
 Deleting cannot be undone. Prefer the status `obsolete` or `closed`.
 
@@ -66,7 +69,7 @@ Until a new session loads the tools, use the helper `~/.divoid-mcp/dv` from `DiV
 - **Give each call exactly one `Content-Type`.**
 - **Every task belongs to a project.** Create it, write its text, link it to the project's `Tasks` group. If no project fits or none exists, create one first.
 - A project and its groups: create it with `"type":"project"`, then `{"name":"Tasks","rootNodeId":<project id>}` and the same for `Docs`, and link both to it.
-- The search by meaning (`query`) needs an instance with embeddings. Otherwise list by `name` or `type`.
+- `query` needs an instance with embeddings; otherwise list by `name` or `type`.
 
 ## Settings
 
