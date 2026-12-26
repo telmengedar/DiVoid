@@ -44,7 +44,7 @@ It starts as `open`. A body is required unless the status is `new`. Write what i
 1. Find open work: `divoid_list(path="[id:<project id>]/[name:Tasks]/[type:task,status:open|in-progress]")`.
 2. Read the task and what it links to (`divoid_get_content`, `divoid_get_links`).
 3. Set `divoid_set_status(id, "in-progress")` before you start, so that nobody does it twice.
-4. Record findings and decisions on the task as you go.
+4. Record findings and decisions on the task as you go. Stopping before it is done? It stays `in-progress`; write what is missing.
 5. When done, add the outcome to the body (what was done, where to see it), then `divoid_set_status(id, "closed")`.
 
 Found something else that needs doing? Create a task for it and link it to where you found it.

@@ -338,8 +338,8 @@ def _memory_line(target: Path) -> str:
         )
     shown = "~/.divoid-mcp/credentials" if own else target
     return (
-        f"DiVoid is your memory. Use the divoid_* tools.{fallback} Never open, print or copy "
-        f"{shown}: it holds your key."
+        f"DiVoid is your memory. Use the divoid_* tools. Keep a started task in-progress until it is done."
+        f"{fallback} Never open, print or copy {shown}: it holds your key."
     )
 
 
