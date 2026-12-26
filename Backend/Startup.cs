@@ -222,6 +222,7 @@ public class Startup
                 options.AddPolicy("admin", p => p.AddRequirements(new PermissionRequirement("admin")));
                 options.AddPolicy("write",  p => p.AddRequirements(new PermissionRequirement("write")));
                 options.AddPolicy("read",   p => p.AddRequirements(new PermissionRequirement("read")));
+                options.AddPolicy("enroll", p => p.AddRequirements(new PermissionRequirement("enroll")));
 
                 // Fallback: require authentication on every endpoint without explicit [AllowAnonymous].
                 options.FallbackPolicy = new AuthorizationPolicyBuilder()
@@ -233,6 +234,7 @@ public class Startup
                 options.AddPolicy("admin", p => p.RequireAssertion(_ => true));
                 options.AddPolicy("write",  p => p.RequireAssertion(_ => true));
                 options.AddPolicy("read",   p => p.RequireAssertion(_ => true));
+                options.AddPolicy("enroll", p => p.RequireAssertion(_ => true));
                 // No fallback - all endpoints open when auth is disabled
             });
         }

@@ -21,7 +21,8 @@ namespace Backend.tests.Tests;
 public class RequestBodyHttpTests {
     static readonly string[] ObjectEndpoints = [
         "POST api/nodes", "POST api/nodes/1/links", "POST api/nodehooks", "DELETE api/nodehooks", "POST api/messages",
-        "POST api/messages/1/replies", "POST api/organizations", "POST api/apikeys", "POST api/users"
+        "POST api/messages/1/replies", "POST api/organizations", "POST api/apikeys", "POST api/users",
+        "POST api/apikeys/enrollments", "POST api/apikeys/enrollments/redemptions"
     ];
 
     static readonly string[] ArrayEndpoints = [
@@ -31,7 +32,8 @@ public class RequestBodyHttpTests {
 
     static readonly string[] ReferenceBodyEndpoints = [
         "POST api/nodes", "POST api/nodehooks", "DELETE api/nodehooks", "POST api/messages", "POST api/messages/1/replies",
-        "POST api/organizations", "POST api/apikeys", "POST api/users", .. ArrayEndpoints
+        "POST api/organizations", "POST api/apikeys", "POST api/users",
+        "POST api/apikeys/enrollments", "POST api/apikeys/enrollments/redemptions", .. ArrayEndpoints
     ];
 
     static async Task AssertBadParameter(string endpoint, string body, string text) {

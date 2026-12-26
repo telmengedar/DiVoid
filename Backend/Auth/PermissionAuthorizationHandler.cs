@@ -5,7 +5,7 @@ namespace Backend.Auth;
 
 /// <summary>
 /// authorization handler that resolves the permission implication chain:
-/// admin ⇒ write ⇒ read
+/// admin ⇒ write ⇒ read and admin ⇒ enroll
 /// </summary>
 public class PermissionAuthorizationHandler : AuthorizationHandler<PermissionRequirement> {
     protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, PermissionRequirement requirement) {
@@ -20,6 +20,7 @@ public class PermissionAuthorizationHandler : AuthorizationHandler<PermissionReq
             "read"  => HasPermission(context, "read")  || HasPermission(context, "write") || HasPermission(context, "admin"),
             "write" => HasPermission(context, "write") || HasPermission(context, "admin"),
             "admin" => HasPermission(context, "admin"),
+            "enroll" => HasPermission(context, "enroll") || HasPermission(context, "admin"),
             _       => HasPermission(context, required)
         };
     }

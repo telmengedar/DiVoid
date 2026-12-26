@@ -46,6 +46,11 @@ public class ApiKeyDetails {
     public DateTime? ExpiresAt { get; set; }
 
     /// <summary>
+    /// time until which the row is a waiting enrollment that can be redeemed — null for a normal key
+    /// </summary>
+    public DateTime? EnrollmentExpiresAt { get; set; }
+
+    /// <summary>
     /// full key string returned exactly once on creation; null on all subsequent reads
     /// </summary>
     public string PlaintextKey { get; set; }

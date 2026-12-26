@@ -1,10 +1,10 @@
 using Backend.Services.NodeChanges;
 using System;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Backend.Extensions.Startup;
 using Backend.Models.Auth;
+using Backend.Models.Users;
 using Backend.Modules;
 using Backend.Services.Auth;
 using Backend.Services.ChangeStreams;
@@ -17,6 +17,7 @@ using Backend.Services.Transactions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Pooshit.AspNetCore.Services.Errors.Exceptions;
 using Pooshit.Json;
 
 namespace Backend.Cli;
@@ -25,8 +26,9 @@ namespace Backend.Cli;
 /// dispatches CLI verbs invoked when the binary is launched with arguments
 /// </summary>
 public static class CliDispatcher {
+    const string MissingPepper = "missing_pepper: DIVOID_KEY_PEPPER is unset or shorter than 32 bytes";
     const string EnsureKeyUsage = "Usage: ensure-key --name <name> --permissions <p,p,...> --key-file <path> [--email <email>] [--generate-if-missing]";
-    static readonly Regex KeyFileFormat = new(@"\A[A-Z0-9]{12}\.[A-Z0-9]{24}\n?\z");
+    const string EnrollUsage = "Usage: enroll (--name <new name> | --user-id <id of existing user>) [--permissions <p,p,...>]";
 
     /// <summary>
     /// runs the CLI verb indicated by <paramref name="args"/>
@@ -45,10 +47,12 @@ public static class CliDispatcher {
                 return LayoutNodesAsync();
             case "ensure-key":
                 return EnsureKeyAsync(args[1..]);
+            case "enroll":
+                return EnrollAsync(args[1..]);
             case "import-guides":
                 return ImportGuidesAsync(args[1..], modules);
             default:
-                Console.Error.WriteLine($"Unknown verb '{verb}'. Supported verbs: create-admin, ensure-key, backfill-embeddings, layout-nodes, import-guides");
+                Console.Error.WriteLine($"Unknown verb '{verb}'. Supported verbs: create-admin, ensure-key, enroll, backfill-embeddings, layout-nodes, import-guides");
                 return Task.FromResult(1);
         }
     }
@@ -236,14 +240,7 @@ public static class CliDispatcher {
         }
 
         return RunWithContainerAsync(
-            (services, configuration) => {
-                services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
-                    .AddConfiguration(configuration)
-                    .AddInMemoryCollection([new("Auth:Enabled", "true")])
-                    .Build());
-                services.AddTransient<IKeyGenerator, KeyGenerator>();
-                services.AddTransient<IApiKeyService, ApiKeyService>();
-            },
+            AddKeyServicesWithPepper,
             async provider => {
                 ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("CliDispatcher");
 
@@ -257,9 +254,9 @@ public static class CliDispatcher {
                     Console.WriteLine(Json.WriteString(receipt, JsonOptions.RestApi));
                     return 0;
                 } catch (MissingPepperException) {
-                    return Refuse(logger, "missing_pepper: DIVOID_KEY_PEPPER is unset or shorter than 32 bytes");
+                    return Refuse(logger, "ensure-key", MissingPepper);
                 } catch (ArgumentException ex) {
-                    return Refuse(logger, ex.Message);
+                    return Refuse(logger, "ensure-key", ex.Message);
                 } catch (Exception ex) {
                     Console.Error.WriteLine($"error: {ex.Message}");
                     logger.LogError(ex, "event=cli.ensure-key exitCode=1");
@@ -268,9 +265,62 @@ public static class CliDispatcher {
             });
     }
 
-    static int Refuse(ILogger logger, string reason) {
+    static Task<int> EnrollAsync(string[] args) {
+        EnrollmentParameters enrollment = new();
+
+        for (int i = 0; i < args.Length; i++) {
+            switch (args[i]) {
+                case "--name" when i + 1 < args.Length:
+                    enrollment.Name = args[++i];
+                    break;
+                case "--user-id" when i + 1 < args.Length && long.TryParse(args[i + 1], out long userId):
+                    enrollment.UserId = userId;
+                    i++;
+                    break;
+                case "--permissions" when i + 1 < args.Length:
+                    enrollment.Permissions = args[++i].Split(',', StringSplitOptions.TrimEntries);
+                    break;
+                default:
+                    Console.Error.WriteLine($"error: usage: unsupported or incomplete argument at position {i + 1}. {EnrollUsage}");
+                    return Task.FromResult(2);
+            }
+        }
+
+        return RunWithContainerAsync(
+            AddKeyServicesWithPepper,
+            async provider => {
+                ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("CliDispatcher");
+
+                try {
+                    EnrollmentDetails details = await provider.GetRequiredService<IApiKeyService>().CreateEnrollment(enrollment, null, true);
+
+                    logger.LogInformation("event=cli.enroll apiKeyId={ApiKeyId} userId={UserId} exitCode=0", details.ApiKeyId, details.UserId);
+                    Console.WriteLine(Json.WriteString(details, JsonOptions.RestApi));
+                    return 0;
+                } catch (MissingPepperException) {
+                    return Refuse(logger, "enroll", MissingPepper);
+                } catch (Exception ex) when (ex is ArgumentException or NotFoundException<User>) {
+                    return Refuse(logger, "enroll", ex.Message);
+                } catch (Exception ex) {
+                    Console.Error.WriteLine($"error: {ex.Message}");
+                    logger.LogError(ex, "event=cli.enroll exitCode=1");
+                    return 1;
+                }
+            });
+    }
+
+    static void AddKeyServicesWithPepper(IServiceCollection services, IConfiguration configuration) {
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+            .AddConfiguration(configuration)
+            .AddInMemoryCollection([new("Auth:Enabled", "true")])
+            .Build());
+        services.AddTransient<IKeyGenerator, KeyGenerator>();
+        services.AddTransient<IApiKeyService, ApiKeyService>();
+    }
+
+    static int Refuse(ILogger logger, string verb, string reason) {
         Console.Error.WriteLine($"error: {reason}");
-        logger.LogWarning("event=cli.ensure-key outcome=refused reason={Reason} exitCode=2", reason);
+        logger.LogWarning("event=cli.{Verb} outcome=refused reason={Reason} exitCode=2", verb, reason);
         return 2;
     }
 
@@ -282,9 +332,10 @@ public static class CliDispatcher {
         }
 
         string content = Encoding.ASCII.GetString(File.ReadAllBytes(path));
-        if (!KeyFileFormat.IsMatch(content))
+        string key = content.EndsWith('\n') ? content[..^1] : content;
+        if (!ApiKeyFormat.Matches(key))
             throw new ArgumentException("key_file_invalid: the key file must hold 12 characters of [A-Z0-9], a dot and 24 characters of [A-Z0-9], optionally followed by one LF");
-        return content.TrimEnd('\n');
+        return key;
     }
 
     static void PublishKeyFile(string path, string fullKey) {

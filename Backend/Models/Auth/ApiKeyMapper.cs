@@ -40,5 +40,8 @@ public class ApiKeyMapper : FieldMapper<ApiKeyDetails, ApiKey> {
         yield return new FieldMapping<ApiKeyDetails, DateTime?>("expiresat",
                                                                 k => k.ExpiresAt,
                                                                 (k, v) => k.ExpiresAt = v);
+        yield return new FieldMapping<ApiKeyDetails, DateTime?>("enrollmentexpiresat",
+                                                                k => k.EnrollmentExpiresAt,
+                                                                (k, v) => k.EnrollmentExpiresAt = v);
     }
 }

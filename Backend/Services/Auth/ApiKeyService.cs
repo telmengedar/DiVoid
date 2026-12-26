@@ -2,9 +2,11 @@ using System;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
+using Backend.Errors.Exceptions;
 using Backend.Extensions;
 using Backend.Init;
 using Backend.Services.Transactions;
+using Backend.Services.Users;
 using Backend.Models.Auth;
 using Backend.Models.Users;
 using Microsoft.Extensions.Configuration;
@@ -23,6 +25,8 @@ namespace Backend.Services.Auth;
 
 /// <inheritdoc />
 public class ApiKeyService : IApiKeyService {
+    static readonly TimeSpan EnrollmentLifetime = TimeSpan.FromHours(24);
+
     readonly IEntityManager database;
     readonly IKeyGenerator keyGenerator;
     readonly ILogger<ApiKeyService> logger;
@@ -70,11 +74,11 @@ public class ApiKeyService : IApiKeyService {
         return diff == 0;
     }
 
-    static readonly string[] ValidPermissions = ["admin", "read", "write"];
+    static readonly string[] ValidPermissions = ["admin", "read", "write", "enroll"];
 
     static void ValidatePermissions(string[] permissions) {
         if (permissions == null || permissions.Length == 0)
-            throw new ArgumentException("Permissions must be a non-empty array. Allowed values: admin, read, write.");
+            throw new ArgumentException("Permissions must be a non-empty array. Allowed values: admin, read, write, enroll.");
 
         foreach (string permission in permissions) {
             bool valid = false;
@@ -82,7 +86,7 @@ public class ApiKeyService : IApiKeyService {
                 if (allowed == permission) { valid = true; break; }
             }
             if (!valid)
-                throw new ArgumentException($"Unknown permission '{permission}'. Allowed values: admin, read, write.");
+                throw new ArgumentException($"Unknown permission '{permission}'. Allowed values: admin, read, write, enroll.");
         }
     }
 
@@ -112,7 +116,7 @@ public class ApiKeyService : IApiKeyService {
             throw new ArgumentException($"usage: {e.Message}", e);
         }
 
-        string keyId = fullKey[..fullKey.IndexOf('.')];
+        string keyId = KeyIdOf(fullKey);
         using Transaction transaction = database.Transaction();
         await SchemaLock.AcquireAsync(database, transaction);
 
@@ -160,33 +164,162 @@ public class ApiKeyService : IApiKeyService {
         };
     }
 
-    async Task<ApiKeyDetails> InsertUserWithKey(string name, string email, string[] permissions, string fullKey, Transaction transaction) {
-        long userId = await database.Insert<User>()
-                                    .Columns(u => u.Name, u => u.Email, u => u.Enabled, u => u.CreatedAt)
-                                    .Values(name, email, true, DateTime.UtcNow)
-                                    .ReturnID()
-                                    .ExecuteAsync(transaction);
-        return await InsertKey(userId, permissions, fullKey, transaction);
+    async Task<ApiKeyDetails> InsertUserWithKey(string name, string email, string[] permissions, string fullKey, Transaction transaction) =>
+        await InsertKey(await InsertUser(name, email, transaction), permissions, fullKey, transaction);
+
+    Task<long> InsertUser(string name, string email, Transaction transaction) =>
+        database.Insert<User>()
+                .Columns(u => u.Name, u => u.Email, u => u.Enabled, u => u.CreatedAt)
+                .Values(name, email, true, DateTime.UtcNow)
+                .ReturnID()
+                .ExecuteAsync(transaction);
+
+    /// <inheritdoc />
+    public async Task<EnrollmentDetails> CreateEnrollment(EnrollmentParameters enrollment, long? callerId, bool isAdmin) {
+        bool newUser = !string.IsNullOrWhiteSpace(enrollment.Name);
+        if (newUser == enrollment.UserId.HasValue)
+            throw new ArgumentException("An enrollment needs either the name of a new user or the id of an existing one.");
+
+        string[] permissions = enrollment.Permissions ?? ["read", "write"];
+        ValidatePermissions(permissions);
+        if (permissions.Contains("admin"))
+            throw new ArgumentException("An enrollment never grants admin permission.");
+        if (!isAdmin && !newUser)
+            throw new AuthorizationFailedException("Only an admin may enroll an existing user");
+        if (!isAdmin && (permissions.Contains("enroll") || !permissions.Contains("read")))
+            throw new AuthorizationFailedException("Only an admin may enroll with permissions other than read, or read and write");
+
+        string token = GenerateFullKey();
+        DateTime expiresAt = DateTime.UtcNow + EnrollmentLifetime;
+        EnrollmentDetails details = await units.RunAsync(async transaction => {
+            await SchemaLock.AcquireAsync(database, transaction);
+            User user = newUser
+                ? await CreateEnrolledUser(enrollment.Name.Trim(), transaction)
+                : await PrepareExistingUser(enrollment.UserId.Value, transaction);
+            ApiKeyDetails row = await InsertKey(user.Id, permissions, token, transaction, expiresAt);
+            return new EnrollmentDetails {
+                ApiKeyId = row.Id,
+                UserId = user.Id,
+                Name = user.Name,
+                Permissions = permissions,
+                ExpiresAt = expiresAt,
+                Token = token
+            };
+        });
+
+        logger.LogInformation("event=enrollment.created apiKeyId={ApiKeyId} tokenKeyId={TokenKeyId} userId={UserId} createdBy={CreatedBy} permissions={Permissions} expiresAt={ExpiresAt:O}",
+            details.ApiKeyId, KeyIdOf(token), details.UserId, callerId, string.Join(",", permissions), expiresAt);
+        return details;
     }
 
-    async Task<ApiKeyDetails> InsertKey(long? userId, string[] permissions, string fullKey, Transaction transaction) {
-        string keyId = fullKey[..fullKey.IndexOf('.')];
+    async Task<User> CreateEnrolledUser(string name, Transaction transaction) {
+        await foreach (User existing in database.Load<User>(u => u.Id, u => u.Name).ExecuteEntitiesAsync(transaction))
+            if (string.Equals(existing.Name?.Trim(), name, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"A user with this name already exists, its id is {existing.Id}.");
+        return new() { Id = await InsertUser(name, null, transaction), Name = name };
+    }
+
+    async Task<User> PrepareExistingUser(long userId, Transaction transaction) {
+        User user = await database.Load<User>().Where(u => u.Id == userId).ExecuteEntityAsync(transaction);
+        if (user == null)
+            throw new NotFoundException<User>(userId);
+        if (await HoldsAnyAdminPermission(user, transaction))
+            throw new ArgumentException("A user holding admin permission on the account or on any key, disabled ones included, cannot be enrolled.");
+        await database.Delete<ApiKey>().Where(k => k.UserId == userId && k.EnrollmentExpiresAt != null).ExecuteAsync(transaction);
+        return user;
+    }
+
+    async Task<bool> HoldsAnyAdminPermission(User user, Transaction transaction) {
+        if (UserService.GrantsAdmin(user.Permissions))
+            return true;
+        await foreach (ApiKey key in database.Load<ApiKey>(k => k.Permissions).Where(k => k.UserId == user.Id).ExecuteEntitiesAsync(transaction))
+            if (UserService.GrantsAdmin(key.Permissions))
+                return true;
+        return false;
+    }
+
+    /// <inheritdoc />
+    public async Task<RedemptionDetails> RedeemEnrollment(RedemptionParameters redemption) {
+        if (!ApiKeyFormat.Matches(redemption.Key))
+            throw new ArgumentException("The key must hold 12 characters of [A-Z0-9], a dot and 24 characters of [A-Z0-9].");
+        if (!ApiKeyFormat.Matches(redemption.Token))
+            throw RefuseRedemption("malformed", null);
+
+        string tokenId = KeyIdOf(redemption.Token);
+        string keyId = KeyIdOf(redemption.Key);
+        await LoadRedeemable(redemption.Token, tokenId, null);
+        (RedemptionDetails details, long rowId, long removed) = await units.RunAsync(async work => {
+            await SchemaLock.AcquireAsync(database, work.Transaction);
+            (ApiKey row, User user) = await LoadRedeemable(redemption.Token, tokenId, work.Transaction);
+            if (await database.Load<ApiKey>(DB.Count()).Where(k => k.KeyId == keyId).ExecuteScalarAsync<long>(work.Transaction) > 0)
+                throw new ArgumentException("The key id is already taken, make another key.");
+
+            byte[] keyHash = ComputeHmac(redemption.Key);
+            DateTime now = DateTime.UtcNow;
+            long changed = await database.Update<ApiKey>()
+                                         .Set(k => k.KeyId == keyId, k => k.KeyHash == keyHash, k => k.Enabled == true, k => k.EnrollmentExpiresAt == null)
+                                         .Where(k => k.Id == row.Id && k.UserId == row.UserId && k.Permissions == row.Permissions
+                                                     && k.EnrollmentExpiresAt != null && (k.ExpiresAt == null || k.ExpiresAt > now))
+                                         .ExecuteAsync(work.Transaction);
+            if (changed == 0)
+                throw RefuseRedemption("changed_meanwhile", tokenId);
+
+            long others = await database.Delete<ApiKey>().Where(k => k.UserId == user.Id && k.Id != row.Id).ExecuteAsync(work.Transaction);
+            work.RecordAuthority(userId: user.Id);
+            return (new RedemptionDetails { UserId = user.Id, Name = user.Name, Permissions = BuildDetails(row).Permissions }, row.Id, others);
+        }, serializable: false);
+
+        logger.LogInformation("event=enrollment.redeemed apiKeyId={ApiKeyId} tokenKeyId={TokenKeyId} userId={UserId} keyId={KeyId} removedKeys={RemovedKeys}",
+            rowId, tokenId, details.UserId, keyId, removed);
+        return details;
+    }
+
+    async Task<(ApiKey Row, User User)> LoadRedeemable(string token, string tokenId, Transaction transaction) {
+        ApiKey row = await database.Load<ApiKey>().Where(k => k.KeyId == tokenId).ExecuteEntityAsync(transaction);
+        if (row == null || !ConstantTimeEquals(ComputeHmac(token), row.KeyHash))
+            throw RefuseRedemption("unknown", tokenId);
+        if (row.EnrollmentExpiresAt == null)
+            throw RefuseRedemption("not_an_enrollment", tokenId);
+        if (row.EnrollmentExpiresAt <= DateTime.UtcNow)
+            throw RefuseRedemption("expired", tokenId);
+        if (row.ExpiresAt <= DateTime.UtcNow)
+            throw RefuseRedemption("key_expired", tokenId);
+
+        User user = await database.Load<User>().Where(u => u.Id == row.UserId).ExecuteEntityAsync(transaction);
+        if (user == null || !user.Enabled)
+            throw RefuseRedemption("disabled_user", tokenId);
+        if (await HoldsAnyAdminPermission(user, transaction))
+            throw RefuseRedemption("admin", tokenId);
+        return (row, user);
+    }
+
+    AuthenticationFailedException RefuseRedemption(string reason, string tokenId) {
+        logger.LogWarning("event=enrollment.refused reason={Reason} tokenKeyId={TokenKeyId}", reason, tokenId);
+        return new("The enrollment token is not valid");
+    }
+
+    static string KeyIdOf(string fullKey) => fullKey[..fullKey.IndexOf('.')];
+
+    async Task<ApiKeyDetails> InsertKey(long? userId, string[] permissions, string fullKey, Transaction transaction, DateTime? enrollmentExpiresAt = null) {
+        string keyId = KeyIdOf(fullKey);
         DateTime now = DateTime.UtcNow;
+        bool enabled = enrollmentExpiresAt == null;
 
         long id = await database.Insert<ApiKey>()
-                                .Columns(k => k.UserId, k => k.KeyId, k => k.KeyHash, k => k.Permissions, k => k.Enabled, k => k.CreatedAt)
-                                .Values(userId ?? 0, keyId, ComputeHmac(fullKey), Json.WriteString(permissions), true, now)
+                                .Columns(k => k.UserId, k => k.KeyId, k => k.KeyHash, k => k.Permissions, k => k.Enabled, k => k.CreatedAt, k => k.EnrollmentExpiresAt)
+                                .Values(userId ?? 0, keyId, ComputeHmac(fullKey), Json.WriteString(permissions), enabled, now, enrollmentExpiresAt)
                                 .ReturnID()
                                 .ExecuteAsync(transaction);
 
-        logger.LogInformation("event=apikey.created keyId={KeyId} userId={UserId} permissions={Permissions}",
-            keyId, userId, string.Join(",", permissions));
+        if (enabled)
+            logger.LogInformation("event=apikey.created keyId={KeyId} userId={UserId} permissions={Permissions}",
+                keyId, userId, string.Join(",", permissions));
 
         return new() {
             Id = id,
             KeyId = keyId,
             Permissions = permissions,
-            Enabled = true,
+            Enabled = enabled,
             CreatedAt = now,
             UserId = userId,
             PlaintextKey = fullKey
@@ -267,8 +400,10 @@ public class ApiKeyService : IApiKeyService {
                 .Where(key => key.Id == keyId).ExecuteEntityAsync(work.Transaction);
             if (await database.Update<ApiKey>().Patch(patches).Where(key => key.Id == keyId).ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<ApiKey>(keyId);
-            ApiKey after = await database.Load<ApiKey>(key => key.UserId, key => key.Enabled, key => key.Permissions, key => key.ExpiresAt)
+            ApiKey after = await database.Load<ApiKey>(key => key.UserId, key => key.Enabled, key => key.Permissions, key => key.ExpiresAt, key => key.EnrollmentExpiresAt)
                 .Where(key => key.Id == keyId).ExecuteEntityAsync(work.Transaction);
+            if (after.Enabled && after.EnrollmentExpiresAt != null)
+                throw new ArgumentException("A waiting enrollment cannot be enabled, only its redemption turns it into a key.");
             if (before.UserId != after.UserId || before.Enabled != after.Enabled || before.Permissions != after.Permissions || before.ExpiresAt != after.ExpiresAt)
                 work.RecordAuthority(keyId: keyId);
         }, serializable: false);

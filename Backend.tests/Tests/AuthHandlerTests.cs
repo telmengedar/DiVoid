@@ -408,6 +408,12 @@ file sealed class ThrowIfCalledApiKeyService : IApiKeyService
     public Task<EnsureKeyReceipt> EnsureKey(string name, string email, string[] permissions, string fullKey) =>
         throw new NotSupportedException();
 
+    public Task<EnrollmentDetails> CreateEnrollment(EnrollmentParameters enrollment, long? callerId, bool isAdmin) =>
+        throw new NotSupportedException();
+
+    public Task<RedemptionDetails> RedeemEnrollment(RedemptionParameters redemption) =>
+        throw new NotSupportedException();
+
     public Task<ApiKeyDetails> GetApiKeyById(long keyId) =>
         throw new NotSupportedException();
 
@@ -445,6 +451,12 @@ file sealed class FixedReturnApiKeyService : IApiKeyService
         throw new NotSupportedException();
 
     public Task<EnsureKeyReceipt> EnsureKey(string name, string email, string[] permissions, string fullKey) =>
+        throw new NotSupportedException();
+
+    public Task<EnrollmentDetails> CreateEnrollment(EnrollmentParameters enrollment, long? callerId, bool isAdmin) =>
+        throw new NotSupportedException();
+
+    public Task<RedemptionDetails> RedeemEnrollment(RedemptionParameters redemption) =>
         throw new NotSupportedException();
 
     public Task<ApiKeyDetails> GetApiKeyById(long keyId) =>

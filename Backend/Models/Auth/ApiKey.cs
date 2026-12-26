@@ -62,4 +62,9 @@ public class ApiKey {
     /// </summary>
     [AllowPatch]
     public DateTime? ExpiresAt { get; set; }
+
+    /// <summary>
+    /// time until which the row is a waiting enrollment that can be redeemed — null for a normal key
+    /// </summary>
+    public DateTime? EnrollmentExpiresAt { get; set; }
 }
