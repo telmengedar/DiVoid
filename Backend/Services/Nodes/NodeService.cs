@@ -115,56 +115,56 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     }
 
     /// <inheritdoc />
-    public async Task<NodeDetails> CreateNode(NodeDetails node, long callerId, bool isAdmin = false)
-    {
+    public async Task<NodeDetails> CreateNode(NodeDetails node, long callerId, bool isAdmin = false) {
         if (node.OrganizationIdSpecified)
             throw new ArgumentException("OrganizationId is inherited on create; administrators may reassign it with PATCH.");
         if (node.Content != null)
             throw new ArgumentException("Content is not stored by create; write it afterwards with POST /api/nodes/{id}/content.");
-        long nodeId = await units.RunAsync(async work => {
-            long? organizationId = await database.Load<User>(u => u.OrganizationId).Where(u => u.Id == callerId && u.Enabled).ExecuteScalarAsync<long?>(work.Transaction);
-            await OrganizationService.ValidateReference(database, organizationId, work.Transaction);
-            long[] existingTargets = node.Links?.Distinct().ToArray() ?? [];
-            await LockNodes(work.Transaction, existingTargets);
-            foreach (long target in existingTargets)
-                await RequireReadable(work.Transaction, target, callerId, isAdmin);
-            Dictionary<long, Node> targetsBefore = [];
-            foreach (long targetId in existingTargets) targetsBefore[targetId] = await Snapshot(work.Transaction, targetId);
-            long typeId = await ResolveOrCreateTypeId(node.Type, work.Transaction);
+        long nodeId = await units.RunAsync(work => Insert(node, callerId, isAdmin, work), serializable: true);
+        return await GetNodeById(nodeId, callerId, isAdmin: true);
+    }
 
-            double insertX = node.X ?? 0.0;
-            double insertY = node.Y ?? 0.0;
-            DateTime now = DateTime.UtcNow;
-            long nodeId = await database.Insert<Node>()
-                                  .Columns(n => n.TypeId, n => n.Name, n => n.Status, n => n.Severity, n => n.Refinement, n => n.RootNodeId, n => n.Substance, n => n.X, n => n.Y, n => n.OwnerId, n => n.OrganizationId, n => n.Access, n => n.SkipEmbedding, n => n.Created, n => n.LastUpdate)
-                                  .Values(typeId, node.Name, node.Status, node.Severity, node.Refinement, node.RootNodeId, node.Substance, insertX, insertY, callerId, organizationId, node.Access ?? (NodeAccess.Read | NodeAccess.Write), node.SkipEmbedding ?? false, now, now)
-                                  .ReturnID()
-                                  .ExecuteAsync(work.Transaction);
+    /// <inheritdoc />
+    public async Task<long> Insert(NodeDetails node, long callerId, bool isAdmin, UnitOfWork work) {
+        long? organizationId = await database.Load<User>(u => u.OrganizationId).Where(u => u.Id == callerId && u.Enabled).ExecuteScalarAsync<long?>(work.Transaction);
+        await OrganizationService.ValidateReference(database, organizationId, work.Transaction);
+        long[] existingTargets = node.Links?.Distinct().ToArray() ?? [];
+        await LockNodes(work.Transaction, existingTargets);
+        foreach (long target in existingTargets)
+            await RequireReadable(work.Transaction, target, callerId, isAdmin);
+        Dictionary<long, Node> targetsBefore = [];
+        foreach (long targetId in existingTargets) targetsBefore[targetId] = await Snapshot(work.Transaction, targetId);
+        long typeId = await ResolveOrCreateTypeId(node.Type, work.Transaction);
 
-            long[] links = node.Links?.Distinct().ToArray();
-            if (links?.Length > 0)
-            {
-                foreach (long targetId in links)
-                {
-                    await database.Insert<NodeLink>()
-                                  .Columns(l => l.SourceId, l => l.TargetId)
-                                  .Values(nodeId, targetId)
-                                  .ExecuteAsync(work.Transaction);
-                }
+        double insertX = node.X ?? 0.0;
+        double insertY = node.Y ?? 0.0;
+        DateTime now = DateTime.UtcNow;
+        long nodeId = await database.Insert<Node>()
+                              .Columns(n => n.TypeId, n => n.Name, n => n.Status, n => n.Severity, n => n.Refinement, n => n.RootNodeId, n => n.Substance, n => n.X, n => n.Y, n => n.OwnerId, n => n.OrganizationId, n => n.Access, n => n.SkipEmbedding, n => n.Created, n => n.LastUpdate)
+                              .Values(typeId, node.Name, node.Status, node.Severity, node.Refinement, node.RootNodeId, node.Substance, insertX, insertY, callerId, organizationId, node.Access ?? (NodeAccess.Read | NodeAccess.Write), node.SkipEmbedding ?? false, now, now)
+                              .ReturnID()
+                              .ExecuteAsync(work.Transaction);
 
-                if (insertX == 0.0 && insertY == 0.0)
-                    await TryAnchorOrphanToPositioned(work.Transaction, nodeId, links);
+        long[] links = node.Links?.Distinct().ToArray();
+        if (links?.Length > 0) {
+            foreach (long targetId in links) {
+                await database.Insert<NodeLink>()
+                              .Columns(l => l.SourceId, l => l.TargetId)
+                              .Values(nodeId, targetId)
+                              .ExecuteAsync(work.Transaction);
             }
 
-            if (embeddingCapability.IsEnabled && node.SkipEmbedding != true && !string.IsNullOrWhiteSpace(node.Name))
-                await EmbeddingWrite.Build(database, nodeId, node.Name, null, null, embeddingCapability.Producer).ExecuteAsync(work.Transaction);
+            if (insertX == 0.0 && insertY == 0.0)
+                await TryAnchorOrphanToPositioned(work.Transaction, nodeId, links);
+        }
 
-            await work.RecordAsync(null, await Snapshot(work.Transaction, nodeId));
-            foreach (long targetId in existingTargets)
-                await work.RecordAsync(targetsBefore[targetId], await Snapshot(work.Transaction, targetId), "Link added");
-            return nodeId;
-        }, serializable: true);
-        return await GetNodeById(nodeId, callerId, isAdmin: true);
+        if (embeddingCapability.IsEnabled && node.SkipEmbedding != true && !string.IsNullOrWhiteSpace(node.Name))
+            await EmbeddingWrite.Build(database, nodeId, node.Name, null, null, embeddingCapability.Producer).ExecuteAsync(work.Transaction);
+
+        await work.RecordAsync(null, await Snapshot(work.Transaction, nodeId));
+        foreach (long targetId in existingTargets)
+            await work.RecordAsync(targetsBefore[targetId], await Snapshot(work.Transaction, targetId), "Link added");
+        return nodeId;
     }
 
     /// <inheritdoc />
@@ -1199,30 +1199,31 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     }
 
     /// <inheritdoc />
-    public async Task UploadContent(long nodeId, string contentType, Stream data, long callerId, bool isAdmin, CancellationToken ct = default)
-    {
+    public async Task UploadContent(long nodeId, string contentType, Stream data, long callerId, bool isAdmin, CancellationToken ct = default) {
         byte[] blob = await data.ToByteArray();
+        await units.RunAsync(work => ReplaceContent(nodeId, contentType, blob, callerId, isAdmin, work, ct), serializable: true, ct);
+    }
 
+    /// <inheritdoc />
+    public async Task ReplaceContent(long nodeId, string contentType, byte[] content, long callerId, bool isAdmin, UnitOfWork work, CancellationToken ct = default) {
         PredicateExpression<Node> gate = NodeAuthorization.BuildVisibilityPredicate(database, callerId, isAdmin, write: true);
         PredicateExpression<Node> predicate = new PredicateExpression<Node>(n => n.Id == nodeId);
         if (gate != null)
             predicate &= gate;
 
-        await units.RunAsync(async work => {
-            await LockNodes(work.Transaction, nodeId);
-            Node before = await Snapshot(work.Transaction, nodeId, includeContent: true);
+        await LockNodes(work.Transaction, nodeId);
+        Node before = await Snapshot(work.Transaction, nodeId, includeContent: true);
 
-            DateTime uploadedAt = DateTime.UtcNow;
-            if (await database.Update<Node>()
-                              .Set(n => n.ContentType == contentType, n => n.Content == blob, n => n.Substance == (string) null, n => n.LastUpdate == uploadedAt)
-                              .Where(predicate.Content)
-                              .ExecuteAsync(work.Transaction) == 0)
-                throw new NotFoundException<Node>(nodeId);
+        DateTime uploadedAt = DateTime.UtcNow;
+        if (await database.Update<Node>()
+                          .Set(n => n.ContentType == contentType, n => n.Content == content, n => n.Substance == (string) null, n => n.LastUpdate == uploadedAt)
+                          .Where(predicate.Content)
+                          .ExecuteAsync(work.Transaction) == 0)
+            throw new NotFoundException<Node>(nodeId);
 
-            await RegenerateContentEmbedding(work.Transaction, nodeId, blob, contentType, ct);
+        await RegenerateContentEmbedding(work.Transaction, nodeId, content, contentType, ct);
 
-            await work.RecordAsync(before, await Snapshot(work.Transaction, nodeId, includeContent: true));
-        }, serializable: true, ct);
+        await work.RecordAsync(before, await Snapshot(work.Transaction, nodeId, includeContent: true));
     }
 
     async Task RegenerateContentEmbedding(Transaction transaction, long nodeId, byte[] content, string contentType, CancellationToken ct)

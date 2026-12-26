@@ -15,4 +15,8 @@
     <ProjectReference Include="..\Backend.Slack\Backend.Slack.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="..\guides\*" Link="guides\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

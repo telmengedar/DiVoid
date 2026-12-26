@@ -30,6 +30,21 @@ public class CliDispatcherModuleTests {
     }
 
     [Test]
+    [Description("The import-guides verb registers the services of each module once and never runs its schema step or maps its endpoints.")]
+    public async Task RunAsync_ImportGuidesWithModules_InvokesOnlyModuleServices() {
+        RecordingModule module = new();
+
+        CliResult result = await CliInProcess.RunAsync(() => CliDispatcher.RunAsync(["import-guides", GuideEnvironment.ShippedDirectory], module));
+
+        Assert.That(result.StdErr, Does.Contain("event=cli.import-guides exitCode=0"), "the verb must have run, otherwise the module counts prove nothing");
+        Assert.Multiple(() => {
+            Assert.That(result.ExitCode, Is.Zero);
+            Assert.That(module.ServiceCalls, Is.EqualTo(1));
+            Assert.That(module.SchemaCalls + module.EndpointCalls, Is.Zero);
+        });
+    }
+
+    [Test]
     [Description("The layout-nodes verb stays core-only and calls no member of a module.")]
     public async Task RunAsync_LayoutNodesWithModules_InvokesNoModule() {
         RecordingModule module = new();
