@@ -223,6 +223,34 @@ describe('statusVocabulary', () => {
     expect(EMPTY_STATUS_VOCABULARY.forType('task').ordered).toEqual([]);
   });
 
+  it('statusVocabulary joins the declared statuses of all types in one lifecycle order', () => {
+    const edges = [
+      declares(1, 900),
+      declares(2, 900),
+      declares(2, 901),
+      declares(3, 901),
+      follows(2, 1),
+      follows(3, 2),
+      follows(1, 4),
+    ];
+    const vocabulary = buildStatusVocabulary(
+      statusNodes(
+        [
+          { id: 1, name: 'zeta' },
+          { id: 2, name: 'mid' },
+          { id: 3, name: 'alpha' },
+          { id: 4, name: 'undeclared' },
+        ],
+        edges,
+      ),
+      [TASK_DOC, BUG_DOC],
+    );
+
+    expect(vocabulary.acrossTypes.ordered).toEqual(['zeta', 'mid', 'alpha']);
+    expect([...vocabulary.acrossTypes.terminal].sort()).toEqual(['alpha', 'mid']);
+    expect(EMPTY_STATUS_VOCABULARY.acrossTypes.ordered).toEqual([]);
+  });
+
   it('mergeStatuses appends the other statuses by name and drops empty ones', () => {
     expect(mergeStatuses(['b', 'a'], ['z', 'a', '', 'c', 'z'])).toEqual(['b', 'a', 'c', 'z']);
   });
