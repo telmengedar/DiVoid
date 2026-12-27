@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Backend.Extensions;
 using Backend.Models.Messages;
 using Backend.Models.Slack;
 using Backend.Services.ChannelBindings;
@@ -298,7 +299,7 @@ public sealed class SlackIngestService : ISlackIngestService {
         if (label == null)
             return null;
         string readable = new string(label.Where(character => !char.IsControl(character)).ToArray()).Trim();
-        return readable.Length <= 256 ? readable : readable[..256];
+        return readable.Truncate(256);
     }
 
     static object Stored(Dictionary<string, object> request) {
