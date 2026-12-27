@@ -53,6 +53,9 @@ public static class DatabasePatchExtensions {
             if(!Attribute.IsDefined(property, typeof(AllowPatchAttribute)))
                 throw new NotSupportedException($"Patching of '{entitytype.Name}::{property.Name}' is not supported");
 
+            if (property.PropertyType == typeof(bool) && patch.Op != Pooshit.AspNetCore.Services.Patches.Patch.Op_Replace)
+                throw new ArgumentException($"'{patch.Path}' takes 'replace' only.");
+
             object targetvalue;
             if (Attribute.IsDefined(property, typeof(JsonColumnAttribute)))
                 targetvalue = ResolveJsonColumnValue(patch.Value, entitytype, property);

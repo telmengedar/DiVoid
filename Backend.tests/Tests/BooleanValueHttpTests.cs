@@ -18,7 +18,7 @@ using Pooshit.Json;
 
 namespace Backend.tests.Tests;
 
-/// <summary>Checks which values boolean fields accept.</summary>
+/// <summary>Checks which values and patch operations boolean fields accept.</summary>
 [TestFixture, Parallelizable]
 public class BooleanValueHttpTests
 {
@@ -70,6 +70,13 @@ public class BooleanValueHttpTests
             yield return new TestCaseData(json, stored).SetName($"CreateNode_{name}AsSkipEmbedding_StoresValue");
     }
 
+    static IEnumerable<TestCaseData> RefusedOperations()
+    {
+        foreach (string op in new[] { "add", "remove", "flag", "unflag" })
+            foreach (bool stored in new[] { true, false })
+                yield return new TestCaseData(op, stored).SetName($"Patch_{op}OnStored{stored}Boolean_Returns400AndKeepsValue");
+    }
+
     static string NodesPath => Rest.Path(TestSetup.BaseUrl, "api", "nodes");
 
     static async Task<string> CreateNodePath(IHttpService http, bool skipEmbedding)
@@ -96,19 +103,22 @@ public class BooleanValueHttpTests
 
     static HttpContent JsonBody(string json) => new StringContent(json, Encoding.UTF8, "application/json");
 
-    static Task<HttpResponseMessage> Patch(IHttpService http, string url, string path, string json)
-        => http.Patch<HttpContent, HttpResponseMessage>(url, JsonBody($$"""[{"op":"replace","path":"{{path}}","value":{{json}}}]"""));
+    static Task<HttpResponseMessage> Patch(IHttpService http, string url, string path, string json, string op = "replace")
+        => http.Patch<HttpContent, HttpResponseMessage>(url, JsonBody($$"""[{"op":"{{op}}","path":"{{path}}","value":{{json}}}]"""));
 
     static Task<HttpResponseMessage> CreateNodeWith(IHttpService http, string skipEmbedding)
         => http.Post<HttpContent, HttpResponseMessage>(NodesPath, JsonBody($$"""{"type":"task","name":"created","skipEmbedding":{{skipEmbedding}}}"""));
 
-    static async Task AssertRefused(HttpResponseMessage response, string field)
+    static Task AssertRefused(HttpResponseMessage response, string field)
+        => AssertBadParameter(response, $"Invalid value for '{field}'.");
+
+    static async Task AssertBadParameter(HttpResponseMessage response, string text)
     {
         ErrorResponse error = Json.Read<ErrorResponse>(await response.Content.ReadAsStringAsync());
         Assert.Multiple(() => {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
             Assert.That(error.Code, Is.EqualTo("badparameter"));
-            Assert.That(error.Text, Is.EqualTo($"Invalid value for '{field}'."));
+            Assert.That(error.Text, Is.EqualTo(text));
         });
     }
 
@@ -158,6 +168,48 @@ public class BooleanValueHttpTests
         Assert.That((await http.Get<NodeDetails>(node)).SkipEmbedding, Is.EqualTo(stored));
         Assert.That((await http.Get<UserDetails>(user)).Enabled, Is.EqualTo(stored));
         Assert.That((await http.Get<ApiKeyDetails>(key)).Enabled, Is.EqualTo(stored));
+    }
+
+    [TestCaseSource(nameof(RefusedOperations)), Parallelizable]
+    public async Task Patch_OtherOperation_ChangesNothing(string op, bool stored)
+    {
+        using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory();
+        IHttpService http = TestSetup.HttpServiceFor(factory);
+        string node = await CreateNodePath(http, stored);
+        string user = await CreateUserPath(http);
+        string key = await CreateKeyPath(http);
+        if (!stored) {
+            using HttpResponseMessage userDisabled = await Patch(http, user, "/enabled", "false");
+            using HttpResponseMessage keyDisabled = await Patch(http, key, "/enabled", "false");
+            userDisabled.EnsureSuccessStatusCode();
+            keyDisabled.EnsureSuccessStatusCode();
+        }
+
+        using HttpResponseMessage nodeResponse = await Patch(http, node, "/skipEmbedding", "true", op);
+        using HttpResponseMessage userResponse = await Patch(http, user, "/enabled", "true", op);
+        using HttpResponseMessage keyResponse = await Patch(http, key, "/enabled", "true", op);
+
+        await AssertBadParameter(nodeResponse, "'/skipEmbedding' takes 'replace' only.");
+        await AssertBadParameter(userResponse, "'/enabled' takes 'replace' only.");
+        await AssertBadParameter(keyResponse, "'/enabled' takes 'replace' only.");
+        Assert.That((await http.Get<NodeDetails>(node)).SkipEmbedding, Is.EqualTo(stored));
+        Assert.That((await http.Get<UserDetails>(user)).Enabled, Is.EqualTo(stored));
+        Assert.That((await http.Get<ApiKeyDetails>(key)).Enabled, Is.EqualTo(stored));
+    }
+
+    [Test, Parallelizable]
+    public async Task Patch_OtherOperationAfterReplace_StoresNeither()
+    {
+        using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory();
+        IHttpService http = TestSetup.HttpServiceFor(factory);
+        string node = await CreateNodePath(http, false);
+
+        using HttpResponseMessage response = await http.Patch<HttpContent, HttpResponseMessage>(node, JsonBody("""[{"op":"replace","path":"/name","value":"renamed"},{"op":"add","path":"/skipEmbedding","value":true}]"""));
+
+        await AssertBadParameter(response, "'/skipEmbedding' takes 'replace' only.");
+        NodeDetails read = await http.Get<NodeDetails>(node);
+        Assert.That(read.Name, Is.EqualTo("target"));
+        Assert.That(read.SkipEmbedding, Is.False);
     }
 
     [TestCaseSource(nameof(RefusedCreations)), Parallelizable]
