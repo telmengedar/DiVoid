@@ -70,6 +70,36 @@ public sealed class TeamsAttachmentCaptureTests {
         Assert.That(host.Services.GetService<ITeamsRetentionService>(), Is.Null);
     }
 
+    /// <summary>A file name shortened for storage keeps surrogate pairs whole.</summary>
+    /// <param name="postgres">Whether PostgreSQL is selected.</param>
+    /// <returns>The asynchronous qualification.</returns>
+    [TestCase(false), TestCase(true)]
+    [Parallelizable]
+    [Description("DiVoid #46306: an attachment name cut inside a surrogate pair leaves the pair out and is stored.")]
+    public async Task SafeName_NameCutInsideSurrogatePair_StoresWholeCharacters(bool postgres) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(postgres);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        string kept = new('n', 199);
+
+        await Post(fixture, Document(name: kept + "\U0001F600.zip"));
+
+        Assert.That((await Row(fixture)).DownloadName, Is.EqualTo(kept));
+    }
+
+    /// <summary>A file name shortened for storage keeps a surrogate pair which ends at the limit.</summary>
+    /// <returns>The asynchronous qualification.</returns>
+    [Test, Parallelizable]
+    [Description("DiVoid #46306: an attachment name keeps its first 200 UTF-16 code units, a pair ending there included.")]
+    public async Task SafeName_NameOverLimit_StoresItUpToTheLimit() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = Fixture(database);
+        string kept = new string('n', 198) + "\U0001F600";
+
+        await Post(fixture, Document(name: kept + "tail.zip"));
+
+        Assert.That((await Row(fixture)).DownloadName, Is.EqualTo(kept));
+    }
+
     /// <summary>Committed observation acknowledges without starting network IO and remains due in a fresh service instance.</summary>
     /// <returns>The asynchronous qualification.</returns>
     [Test, Parallelizable]

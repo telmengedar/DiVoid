@@ -104,6 +104,10 @@ public sealed class SlackBlockKitTests {
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("range", "channel")))]), "untyped").SetName("element-without-type");
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", 5), ("range", "channel")))]), "untyped").SetName("element-with-numeric-type");
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", "user")))]), "user").SetName("user-without-id");
+        yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", new string('t', 39) + "\U0001F600tail")))]), new string('t', 39))
+            .SetName("element-type-cut-inside-surrogate-pair");
+        yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", new string('t', 38) + "\U0001F600tail")))]), new string('t', 38) + "\U0001F600")
+            .SetName("element-type-cut-behind-surrogate-pair");
         yield return new TestCaseData(Card(blocks: [Rich(Obj(("type", "broadcast"), ("range", "channel"), ("unsafe", true)))]), "broadcast")
             .SetName("element-with-a-flag");
         yield return new TestCaseData(Card(blocks: [Container("rich_text_quote")]), "broadcast").SetName("broadcast-in-quote");

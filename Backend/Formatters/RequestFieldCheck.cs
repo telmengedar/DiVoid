@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
+using Backend.Extensions;
 using Pooshit.Json.Models;
 using Pooshit.Reflection;
 using Model = Pooshit.Json.Models.Model;
@@ -29,7 +30,7 @@ public static class RequestFieldCheck {
     }
 
     static UnknownRequestField Unknown(string path, Type type, string name) {
-        string shown = name.Length > NameLength ? name[..NameLength] + "..." : name;
+        string shown = name.Length > NameLength ? name.Truncate(NameLength) + "..." : name;
         return new(Join(path, shown), type, shown);
     }
 
