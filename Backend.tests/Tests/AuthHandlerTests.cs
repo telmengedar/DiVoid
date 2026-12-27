@@ -340,6 +340,7 @@ public class AuthHandlerTests
         long expectedUserId = 7;
         FixedReturnApiKeyService stub = new(new ApiKeyDetails {
             UserId      = expectedUserId,
+            KeyId       = "keyid",
             Permissions = ["read"]
         });
 
@@ -414,6 +415,9 @@ file sealed class ThrowIfCalledApiKeyService : IApiKeyService
     public Task<RedemptionDetails> RedeemEnrollment(RedemptionParameters redemption) =>
         throw new NotSupportedException();
 
+    public Task<RedemptionDetails> ExchangeKey(long apiKeyId, string presentedKeyId, ExchangeParameters exchange) =>
+        throw new NotSupportedException();
+
     public Task<ApiKeyDetails> GetApiKeyById(long keyId) =>
         throw new NotSupportedException();
 
@@ -457,6 +461,9 @@ file sealed class FixedReturnApiKeyService : IApiKeyService
         throw new NotSupportedException();
 
     public Task<RedemptionDetails> RedeemEnrollment(RedemptionParameters redemption) =>
+        throw new NotSupportedException();
+
+    public Task<RedemptionDetails> ExchangeKey(long apiKeyId, string presentedKeyId, ExchangeParameters exchange) =>
         throw new NotSupportedException();
 
     public Task<ApiKeyDetails> GetApiKeyById(long keyId) =>

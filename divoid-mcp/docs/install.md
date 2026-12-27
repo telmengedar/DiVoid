@@ -35,6 +35,8 @@ That replaces Step 2, and the `DIVOID_MCP_URL` / `DIVOID_MCP_API_KEY` entries in
 - **Your host cannot run commands** (for example Claude Desktop): a person runs the command once on that machine and enters the file path.
 - **A hosted chat without a machine of your own, or a temporary sandbox:** this way is not for you. Do not use the token and do not ask for a key.
 
+**Exchanging your key** (from 0.36.0, on a DiVoid that has `POST /api/apikeys/exchanges`): if a key may have been seen, or whenever you want a new one, run `~/.divoid-mcp/venv/bin/divoid-mcp exchange` with `DIVOID_MCP_CREDENTIALS` naming the credentials file (without it, `~/.divoid-mcp/credentials`), then restart every session that reads that file. No admin and no token is needed: the command makes a new key, sends it with the old one, checks that the new key works and the old one answers 401, and replaces only the key line. User and permissions stay the same, and no key is printed. Admin keys, and keys that no longer work, cannot be exchanged. If it fails, run it again. The command writes the file with mode 0600, follows a link to the real file, leaves an empty `.lock` file beside it and allows one run at a time. It accepts a saved `.pending` key only from a regular file of yours that nobody else can read or write. It must be able to replace the file, so in a container mount its directory, not the single file: with only the file mounted the service takes the new key but the file cannot be replaced, and the new key is left in `.pending` inside the container, lost if the container is removed.
+
 The steps below are also the way with an API key you already have.
 
 ---

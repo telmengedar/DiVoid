@@ -15,7 +15,7 @@ using Pooshit.Ocelot.Tokens;
 
 namespace Backend.tests.Fixtures;
 
-/// <summary>A real HTTP host with captured logs, an admin key and shortcuts for the enrollment routes.</summary>
+/// <summary>A real HTTP host with captured logs, an admin key and shortcuts for the enrollment and exchange routes.</summary>
 public sealed class EnrollmentFixture : IDisposable {
     const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
@@ -98,6 +98,13 @@ public sealed class EnrollmentFixture : IDisposable {
     /// <returns>Status and body of the answer.</returns>
     public Task<(HttpStatusCode Status, string Body)> Redeem(string? token, string? key) =>
         Send(HttpMethod.Post, "api/apikeys/enrollments/redemptions", null, Json.WriteString(new RedemptionParameters { Token = token, Key = key }, JsonOptions.RestApi));
+
+    /// <summary>Requests the exchange of the calling key.</summary>
+    /// <param name="bearer">The key of the caller.</param>
+    /// <param name="key">The new key.</param>
+    /// <returns>Status and body of the answer.</returns>
+    public Task<(HttpStatusCode Status, string Body)> Exchange(string? bearer, string? key) =>
+        Send(HttpMethod.Post, "api/apikeys/exchanges", bearer, Json.WriteString(new ExchangeParameters { Key = key }, JsonOptions.RestApi));
 
     /// <summary>Patches one property as admin.</summary>
     /// <param name="path">The patched resource.</param>
