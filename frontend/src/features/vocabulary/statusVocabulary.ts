@@ -22,12 +22,17 @@ export interface TypeStatuses {
 export interface StatusVocabulary {
   /** Declared statuses of a type; empty when the graph declares none. */
   forType: (type: string) => TypeStatuses;
+  /** True when no type has a declared status. */
+  isEmpty: boolean;
 }
 
 const NO_STATUSES: TypeStatuses = { ordered: [], terminal: new Set() };
 
 /** Vocabulary of an instance that declares nothing, or whose read failed. */
-export const EMPTY_STATUS_VOCABULARY: StatusVocabulary = { forType: () => NO_STATUSES };
+export const EMPTY_STATUS_VOCABULARY: StatusVocabulary = {
+  forType: () => NO_STATUSES,
+  isEmpty: true,
+};
 
 function compareNames(a: string, b: string): number {
   return a.localeCompare(b);
@@ -136,7 +141,7 @@ export function buildStatusVocabulary(
     byType.set(type, deriveTypeStatuses(names, edges));
   }
 
-  return { forType: (type) => byType.get(type) ?? NO_STATUSES };
+  return { forType: (type) => byType.get(type) ?? NO_STATUSES, isEmpty: byType.size === 0 };
 }
 
 /**

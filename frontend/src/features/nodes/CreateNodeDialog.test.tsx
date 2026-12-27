@@ -3,7 +3,7 @@
  *
  * Covers:
  *  - Renders correctly when open.
- *  - Shows status dropdown only for task/bug types.
+ *  - Offers a free-text status field for every type, suggesting the type's declared statuses.
  *  - Submits the form and calls onCreated with the returned id (typed create).
  *  - Untyped create: submitting with no type succeeds and omits the `type`
  *    field from the POST body (DiVoid #2011 / design #2014).
@@ -19,12 +19,21 @@ import { type ReactNode } from 'react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { BASE_URL, sampleNode } from '@/test/msw/handlers';
+import { LIFECYCLE_STATUS_NODES, LIFECYCLE_TYPE_DOCS } from '@/features/vocabulary/lifecycleFixtures';
+import { VocabularyProbe } from '@/features/vocabulary/VocabularyProbe';
 import { CreateNodeDialog } from './CreateNodeDialog';
 
 let lastPostBody: unknown = undefined;
+let vocabularyNodes: { status: unknown[]; docs: unknown[] } = { status: [], docs: [] };
 
 const server = setupServer(
-  http.get(`${BASE_URL}/nodes`, () => HttpResponse.json({ result: [], total: 0 })),
+  http.get(`${BASE_URL}/nodes`, ({ request }) => {
+    const type = new URL(request.url).searchParams.get('type');
+    return HttpResponse.json({
+      result: type === 'status' ? vocabularyNodes.status : vocabularyNodes.docs,
+      total: 0,
+    });
+  }),
   http.post(`${BASE_URL}/nodes`, async ({ request }) => {
     lastPostBody = await request.json();
     return HttpResponse.json(sampleNode, { status: 201 });
@@ -35,6 +44,7 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }));
 afterEach(() => {
   server.resetHandlers();
   lastPostBody = undefined;
+  vocabularyNodes = { status: [], docs: [] };
 });
 afterAll(() => server.close());
 
@@ -91,44 +101,7 @@ describe('CreateNodeDialog', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByLabelText(/type/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/name/i)).toBeInTheDocument();
-    // Status should NOT be visible until type is task/bug
-    expect(screen.queryByLabelText(/status/i)).not.toBeInTheDocument();
-  });
-
-  it('shows the status field when type is "task"', async () => {
-    const user = userEvent.setup();
-    render(
-      <Wrapper>
-        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={vi.fn()} />
-      </Wrapper>,
-    );
-
-    await user.type(screen.getByLabelText(/type/i), 'task');
-    expect(screen.getByLabelText(/status/i)).toBeInTheDocument();
-  });
-
-  it('shows the status field when type is "bug"', async () => {
-    const user = userEvent.setup();
-    render(
-      <Wrapper>
-        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={vi.fn()} />
-      </Wrapper>,
-    );
-
-    await user.type(screen.getByLabelText(/type/i), 'bug');
-    expect(screen.getByLabelText(/status/i)).toBeInTheDocument();
-  });
-
-  it('does not show the status field for other types', async () => {
-    const user = userEvent.setup();
-    render(
-      <Wrapper>
-        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={vi.fn()} />
-      </Wrapper>,
-    );
-
-    await user.type(screen.getByLabelText(/type/i), 'documentation');
-    expect(screen.queryByLabelText(/status/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Status')).toBeInTheDocument();
   });
 
   it('calls onCreated with new node id on successful typed submit', async () => {
@@ -262,27 +235,45 @@ describe('CreateNodeDialog — status field', () => {
     expect(lastPostBody).toEqual({ type: 'task', name: 'Wait for review', status: 'blocked' });
   });
 
-  it('CreateNodeDialog suggests the canonical statuses for a bug and accepts any text', async () => {
+  it("CreateNodeDialog suggests the type's declared statuses and follows a type change", async () => {
+    vocabularyNodes = { status: LIFECYCLE_STATUS_NODES, docs: LIFECYCLE_TYPE_DOCS };
     const user = userEvent.setup();
-    const onCreated = vi.fn();
     render(
       <Wrapper>
-        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={onCreated} />
+        <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={vi.fn()} />
       </Wrapper>,
     );
+    const suggestions = () =>
+      [...document.querySelectorAll('#create-status-options option')].map((o) => o.getAttribute('value'));
 
     await user.type(screen.getByLabelText(/type/i), 'bug');
-    await user.type(screen.getByLabelText(/name/i), 'Crash');
-    await user.type(screen.getByLabelText('Status'), 'triaged');
-    const suggestions = [...document.querySelectorAll('#create-status-options option')].map((o) =>
-      o.getAttribute('value'),
-    );
-    expect(suggestions).toContain('fixed');
-    await user.click(screen.getByRole('button', { name: /create/i }));
+    await waitFor(() => expect(suggestions()).toEqual(['new']));
+    await user.clear(screen.getByLabelText(/type/i));
+    await user.type(screen.getByLabelText(/type/i), 'task');
 
-    await waitFor(() => expect(onCreated).toHaveBeenCalled());
-    expect(lastPostBody).toEqual({ type: 'bug', name: 'Crash', status: 'triaged' });
+    expect(suggestions()).toEqual(['new', 'open', 'in-progress', 'cancelled', 'closed']);
   });
+
+  it.each(['', 'bug', 'documentation'])(
+    'CreateNodeDialog saves a free-text status for type "%s"',
+    async (type) => {
+      const user = userEvent.setup();
+      const onCreated = vi.fn();
+      render(
+        <Wrapper>
+          <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={onCreated} />
+        </Wrapper>,
+      );
+
+      if (type) await user.type(screen.getByLabelText(/type/i), type);
+      await user.type(screen.getByLabelText(/name/i), 'Any node');
+      await user.type(screen.getByLabelText('Status'), 'triaged');
+      await user.click(screen.getByRole('button', { name: /create/i }));
+
+      await waitFor(() => expect(onCreated).toHaveBeenCalled());
+      expect(lastPostBody).toEqual({ ...(type ? { type } : {}), name: 'Any node', status: 'triaged' });
+    },
+  );
 
   it('CreateNodeDialog leaves the status unset when the field stays empty', async () => {
     const user = userEvent.setup();
@@ -302,7 +293,32 @@ describe('CreateNodeDialog — status field', () => {
     expect(lastPostBody).toEqual({ type: 'task', name: 'Plain' });
   });
 
-  it('CreateNodeDialog sends no status once the type is changed to one without a status', async () => {
+  it.each(['', 'documentation'])(
+    'CreateNodeDialog sends the typed status for type "%s", which declares none in a filled vocabulary',
+    async (type) => {
+      vocabularyNodes = { status: LIFECYCLE_STATUS_NODES, docs: LIFECYCLE_TYPE_DOCS };
+      const user = userEvent.setup();
+      const onCreated = vi.fn();
+      render(
+        <Wrapper>
+          <CreateNodeDialog open onOpenChange={vi.fn()} onCreated={onCreated} />
+          <VocabularyProbe />
+        </Wrapper>,
+      );
+      await screen.findByTestId('vocabulary-loaded');
+
+      if (type) await user.type(screen.getByLabelText(/type/i), type);
+      await user.type(screen.getByLabelText(/name/i), 'Undeclared');
+      await user.type(screen.getByLabelText('Status'), 'parked');
+      expect(document.querySelectorAll('#create-status-options option')).toHaveLength(0);
+      await user.click(screen.getByRole('button', { name: /create/i }));
+
+      await waitFor(() => expect(onCreated).toHaveBeenCalled());
+      expect(lastPostBody).toEqual({ ...(type ? { type } : {}), name: 'Undeclared', status: 'parked' });
+    },
+  );
+
+  it('CreateNodeDialog keeps the typed status when the type is changed', async () => {
     const user = userEvent.setup();
     const onCreated = vi.fn();
     render(
@@ -316,11 +332,10 @@ describe('CreateNodeDialog — status field', () => {
     await user.type(screen.getByLabelText('Status'), 'blocked');
     await user.clear(screen.getByLabelText(/type/i));
     await user.type(screen.getByLabelText(/type/i), 'documentation');
-    expect(screen.queryByLabelText('Status')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /create/i }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
-    expect(lastPostBody).toEqual({ type: 'documentation', name: 'Switched' });
+    expect(lastPostBody).toEqual({ type: 'documentation', name: 'Switched', status: 'blocked' });
   });
 
   it('CreateNodeDialog trims the status it sends', async () => {

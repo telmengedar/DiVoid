@@ -5,40 +5,12 @@
  * They are intentionally permissive (no backend-specific rules) — the backend
  * is the source of truth for business rules. Client validation is UX only.
  *
- * Status vocabulary per DiVoid node #9:
- *  - task: new | open | in-progress | closed
- *  - bug:  new | open | in-progress | fixed
- *  - other types: no status (null)
- *
  * Design: DiVoid #225 §5.6
  * Task: DiVoid node #229
  */
 
 import { z } from 'zod';
 import type { LinkType } from '@/types/divoid';
-import type { StatusVocabulary } from '@/features/vocabulary/statusVocabulary';
-
-// ─── Status vocabulary ────────────────────────────────────────────────────────
-
-/** Canonical status values for `bug` nodes (DiVoid node #9). */
-export const BUG_STATUSES = ['new', 'open', 'in-progress', 'fixed'] as const;
-export type BugStatus = (typeof BUG_STATUSES)[number];
-
-/** Types that carry a status field. */
-export const STATUS_BEARING_TYPES = ['task', 'bug'] as const;
-
-/**
- * Returns the status options for a given node type: the declared task statuses for `task`,
- * the canonical list for `bug`, and null for types that do not carry a status.
- */
-export function statusOptionsForType(
-  type: string,
-  vocabulary: StatusVocabulary,
-): readonly string[] | null {
-  if (type === 'task') return vocabulary.forType('task').ordered;
-  if (type === 'bug') return BUG_STATUSES;
-  return null;
-}
 
 // ─── Create node schema ───────────────────────────────────────────────────────
 
@@ -51,10 +23,7 @@ export const createNodeSchema = z.object({
   type: z.string(),
   access: z.number().int().optional(),
   name: z.string().min(1, 'Name is required').max(255, 'Name must be 255 characters or fewer'),
-  /**
-   * Status is optional at the schema level; the form component conditionally
-   * renders the status dropdown only when type is task or bug.
-   */
+  /** Any text; an empty value leaves the status unset. */
   status: z.string().optional(),
 });
 
