@@ -19,7 +19,6 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { LocationTracker } from './LocationTracker';
 import { ProtectedRoute } from '@/features/auth/ProtectedRoute';
 import { Callback } from '@/features/auth/Callback';
-import { LogoutLanding } from '@/features/auth/LogoutLanding';
 import { StartPage } from '@/features/auth/StartPage';
 import { AppShell } from '@/components/layout';
 import { ROUTES } from '@/lib/constants';
@@ -65,7 +64,7 @@ export function AppRoutes() {
         {/* ── Public routes (no auth required) ── */}
         <Route path={ROUTES.HOME} element={<StartPage />} />
         <Route path={ROUTES.CALLBACK} element={<Callback />} />
-        <Route path={ROUTES.LOGOUT} element={<LogoutLanding />} />
+        <Route path={ROUTES.LOGOUT} element={<Navigate to={ROUTES.HOME} replace />} />
 
         {/* ── Auth-gated routes (wrapped in AppShell) ── */}
         {/* PR 2 — search and node detail */}
