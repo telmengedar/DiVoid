@@ -24,6 +24,8 @@ export interface StatusVocabulary {
   forType: (type: string) => TypeStatuses;
   /** Declared statuses of all types in one lifecycle order, with every type's terminal statuses. */
   acrossTypes: TypeStatuses;
+  /** True when no type has a declared status. */
+  isEmpty: boolean;
 }
 
 const NO_STATUSES: TypeStatuses = { ordered: [], terminal: new Set() };
@@ -32,6 +34,7 @@ const NO_STATUSES: TypeStatuses = { ordered: [], terminal: new Set() };
 export const EMPTY_STATUS_VOCABULARY: StatusVocabulary = {
   forType: () => NO_STATUSES,
   acrossTypes: NO_STATUSES,
+  isEmpty: true,
 };
 
 function compareNames(a: string, b: string): number {
@@ -154,6 +157,7 @@ export function buildStatusVocabulary(
       ordered: deriveTypeStatuses(allNames, allEdges).ordered,
       terminal: allTerminal,
     },
+    isEmpty: byType.size === 0,
   };
 }
 

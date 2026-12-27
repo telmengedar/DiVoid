@@ -251,6 +251,12 @@ describe('statusVocabulary', () => {
     expect(EMPTY_STATUS_VOCABULARY.acrossTypes.ordered).toEqual([]);
   });
 
+  it('statusVocabulary is empty only when no type has a declared status', () => {
+    expect(EMPTY_STATUS_VOCABULARY.isEmpty).toBe(true);
+    expect(buildStatusVocabulary([{ id: 1, name: 'open' }], [{ id: 9, name: 'type: task' }]).isEmpty).toBe(true);
+    expect(lifecycleVocabulary.isEmpty).toBe(false);
+  });
+
   it('mergeStatuses appends the other statuses by name and drops empty ones', () => {
     expect(mergeStatuses(['b', 'a'], ['z', 'a', '', 'c', 'z'])).toEqual(['b', 'a', 'c', 'z']);
   });

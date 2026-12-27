@@ -1,7 +1,7 @@
 import { StrictMode, useState } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -85,13 +85,17 @@ function Probe() {
 
 function Location() {
   const location = useLocation();
-  return <output aria-label="Current location">{location.pathname + location.search + location.hash}</output>;
+  const navigate = useNavigate();
+  return <>
+    <output aria-label="Current location">{location.pathname + location.search + location.hash}</output>
+    <button onClick={() => navigate(-1)}>Back</button>
+  </>;
 }
 
-function mount(path = '/nodes/42?view=graph#details') {
+function mount(path = '/nodes/42?view=graph#details', previous: string[] = []) {
   return render(
     <StrictMode>
-      <MemoryRouter initialEntries={[path]}>
+      <MemoryRouter initialEntries={[...previous, path]} initialIndex={previous.length}>
         <AuthProvider>
           <Location />
           <Routes><Route path="*" element={<ProtectedRoute><Probe /></ProtectedRoute>} /></Routes>
@@ -182,9 +186,30 @@ describe('API-key application session', () => {
     fireEvent.click(screen.getByText('Expire'));
     await screen.findByLabelText('API key');
     expect(screen.queryByText('First graph')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Current location')).toHaveTextContent('/nodes/42?view=graph#details');
     await signIn('second-test-key');
     expect(screen.getByText('Second reader')).toBeInTheDocument();
     expect(screen.queryByText('First reader')).not.toBeInTheDocument();
+  });
+
+  it('lands on the start page after sign-out', async () => {
+    mount();
+    await signIn();
+    fireEvent.click(screen.getByText('Sign out'));
+
+    await waitFor(() => expect(screen.getByLabelText('Current location').textContent).toBe('/'));
+    expect(screen.queryByText('First reader')).not.toBeInTheDocument();
+  });
+
+  it('replaces the signed-out page in the history', async () => {
+    mount(undefined, ['/before']);
+    await signIn();
+    fireEvent.click(screen.getByText('Sign out'));
+    await waitFor(() => expect(screen.getByLabelText('Current location').textContent).toBe('/'));
+
+    fireEvent.click(screen.getByText('Back'));
+
+    await waitFor(() => expect(screen.getByLabelText('Current location').textContent).toBe('/before'));
   });
 
   it('discards pending responses and the old identity cache when logging out and switching users', async () => {
