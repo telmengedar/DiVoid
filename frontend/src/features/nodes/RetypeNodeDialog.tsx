@@ -9,14 +9,14 @@
  *
  * Soft warning (design #2014 §9.1): fires when the node currently has
  * lifecycle state (non-empty status OR non-null severity) AND the target
- * type is outside the lifecycle-bearing allowlist (task, bug). Advisory only.
+ * type declares no statuses in a non-empty vocabulary. Advisory only.
  *
  * Design: DiVoid #14843 §9.1
  * Task: DiVoid node #2012
  * Backend PR: #149
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -25,23 +25,28 @@ import { z } from 'zod';
 import { usePatchNode } from './mutations';
 import { UNTYPED_VALUE } from '@/features/workspace/useWorkspaceFilters';
 import { useNodeTypes } from '@/features/workspace/useNodeTypes';
+import { useStatusVocabulary } from '@/features/vocabulary/useStatusVocabulary';
+import type { StatusVocabulary } from '@/features/vocabulary/statusVocabulary';
 import type { NodeDetails } from '@/types/divoid';
 
-/** Types whose lifecycle (status/severity) is meaningful and well-defined. */
-export const LIFECYCLE_BEARING_TYPES: readonly string[] = ['task', 'bug'] as const;
-
 /**
- * Returns true when the node has lifecycle state AND the target type is outside
- * the lifecycle-bearing allowlist.
- *
- * Lifecycle state per design #2014 §9.1: non-empty status OR non-null severity.
- * Pure membership + presence check — no aggregation, no backend call.
- * The backend allows ALL transitions regardless of this result.
+ * Tells whether retyping would leave a status or severity on a type that declares no statuses.
+ * @param node The node about to be retyped.
+ * @param targetTypeName The new type; an empty string means untyped.
+ * @param vocabulary The status vocabulary; an empty one never warns.
+ * @returns True when the soft warning applies.
  */
-export function shouldWarnOnRetype(node: NodeDetails, targetTypeName: string): boolean {
+export function shouldWarnOnRetype(
+  node: NodeDetails,
+  targetTypeName: string,
+  vocabulary: StatusVocabulary,
+): boolean {
   const hasLifecycleState = (node.status != null && node.status !== '') || node.severity != null;
-  const targetBearsCycle = LIFECYCLE_BEARING_TYPES.includes(targetTypeName);
-  return hasLifecycleState && !targetBearsCycle;
+  return (
+    hasLifecycleState &&
+    !vocabulary.isEmpty &&
+    vocabulary.forType(targetTypeName).ordered.length === 0
+  );
 }
 
 const retypeSchema = z.object({
@@ -70,19 +75,13 @@ interface RetypeNodeDialogProps {
 }
 
 /**
- * RetypeNodeDialog — lets the user change an existing node's type.
- *
- * Issues PATCH /api/nodes/{id} with { op:'replace', path:'/type', value } where
- * value is the new type name (empty string = untyped).
- *
- * Shows a soft, non-blocking warning when the node carries lifecycle state
- * (status set) and the target type is not in LIFECYCLE_BEARING_TYPES.
+ * Dialog that patches a node's type (empty means untyped), with a non-blocking warning when the
+ * node has a status or severity and the new type declares no statuses.
  */
 export function RetypeNodeDialog({ open, onOpenChange, node }: RetypeNodeDialogProps) {
   const mutation = usePatchNode(node.id);
   const { options: typeOptions } = useNodeTypes();
-
-  const [showWarning, setShowWarning] = useState(false);
+  const { vocabulary } = useStatusVocabulary();
 
   const {
     register,
@@ -97,22 +96,17 @@ export function RetypeNodeDialog({ open, onOpenChange, node }: RetypeNodeDialogP
 
   const typeValue = watch('type');
 
+  const showWarning = shouldWarnOnRetype(node, toApiValue(typeValue), vocabulary);
+
   useEffect(() => {
     if (open) {
       reset({ type: node.type ?? UNTYPED_DISPLAY });
-      setShowWarning(false);
     }
   }, [open, node.type, reset]);
-
-  useEffect(() => {
-    const apiValue = toApiValue(typeValue);
-    setShowWarning(shouldWarnOnRetype(node, apiValue));
-  }, [typeValue, node]);
 
   const handleOpenChange = (isOpen: boolean) => {
     if (!isOpen) {
       mutation.reset();
-      setShowWarning(false);
     }
     onOpenChange(isOpen);
   };

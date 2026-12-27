@@ -6,6 +6,8 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import type { NodeDetails, PatchOperation } from '@/types/divoid';
 import { BASE_URL } from '@/test/msw/handlers';
+import { LIFECYCLE_STATUS_NODES, LIFECYCLE_TYPE_DOCS } from '@/features/vocabulary/lifecycleFixtures';
+import { VocabularyProbe } from '@/features/vocabulary/VocabularyProbe';
 
 /** Node owned by user id 1 (matches the owner fixture user). */
 const ownerNode: NodeDetails = {
@@ -118,6 +120,7 @@ function renderDialog(node: NodeDetails) {
   return render(
     <QueryClientProvider client={qc}>
       <EditNodeDialog open onOpenChange={vi.fn()} node={node} />
+      <VocabularyProbe />
     </QueryClientProvider>,
   );
 }
@@ -215,11 +218,9 @@ describe('EditNodeDialog — Access field', () => {
  *     block inside `onSubmit`. The PATCH body carries no `/refinement` op →
  *     `capturedBody` assertion fails with a concrete mismatch.
  *
- *  T5 (shown for a type with no status vocabulary): revert the JSX so the
- *     Refinement input is wrapped in `{statusOptions && (...)}` alongside
- *     Status. For a `documentation`-typed node (no status dropdown), the
- *     input would disappear → `getByLabelText('Refinement')` throws. This is
- *     the concrete pin for "refinement is not type-gated like status" (#14810).
+ *  T5 (shown for a type with no status vocabulary): gate the Refinement input
+ *     on the type declaring statuses. For a `documentation`-typed node the
+ *     input would disappear → `getByLabelText('Refinement')` throws.
  *
  *  T6 (open vocabulary — no allow-list): typing a value the schema/UI has
  *     never seen still reaches the PATCH body verbatim. There is no enum in
@@ -243,7 +244,6 @@ describe('EditNodeDialog — Refinement field (DiVoid #14811)', () => {
       expect(screen.getByRole('textbox', { name: /name/i })).toBeInTheDocument();
     });
 
-    expect(screen.queryByLabelText('Status')).toBeNull();
     expect(screen.getByLabelText('Refinement')).toBeInTheDocument();
   });
 
@@ -456,13 +456,56 @@ describe('EditNodeDialog — status field', () => {
     expect(capturedBody).toEqual([{ op: 'replace', path: '/status', value: null }]);
   });
 
-  it('EditNodeDialog shows a bug status and suggests the canonical bug statuses', async () => {
+  it("EditNodeDialog suggests the statuses the node's type declares", async () => {
+    vocabularyNodes = { status: LIFECYCLE_STATUS_NODES, docs: LIFECYCLE_TYPE_DOCS };
     renderDialog({ ...taskNode, type: 'bug', status: 'triaged' });
 
     expect(await screen.findByLabelText('Status')).toHaveValue('triaged');
-    const suggestions = [...document.querySelectorAll('#edit-status-options option')].map((o) =>
-      o.getAttribute('value'),
-    );
-    expect(suggestions).toContain('fixed');
+    await waitFor(() => {
+      expect(
+        [...document.querySelectorAll('#edit-status-options option')].map((o) => o.getAttribute('value')),
+      ).toEqual(['new']);
+    });
+  });
+
+  it.each(['', 'documentation'])(
+    'EditNodeDialog shows and saves the status for type "%s", which declares none in a filled vocabulary',
+    async (type) => {
+      vocabularyNodes = { status: LIFECYCLE_STATUS_NODES, docs: LIFECYCLE_TYPE_DOCS };
+      const user = userEvent.setup();
+      let capturedBody: PatchOperation[] | null = null;
+      servePatchCapture((body) => {
+        capturedBody = body;
+      });
+
+      renderDialog({ ...taskNode, type, status: 'stale' });
+      await screen.findByTestId('vocabulary-loaded');
+
+      const status = screen.getByLabelText('Status');
+      expect(status).toHaveValue('stale');
+      expect(document.querySelectorAll('#edit-status-options option')).toHaveLength(0);
+      await user.clear(status);
+      await user.type(status, 'parked');
+      await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+      await waitFor(() => expect(capturedBody).not.toBeNull());
+      expect(capturedBody).toEqual([{ op: 'replace', path: '/status', value: 'parked' }]);
+    },
+  );
+
+  it('EditNodeDialog offers a status control for an untyped node and saves free text', async () => {
+    const user = userEvent.setup();
+    let capturedBody: PatchOperation[] | null = null;
+    servePatchCapture((body) => {
+      capturedBody = body;
+    });
+
+    renderDialog({ ...taskNode, type: '', status: null });
+
+    await user.type(await screen.findByLabelText('Status'), 'parked');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(capturedBody).not.toBeNull());
+    expect(capturedBody).toEqual([{ op: 'replace', path: '/status', value: 'parked' }]);
   });
 });

@@ -6,10 +6,11 @@
  *      { op:'replace', path:'/type', value:'documentation' }.
  *  T2  Retype to untyped: user selects "(untyped)"; PATCH value is ''.
  *  T3  No-op: user submits the same type that is already set; no PATCH issued.
- *  T4  Warning visible when node has status AND target type not in allowlist.
- *  T5  No warning when target type IS in allowlist (task/bug).
- *  T6  No warning when node has NO status, even targeting a non-lifecycle type.
- *  T7  Warning disappears when user changes selection back to a lifecycle type.
+ *  T4  Warning visible when node has status AND target type declares no statuses.
+ *  T5  No warning when the target type declares statuses.
+ *  T6  No warning when node has NO status, even targeting a type without statuses.
+ *  T7  Warning disappears when user changes selection to a type with statuses.
+ *  T10 No warning while the vocabulary is empty; it appears once one is read.
  *  T8  shouldWarnOnRetype — pure-function unit tests covering all heuristic branches
  *      (T8a–T8f: status branch; T8g–T8h: severity branch per design #2014 §9.1).
  *  T9  toApiValue — unit tests for the form-value → API-value conversion.
@@ -30,7 +31,7 @@
  *  T4: revert `shouldWarnOnRetype` to return `false` always.
  *      The warning alert disappears from the DOM → findByRole('alert') rejects.
  *
- *  T5: revert the `!targetBearsCycle` condition to `true` always.
+ *  T5: drop the declared-statuses condition.
  *      Warning shows even for 'task' → T5 fails with "expected null, got element".
  *
  *  T6: revert the `node.status != null` guard to `true` always.
@@ -43,7 +44,7 @@
  *       T8g assertion `toBe(true)` becomes `toBe(false)` → fails.
  *
  *  T8h: severity set + lifecycle target → does NOT warn.
- *       Load-bearing: change `!targetBearsCycle` to `true` always.
+ *       Load-bearing: drop the declared-statuses condition.
  *       T8h assertion `toBe(false)` becomes `toBe(true)` → fails.
  */
 
@@ -55,6 +56,13 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import type { NodeDetails, PatchOperation } from '@/types/divoid';
 import { BASE_URL } from '@/test/msw/handlers';
+import { EMPTY_STATUS_VOCABULARY } from '@/features/vocabulary/statusVocabulary';
+import {
+  LIFECYCLE_STATUS_NODES,
+  LIFECYCLE_TYPE_DOCS,
+  lifecycleVocabulary,
+} from '@/features/vocabulary/lifecycleFixtures';
+import { statusVocabularyQueryKey } from '@/features/vocabulary/useStatusVocabulary';
 import { shouldWarnOnRetype, toApiValue, UNTYPED_DISPLAY } from './RetypeNodeDialog';
 
 const taskNode: NodeDetails = {
@@ -89,7 +97,16 @@ const typeCatalog = {
   total: 3,
 };
 
+let vocabularyNodes = { status: LIFECYCLE_STATUS_NODES, docs: LIFECYCLE_TYPE_DOCS };
+
 const server = setupServer(
+  http.get(`${BASE_URL}/nodes`, ({ request }) => {
+    const type = new URL(request.url).searchParams.get('type');
+    return HttpResponse.json({
+      result: type === 'status' ? vocabularyNodes.status : vocabularyNodes.docs,
+      total: 0,
+    });
+  }),
   http.get(`${BASE_URL}/users/me`, () =>
     HttpResponse.json({
       id: 1,
@@ -107,6 +124,7 @@ const server = setupServer(
 beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }));
 afterEach(() => {
   server.resetHandlers();
+  vocabularyNodes = { status: LIFECYCLE_STATUS_NODES, docs: LIFECYCLE_TYPE_DOCS };
   vi.clearAllMocks();
 });
 afterAll(() => server.close());
@@ -157,11 +175,16 @@ function renderDialogSync(node: NodeDetails) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const view = render(
     <QueryClientProvider client={qc}>
       <RetypeNodeDialog open onOpenChange={vi.fn()} node={node} />
     </QueryClientProvider>,
   );
+  return { ...view, qc };
+}
+
+async function vocabularyRead(qc: QueryClient) {
+  await waitFor(() => expect(qc.getQueryData(statusVocabularyQueryKey)).toBeDefined());
 }
 
 describe('RetypeNodeDialog — PATCH body shape', () => {
@@ -239,23 +262,25 @@ describe('RetypeNodeDialog — PATCH body shape', () => {
 });
 
 describe('RetypeNodeDialog — soft warning heuristic', () => {
-  it('T4: warning visible when node has status and target type is outside allowlist', async () => {
+  it('T4: warning visible when node has status and target type declares no statuses', async () => {
     const user = userEvent.setup();
 
-    renderDialogSync(statusDocNode);
+    const { qc } = renderDialogSync({ ...statusDocNode, type: 'task' });
+    await vocabularyRead(qc);
+    expect(screen.queryByRole('alert')).toBeNull();
 
     const input = await screen.findByLabelText('Type');
     await user.clear(input);
     await user.type(input, 'project');
 
-    await screen.findByRole('alert');
-    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
   });
 
-  it('T5: no warning when target type IS in allowlist (task)', async () => {
+  it('T5: no warning when the target type declares statuses', async () => {
     const user = userEvent.setup();
 
     renderDialogSync(statusDocNode);
+    await screen.findByRole('alert');
 
     const input = await screen.findByLabelText('Type');
     await user.clear(input);
@@ -267,16 +292,18 @@ describe('RetypeNodeDialog — soft warning heuristic', () => {
   it('T6: no warning when node has no status', async () => {
     const user = userEvent.setup();
 
-    renderDialogSync(docNode);
+    const { qc } = renderDialogSync(docNode);
+    await vocabularyRead(qc);
 
     const input = await screen.findByLabelText('Type');
     await user.clear(input);
     await user.type(input, 'project');
 
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(input).toHaveValue('project');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('T7: warning disappears after user switches back to a lifecycle-bearing type', async () => {
+  it('T7: warning disappears after user switches to a type with declared statuses', async () => {
     const user = userEvent.setup();
 
     renderDialogSync(statusDocNode);
@@ -292,39 +319,83 @@ describe('RetypeNodeDialog — soft warning heuristic', () => {
 
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
+
+  it('T7b: no warning for a target with statuses typed with surrounding spaces', async () => {
+    const user = userEvent.setup();
+
+    renderDialogSync(statusDocNode);
+    await screen.findByRole('alert');
+
+    const input = await screen.findByLabelText('Type');
+    await user.clear(input);
+    await user.type(input, '  bug  ');
+
+    expect(input).toHaveValue('  bug  ');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('T10a: the warning appears once the vocabulary is read, without any input', async () => {
+    renderDialogSync(statusDocNode);
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+
+  it('T10b: no warning when the graph declares no statuses', async () => {
+    vocabularyNodes = { status: [], docs: [] };
+    const user = userEvent.setup();
+
+    const { qc } = renderDialogSync(statusDocNode);
+    await vocabularyRead(qc);
+
+    const input = await screen.findByLabelText('Type');
+    await user.clear(input);
+    await user.type(input, 'project');
+
+    expect(input).toHaveValue('project');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });
 
 describe('shouldWarnOnRetype — pure function', () => {
-  it('T8a: status set + non-lifecycle target → true', () => {
-    expect(shouldWarnOnRetype({ ...taskNode, status: 'open' }, 'documentation')).toBe(true);
+  const warns = (node: NodeDetails, target: string) =>
+    shouldWarnOnRetype(node, target, lifecycleVocabulary);
+
+  it('T8a: status set + target without statuses → true', () => {
+    expect(warns(taskNode, 'documentation')).toBe(true);
   });
 
-  it('T8b: status set + lifecycle target (task) → false', () => {
-    expect(shouldWarnOnRetype({ ...taskNode, status: 'open' }, 'task')).toBe(false);
+  it('T8b: status set + target declaring statuses (task) → false', () => {
+    expect(warns(taskNode, 'task')).toBe(false);
   });
 
-  it('T8c: status set + lifecycle target (bug) → false', () => {
-    expect(shouldWarnOnRetype({ ...taskNode, status: 'open' }, 'bug')).toBe(false);
+  it('T8c: status set + target declaring statuses (bug) → false', () => {
+    expect(warns(taskNode, 'bug')).toBe(false);
   });
 
-  it('T8d: status null + non-lifecycle target → false', () => {
-    expect(shouldWarnOnRetype({ ...taskNode, status: null }, 'documentation')).toBe(false);
+  it('T8d: status null + target without statuses → false', () => {
+    expect(warns({ ...taskNode, status: null }, 'documentation')).toBe(false);
   });
 
-  it('T8e: status null + lifecycle target → false', () => {
-    expect(shouldWarnOnRetype({ ...taskNode, status: null }, 'task')).toBe(false);
+  it('T8e: status empty + target without statuses → false', () => {
+    expect(warns({ ...taskNode, status: '' }, 'documentation')).toBe(false);
   });
 
   it('T8f: status set + empty string target (untyped) → true', () => {
-    expect(shouldWarnOnRetype({ ...taskNode, status: 'open' }, '')).toBe(true);
+    expect(warns(taskNode, '')).toBe(true);
   });
 
-  it('T8g: severity set, status null, non-lifecycle target → true (severity counts as lifecycle state)', () => {
-    expect(shouldWarnOnRetype({ ...docNode, status: null, severity: 2 }, 'documentation')).toBe(true);
+  it('T8g: severity set, status null, target without statuses → true', () => {
+    expect(warns({ ...docNode, status: null, severity: 2 }, 'documentation')).toBe(true);
   });
 
-  it('T8h: severity set, lifecycle target (bug) → false (target bears lifecycle)', () => {
-    expect(shouldWarnOnRetype({ ...docNode, status: null, severity: 2 }, 'bug')).toBe(false);
+  it('T8h: severity set, target declaring statuses → false', () => {
+    expect(warns({ ...docNode, status: null, severity: 2 }, 'bug')).toBe(false);
+  });
+
+  it('shouldWarnOnRetype does not warn when the vocabulary is empty', () => {
+    expect(warns(taskNode, 'documentation')).toBe(true);
+    expect(shouldWarnOnRetype(taskNode, 'documentation', EMPTY_STATUS_VOCABULARY)).toBe(false);
   });
 });
 

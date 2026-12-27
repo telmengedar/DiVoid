@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { delay, http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { AppRoutes } from '@/app/routes';
@@ -59,11 +59,22 @@ function session(isAuthenticated: boolean) {
   } as unknown as ReturnType<typeof useAuth>);
 }
 
-function mount() {
+function Location() {
+  const navigate = useNavigate();
+  return (
+    <>
+      <span data-testid="location">{useLocation().pathname}</span>
+      <button type="button" onClick={() => navigate(-1)}>Back</button>
+    </>
+  );
+}
+
+function mount(...entries: string[]) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter initialEntries={['/']}>
+      <MemoryRouter initialEntries={entries.length ? entries : ['/']} initialIndex={Math.max(entries.length - 1, 0)}>
         <AppRoutes />
+        <Location />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -78,6 +89,24 @@ describe('StartPage', () => {
     expect(await screen.findByRole('heading', { name: 'Welcome aboard' })).toBeInTheDocument();
     expect(loginButton()).toBeInTheDocument();
     expect(signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it('forwards the post-logout address to the start page without signing in again', async () => {
+    mount('/logout');
+
+    expect(await screen.findByRole('heading', { name: 'Welcome aboard' })).toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toBe('/');
+    expect(loginButton()).toBeInTheDocument();
+    expect(signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it('leaves no history entry for the post-logout address', async () => {
+    mount('/before', '/logout');
+    await screen.findByRole('heading', { name: 'Welcome aboard' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+
+    await vi.waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/before'));
   });
 
   it("Login starts the session's sign-in", () => {

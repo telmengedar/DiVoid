@@ -2,10 +2,8 @@
  * EditNodeDialog — "Edit" dialog on the node detail page.
  *
  * Patches name, status, and refinement via PATCH /api/nodes/{id}.
- * Status field is only shown when the node type carries a status
- * (task or bug). Refinement is a free-text input shown for every node type —
- * unlike status it is not type-gated (DiVoid #14810 §"Casing and vocabulary":
- * no enum, no allow-list and no per-type value table for this field). Admin-only
+ * Status and refinement are free-text fields shown for every node type; status
+ * suggests the statuses the node's type declares. Admin-only
  * fields (Permissions) are guarded via useWhoami.
  *
  * On success: the node detail query is invalidated by the mutation hook;
@@ -22,7 +20,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { usePatchNode } from './mutations';
-import { editNodeSchema, statusOptionsForType, type EditNodeFormValues } from './schemas';
+import { editNodeSchema, type EditNodeFormValues } from './schemas';
 import { useStatusVocabulary } from '@/features/vocabulary/useStatusVocabulary';
 import { StatusField } from '@/components/common/StatusField';
 import { NodeAccessFields } from './NodeAccessFields';
@@ -41,7 +39,6 @@ export function EditNodeDialog({ open, onOpenChange, node }: EditNodeDialogProps
   const { data: whoami } = useWhoami();
 
   const { vocabulary } = useStatusVocabulary();
-  const statusOptions = statusOptionsForType(node.type, vocabulary);
 
   /**
    * Gate: mirrors NodeAuthorization.BuildOwnerPredicate — only the node's owner
@@ -177,10 +174,11 @@ export function EditNodeDialog({ open, onOpenChange, node }: EditNodeDialogProps
               )}
             </div>
 
-            {/* Status — only for task/bug */}
-            {statusOptions !== null && (
-              <StatusField id="edit-status" registration={register('status')} suggestions={statusOptions} />
-            )}
+            <StatusField
+              id="edit-status"
+              registration={register('status')}
+              suggestions={vocabulary.forType(node.type).ordered}
+            />
 
             <div className="flex flex-col gap-1">
               <label htmlFor="edit-refinement" className="text-sm font-medium">
