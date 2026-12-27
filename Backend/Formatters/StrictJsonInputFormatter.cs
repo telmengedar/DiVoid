@@ -33,7 +33,7 @@ public class StrictJsonInputFormatter(ILogger<StrictJsonInputFormatter> logger) 
             return result;
 
         body.Position = 0;
-        List<UnknownRequestField> unknown = RequestFieldCheck.FindUnknown(Json.Read(body), context.ModelType);
+        List<UnknownRequestField> unknown = RequestFieldCheck.Check(Json.Read(body), context.ModelType);
         if (unknown.Count == 0)
             return result;
 

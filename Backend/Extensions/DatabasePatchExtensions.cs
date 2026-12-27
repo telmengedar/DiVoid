@@ -105,7 +105,9 @@ public static class DatabasePatchExtensions {
             throw new ArgumentException(message, e);
         }
 
-        if (targettype.IsEnum && value == null || value is double number && !double.IsFinite(number))
+        if (targettype.IsEnum && value == null
+            || value is double number && !double.IsFinite(number)
+            || targettype == typeof(bool) && !BooleanValue.Matches(patch.Value))
             throw new ArgumentException(message);
         return value;
     }

@@ -119,7 +119,6 @@ public class NodePatchValueTypeHttpTests
     [TestCase("/access", null)]
     [TestCase("/x", null)]
     [TestCase("/ownerId", null)]
-    [TestCase("/skipEmbedding", null)]
     public async Task Patch_ConvertibleValue_Returns200(string path, object? value)
     {
         using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory();
