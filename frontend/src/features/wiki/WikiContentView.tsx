@@ -6,7 +6,7 @@
  *  - Empty-state "Add markdown" / "Upload file" buttons when !contentType.
  *
  * Rendering:
- *  - text/* / application/json → markdown via ReactMarkdown + rehype-sanitize.
+ *  - text/* / application/json → markdown via MarkdownView.
  *  - binary contentType present → placeholder (download deferred).
  *  - no contentType → empty-state buttons (W2) while node is loaded;
  *    skeleton while node is loading.
@@ -28,9 +28,7 @@
  */
 
 import { useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeSanitize from 'rehype-sanitize';
+import { MarkdownView } from '@/components/common/MarkdownView';
 import { Pencil, X, FileText, UploadCloud } from 'lucide-react';
 import { useNodeContent } from '@/features/nodes/useNodeContent';
 import { isTextShaped, MarkdownEditorSurface } from '@/features/nodes/MarkdownEditorSurface';
@@ -186,15 +184,11 @@ export function WikiContentView({ node }: WikiContentViewProps) {
           (no content yet)
         </p>
       ) : (
-        <div
-          className="prose prose-sm dark:prose-invert max-w-none"
+        <MarkdownView
           aria-label="Node content"
           data-testid="wiki-content"
-        >
-          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
-            {content}
-          </ReactMarkdown>
-        </div>
+          content={content}
+        />
       )}
     </div>
   );

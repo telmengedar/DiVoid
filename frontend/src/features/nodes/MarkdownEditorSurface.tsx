@@ -7,7 +7,7 @@
  * Behaviour:
  *  - When the node already has text-shaped content (text/* or application/json),
  *    the editor is pre-loaded with the current content via useNodeContent.
- *  - Two tabs: "Write" (plain <textarea>) and "Preview" (same ReactMarkdown
+ *  - Two tabs: "Write" (plain <textarea>) and "Preview" (same MarkdownView
  *    renderer used on the read path — no duplicate library).
  *  - Save commits via useUploadContent with Content-Type: text/markdown; charset=utf-8.
  *    The mutation's onSuccess invalidates nodeContentQueryKey so the read path
@@ -27,9 +27,7 @@
  */
 
 import { useState, useCallback } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeSanitize from 'rehype-sanitize';
+import { MarkdownView } from '@/components/common/MarkdownView';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Save, Eye, Pencil, X } from 'lucide-react';
@@ -177,11 +175,7 @@ export function MarkdownEditorSurface({
         hidden={tab !== 'preview'}
       >
         {draft.trim() ? (
-          <div className="prose prose-sm dark:prose-invert max-w-none px-4 py-3">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
-              {draft}
-            </ReactMarkdown>
-          </div>
+          <MarkdownView className="px-4 py-3" content={draft} />
         ) : (
           <p className="px-4 py-3 text-sm text-muted-foreground italic">Nothing to preview.</p>
         )}

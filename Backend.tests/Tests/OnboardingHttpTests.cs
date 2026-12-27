@@ -74,6 +74,13 @@ public class OnboardingHttpTests {
     static Task<HttpResponseMessage> Read(JwtAuthFixture fixture)
         => Send(fixture, HttpMethod.Get, Rest.Path(TestSetup.BaseUrl, "api/onboarding"), null);
 
+    static async Task<HttpResponseMessage> ReadWith(JwtAuthFixture fixture, string header, string value) {
+        IHttpService http = fixture.HttpService();
+        using HttpRequestMessage request = await http.CreateRequest(Rest.Path(TestSetup.BaseUrl, "api/onboarding"), HttpMethod.Get, null);
+        request.Headers.Add(header, value);
+        return await http.Send<HttpResponseMessage>(request, null);
+    }
+
     static async Task ChooseAccepted(JwtAuthFixture fixture, string token, long nodeId) {
         using HttpResponseMessage chosen = await Choose(fixture, token, nodeId);
         Assert.That(chosen.StatusCode, Is.EqualTo(HttpStatusCode.OK), await chosen.Content.ReadAsStringAsync());
@@ -118,8 +125,51 @@ public class OnboardingHttpTests {
             Assert.That(await page.Content.ReadAsByteArrayAsync(), Is.EqualTo(Encoding.UTF8.GetBytes("# Welcome\nGrüße\n")));
             Assert.That(page.Content.Headers.ContentType!.ToString(), Is.EqualTo("text/markdown; charset=utf-8"));
             Assert.That(page.Headers.Concat(page.Content.Headers).Select(header => header.Key),
-                Is.SubsetOf(new[] { "Content-Type", "Content-Length" }));
+                Is.SubsetOf(new[] { "Content-Type", "Content-Length", "Vary" }));
             Assert.That(Problems(log), Is.EqualTo(before));
+        }
+    }
+
+    [TestCase(true), TestCase(false), Parallelizable]
+    public async Task GetPage_BrowserPageLoad_RedirectsToSiteRoot(bool chosen) {
+        (JwtAuthFixture fixture, _, string admin) = await Start();
+        using (fixture) {
+            if (chosen)
+                await ChooseAccepted(fixture, admin, await CreateNode(fixture, admin, "page", "welcome"));
+
+            using HttpResponseMessage page = await ReadWith(fixture, "Sec-Fetch-Dest", "document");
+
+            Assert.That(page.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
+            Assert.That(page.Headers.Location!.OriginalString, Is.EqualTo("/"));
+        }
+    }
+
+    [TestCase("Accept", "*/*"), TestCase("Accept", "text/html"), TestCase("Sec-Fetch-Dest", "empty"), Parallelizable]
+    public async Task GetPage_WithoutPageLoadHeader_ServesMarkdown(string header, string value) {
+        (JwtAuthFixture fixture, _, string admin) = await Start();
+        using (fixture) {
+            await ChooseAccepted(fixture, admin, await CreateNode(fixture, admin, "page", "# Welcome"));
+
+            using HttpResponseMessage page = await ReadWith(fixture, header, value);
+
+            string body = await page.Content.ReadAsStringAsync();
+            Assert.That(page.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
+            Assert.That(body, Is.EqualTo("# Welcome"));
+            Assert.That(page.Content.Headers.ContentType!.ToString(), Is.EqualTo("text/markdown; charset=utf-8"));
+        }
+    }
+
+    [TestCase(true, "document", HttpStatusCode.Redirect), TestCase(true, "empty", HttpStatusCode.OK), TestCase(false, "empty", HttpStatusCode.NotFound), Parallelizable]
+    public async Task GetPage_AnyAnswer_VariesByFetchDestination(bool chosen, string destination, HttpStatusCode expected) {
+        (JwtAuthFixture fixture, _, string admin) = await Start();
+        using (fixture) {
+            if (chosen)
+                await ChooseAccepted(fixture, admin, await CreateNode(fixture, admin, "page", "welcome"));
+
+            using HttpResponseMessage page = await ReadWith(fixture, "Sec-Fetch-Dest", destination);
+
+            Assert.That(page.StatusCode, Is.EqualTo(expected), await page.Content.ReadAsStringAsync());
+            Assert.That(page.Headers.Vary, Does.Contain("Sec-Fetch-Dest"));
         }
     }
 

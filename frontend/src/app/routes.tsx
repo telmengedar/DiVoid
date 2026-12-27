@@ -7,7 +7,7 @@
  * PR 5 step 1 routes: /tasks, /tasks/orgs/:orgId, /tasks/projects/:projectId
  *
  * Auth-gated routes are wrapped in ProtectedRoute.
- * Public routes (/callback, /logout) are never gated.
+ * Public routes (/, /callback, /logout) are never gated; / chooses its content by session.
  *
  * LocationTracker: a side-effect-only component that writes the previous in-app
  * location to sessionStorage('divoid.lastLocation') on every navigation.
@@ -20,7 +20,7 @@ import { LocationTracker } from './LocationTracker';
 import { ProtectedRoute } from '@/features/auth/ProtectedRoute';
 import { Callback } from '@/features/auth/Callback';
 import { LogoutLanding } from '@/features/auth/LogoutLanding';
-import { LandingPage } from '@/features/auth/LandingPage';
+import { StartPage } from '@/features/auth/StartPage';
 import { AppShell } from '@/components/layout';
 import { ROUTES } from '@/lib/constants';
 
@@ -63,21 +63,11 @@ export function AppRoutes() {
       <LocationTracker />
       <Routes>
         {/* ── Public routes (no auth required) ── */}
+        <Route path={ROUTES.HOME} element={<StartPage />} />
         <Route path={ROUTES.CALLBACK} element={<Callback />} />
         <Route path={ROUTES.LOGOUT} element={<LogoutLanding />} />
 
         {/* ── Auth-gated routes (wrapped in AppShell) ── */}
-        <Route
-          path={ROUTES.HOME}
-          element={
-            <ProtectedRoute>
-              <AppShell>
-                <LandingPage />
-              </AppShell>
-            </ProtectedRoute>
-          }
-        />
-
         {/* PR 2 — search and node detail */}
         <Route
           path={ROUTES.SEARCH}

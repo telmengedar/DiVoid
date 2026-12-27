@@ -21,9 +21,7 @@
 
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeSanitize from 'rehype-sanitize';
+import { MarkdownView } from '@/components/common/MarkdownView';
 import { toast } from 'sonner';
 import { Pencil, Repeat2, Trash2, Link2, Unlink, UploadCloud, X, FileText } from 'lucide-react';
 import { formatNodeAccess } from './nodeAccess';
@@ -235,14 +233,10 @@ function ContentRegion({ nodeId, contentType, canWrite }: ContentRegionProps) {
           {!content ? (
             <p className="text-sm text-muted-foreground italic">No content.</p>
           ) : isMarkdown ? (
-            <div
-              className="prose prose-sm dark:prose-invert max-w-none"
+            <MarkdownView
               aria-label="Node content"
-            >
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
-                {content}
-              </ReactMarkdown>
-            </div>
+              content={content}
+            />
           ) : (
             <pre className="text-sm font-mono whitespace-pre-wrap break-words bg-muted/40 rounded-md p-4 overflow-x-auto">
               {content}
