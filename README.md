@@ -10,11 +10,11 @@ Requires Docker with Compose 2.24 or later.
 
 1. `docker compose up -d --build`
 2. `docker compose exec divoid sh -c "cat /run/secrets/admin-key"` shows the admin API key.
-3. Open `http://localhost:8080` and log in with that key. MCP servers and agents use `http://localhost:8080/api` with the key as Bearer token.
+3. Open `http://localhost:8080`, press Login and enter that key. MCP servers and agents use `http://localhost:8080/api` with the key as Bearer token.
 
 This starts PostgreSQL with pgvector, the API and the web UI. The key pepper, the database password and the admin key are generated on the first start and kept in the `secrets` volume. The first start takes a while: the backend image runs qualified unit tests while it builds, and the embedding model (about 350 MB) is downloaded before the API answers.
 
-The first start also copies the starter guides from `guides/` into the graph. `http://localhost:8080/api/onboarding` then serves the getting-started guide without a login; point a new agent at it and give it a one-time enrollment token. This makes one for a new agent called `<name>`. It works once, for 24 hours, and is the `token` field of the last line:
+The first start also copies the starter guides from `guides/` into the graph. `http://localhost:8080/api/onboarding` then serves the getting-started guide without a login. An agent gets the markdown; a browser is sent to the start page, which shows it rendered. Point a new agent at that address and give it a one-time enrollment token. This makes one for a new agent called `<name>`. It works once, for 24 hours, and is the `token` field of the last line:
 
 ```sh
 docker compose exec divoid dotnet Backend.Host.dll enroll --name <name>

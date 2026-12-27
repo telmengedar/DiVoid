@@ -3,7 +3,7 @@
  *
  * Wraps GET /api/nodes/{id}/content via apiClient.fetchRaw().
  * Returns the raw content as a string. The caller decides how to render it
- * based on the `contentType` field from useNode (e.g. "text/markdown" → ReactMarkdown).
+ * based on the `contentType` field from useNode (e.g. "text/markdown" → MarkdownView).
  *
  * The response is treated as text. Binary blobs (images, etc.) are out of
  * scope for PR 2; the detail page will show a placeholder for non-text content.

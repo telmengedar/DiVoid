@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { AuthProvider } from './AuthProvider';
+import { AppRoutes } from '@/app/routes';
 import { ProtectedRoute } from './ProtectedRoute';
 import { useAuth } from './AppSession';
 import { useWhoami } from './useWhoami';
@@ -107,6 +108,24 @@ async function signIn(value = 'first-test-key') {
 }
 
 describe('API-key application session', () => {
+  it('leads from the public start page to the key form through Login', async () => {
+    server.use(http.get(`${base}/onboarding`, () => new HttpResponse('# Welcome aboard')));
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole('heading', { name: 'Welcome aboard' });
+    expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Login' }));
+
+    expect(await screen.findByLabelText('API key')).toBeInTheDocument();
+    expect(identityRequests).toEqual([]);
+  });
+
   it('validates identity before admitting a real protected node query and resumes the untouched deep link', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });

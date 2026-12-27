@@ -69,6 +69,8 @@ export const API = {
     ADJACENCY: '/nodes/links',
   },
   HEALTH: '/health',
+  /** Public onboarding markdown, readable without a session. */
+  ONBOARDING: '/onboarding',
   /** GET /api/types — live node-type catalog (task #485 / #486). */
   TYPES: '/types',
 } as const;

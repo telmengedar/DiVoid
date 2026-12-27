@@ -2,6 +2,7 @@ using Backend.Models.Onboarding;
 using Backend.Services.Onboarding;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 
 namespace Backend.Controllers.V1;
 
@@ -11,18 +12,27 @@ namespace Backend.Controllers.V1;
 [Route("api/onboarding")]
 [ApiController]
 public class OnboardingController(ILogger<OnboardingController> logger, IOnboardingService onboardingService) : ControllerBase {
+    const string FetchDestination = "Sec-Fetch-Dest";
+
     readonly ILogger<OnboardingController> logger = logger;
     readonly IOnboardingService onboardingService = onboardingService;
 
     /// <summary>
     /// reads the onboarding page, which needs no login
     /// </summary>
-    /// <returns>markdown text of the page</returns>
+    /// <returns>markdown text of the page, or for a browser's page load a redirect to the site root</returns>
     [HttpGet]
     [AllowAnonymous]
     [ProducesResponseType(200)]
+    [ProducesResponseType(302)]
     [ProducesResponseType(404)]
-    public async Task<FileContentResult> GetPage() => File(await onboardingService.GetPage(), "text/markdown; charset=utf-8");
+    public async Task<IActionResult> GetPage() {
+        Response.Headers.Append(HeaderNames.Vary, FetchDestination);
+        if (Request.Headers[FetchDestination] == "document")
+            return Redirect("/");
+
+        return File(await onboardingService.GetPage(), "text/markdown; charset=utf-8");
+    }
 
     /// <summary>
     /// chooses the node whose content is the onboarding page
