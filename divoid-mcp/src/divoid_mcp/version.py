@@ -13,7 +13,7 @@ To update after verifying an API change is intentional:
 See docs/drift-policy.md for the full procedure.
 """
 
-__version__ = "0.35.0"
+__version__ = "0.38.0"
 
 # SHA-256 of the content of DiVoid #8 as of this release; drift is warning-only.
 PINNED_API_REF_HASH = "9f1fa2ea0748cc2b04b8cd2ce7c86e2877c67359bc7719175349497e4a393661"

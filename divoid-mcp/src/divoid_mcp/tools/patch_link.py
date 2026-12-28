@@ -45,11 +45,13 @@ import mcp.server.fastmcp as fastmcp
 from .. import http_client
 from ..config import DivoidConfig
 from ..errors import (
+    READ_BACK,
     InvariantViolation,
     backend_error_text,
     make_error_content,
     map_http_error,
     map_unreachable,
+    map_unreadable,
 )
 from ._link_details import normalize_link_detail
 
@@ -143,7 +145,8 @@ async def _execute(
                 "creates one."
             )
         code, msg = map_http_error(
-            result.status, result.body, config.api_key, "divoid_patch_link", explanation
+            result.status, result.body, config.api_key, "divoid_patch_link", explanation,
+            if_unknown=READ_BACK
         )
         logger.info(
             "divoid_patch_link source=%d target=%d err=%s status=%d",
@@ -154,13 +157,8 @@ async def _execute(
     try:
         link_data = result.json()
     except Exception as exc:
-        return {
-            "isError": True,
-            "content": make_error_content(
-                "divoid_bad_request",
-                f"divoid_patch_link: Could not parse response: {exc}",
-            ),
-        }
+        code, msg = map_unreadable(exc, config.api_key, "divoid_patch_link")
+        return {"isError": True, "content": make_error_content(code, msg)}
 
     logger.info("divoid_patch_link source=%d target=%d ok", source_id, target_id)
     return normalize_link_detail(link_data)

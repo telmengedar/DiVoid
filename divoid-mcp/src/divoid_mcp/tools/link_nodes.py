@@ -34,7 +34,7 @@ import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
 from ..config import DivoidConfig
-from ..errors import make_error_content, map_http_error, map_unreachable
+from ..errors import READ_BACK, make_error_content, map_http_error, map_unreachable
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +130,8 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
 
         if not result.ok:
             code, msg = map_http_error(
-                result.status, result.body, config.api_key, "divoid_link_nodes"
+                result.status, result.body, config.api_key, "divoid_link_nodes",
+                if_unknown=READ_BACK
             )
             logger.info(
                 "divoid_link_nodes source=%d target=%d err=%s status=%d",

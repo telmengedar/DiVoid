@@ -52,7 +52,14 @@ import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
 from ..config import DivoidConfig
-from ..errors import InvariantViolation, make_error_content, map_http_error, map_unreachable
+from ..errors import (
+    READ_BACK,
+    InvariantViolation,
+    make_error_content,
+    map_http_error,
+    map_unreachable,
+    map_unreadable,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -229,7 +236,9 @@ async def _execute(
         return {"isError": True, "content": make_error_content(code, msg)}
 
     if not result.ok:
-        code, msg = map_http_error(result.status, result.body, config.api_key, f"PATCH node #{id}")
+        code, msg = map_http_error(
+            result.status, result.body, config.api_key, f"PATCH node #{id}", if_unknown=READ_BACK,
+        )
         logger.info("divoid_patch_node id=%d err=%s status=%d", id, code, result.status)
         return {"isError": True, "content": make_error_content(code, msg)}
 
@@ -237,13 +246,8 @@ async def _execute(
     try:
         node_data = result.json()
     except Exception as exc:
-        return {
-            "isError": True,
-            "content": make_error_content(
-                "divoid_bad_request",
-                f"PATCH node #{id}: Could not parse response: {exc}",
-            ),
-        }
+        code, msg = map_unreadable(exc, config.api_key, f"PATCH node #{id}")
+        return {"isError": True, "content": make_error_content(code, msg)}
 
     logger.info("divoid_patch_node id=%d ok", id)
     return node_data

@@ -39,7 +39,13 @@ import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
 from ..config import DivoidConfig
-from ..errors import InvariantViolation, make_error_content, map_http_error, map_unreachable
+from ..errors import (
+    READ_BACK,
+    InvariantViolation,
+    make_error_content,
+    map_http_error,
+    map_unreachable,
+)
 from ._content import guard_exclusive, resolve_body
 
 logger = logging.getLogger(__name__)
@@ -142,6 +148,7 @@ async def _execute(
         code, msg = map_http_error(
             result.status, result.body, config.api_key,
             f"POST content for node #{id}",
+            if_unknown=READ_BACK,
         )
         logger.info("divoid_set_content id=%d err=%s status=%d", id, code, result.status)
         return {"isError": True, "content": make_error_content(code, msg)}
