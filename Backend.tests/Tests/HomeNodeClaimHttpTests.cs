@@ -27,7 +27,10 @@ public class HomeNodeClaimHttpTests {
         graph.Options(await graph.AddKeyAsync(user, permissions.Length == 0 ? ["read", "write"] : permissions));
 
     static Task<HttpResponseMessage> PatchMeAsync(NodeChangeFeedFixture graph, HttpOptions options, object? node, string op = "replace") =>
-        graph.HttpService().Patch<PatchOperation[], HttpResponseMessage>(Url("users", "me"), [new PatchOperation { Op = op, Path = "/homeNodeId", Value = node }], options);
+        SendPatchesAsync(graph, options, [new PatchOperation { Op = op, Path = "/homeNodeId", Value = node }]);
+
+    static Task<HttpResponseMessage> SendPatchesAsync(NodeChangeFeedFixture graph, HttpOptions options, PatchOperation[] patches) =>
+        graph.HttpService().Patch<PatchOperation[], HttpResponseMessage>(Url("users", "me"), patches, options);
 
     static async Task<long?> HomeAsync(NodeChangeFeedFixture graph, long user) =>
         (await graph.Users.GetUserById(user)).HomeNodeId;
@@ -114,6 +117,65 @@ public class HomeNodeClaimHttpTests {
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         Assert.That(await HomeAsync(graph, target), Is.Null);
+    }
+
+    /// <summary>Checks every path spelling the patch applies is refused for a held node.</summary>
+    /// <param name="path">The spelling of the home node path.</param>
+    /// <returns>The asynchronous operation.</returns>
+    [TestCase("/HOMENODEID"), TestCase("/homenodeid"), TestCase("/HomeNodeId"), Parallelizable]
+    public async Task PatchMe_OtherPathSpellingOfHeldNode_IsRejected(string path) {
+        using NodeChangeFeedFixture graph = await NodeChangeFeedFixture.CreateAsync();
+        long claimant = await graph.AddUserAsync();
+        long holder = await graph.AddUserAsync();
+        long node = await NodeAsync(graph);
+        long free = await NodeAsync(graph);
+        await InsertHomeAsync(graph, holder, node);
+        HttpOptions options = await OptionsAsync(graph, claimant);
+
+        using HttpResponseMessage applied = await SendPatchesAsync(graph, options, [Patch(path, free)]);
+        Assert.That(applied.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await HomeAsync(graph, claimant), Is.EqualTo(free));
+        using HttpResponseMessage taken = await SendPatchesAsync(graph, options, [Patch(path, node)]);
+
+        Assert.That(taken.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(await HomeAsync(graph, claimant), Is.EqualTo(free));
+    }
+
+    /// <summary>Checks a held node is refused wherever it stands among the operations of one request.</summary>
+    /// <param name="values">The home nodes requested in order.</param>
+    /// <returns>The asynchronous operation.</returns>
+    [TestCase("held", "free"), TestCase("free", "held"), TestCase("held", "null"), TestCase("null", "held"), TestCase("free", "held", "free"), Parallelizable]
+    public async Task PatchMe_HeldNodeAmongSeveralOperations_IsRejected(params string[] values) {
+        using NodeChangeFeedFixture graph = await NodeChangeFeedFixture.CreateAsync();
+        long claimant = await graph.AddUserAsync();
+        long holder = await graph.AddUserAsync();
+        long node = await NodeAsync(graph);
+        long free = await NodeAsync(graph);
+        await InsertHomeAsync(graph, holder, node);
+        PatchOperation[] patches = values.Select(v => Patch("/homeNodeId", v switch { "held" => node, "free" => free, _ => null })).ToArray();
+
+        using HttpResponseMessage response = await SendPatchesAsync(graph, await OptionsAsync(graph, claimant), patches);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(await HomeAsync(graph, claimant), Is.Null);
+    }
+
+    /// <summary>Checks a disabled user still holds its home node.</summary>
+    /// <returns>The asynchronous operation.</returns>
+    [Test, Parallelizable]
+    public async Task PatchMe_HomeNodeOfDisabledUser_IsRejected() {
+        using NodeChangeFeedFixture graph = await NodeChangeFeedFixture.CreateAsync();
+        long claimant = await graph.AddUserAsync();
+        long holder = await graph.AddUserAsync();
+        long node = await NodeAsync(graph);
+        await InsertHomeAsync(graph, holder, node);
+        await graph.Database.Update<User>().Set(u => u.Enabled == false).Where(u => u.Id == holder).ExecuteAsync();
+        Assert.That(await graph.Users.IsEnabled(holder), Is.False);
+
+        using HttpResponseMessage response = await PatchMeAsync(graph, await OptionsAsync(graph, claimant), node);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(await HomeAsync(graph, claimant), Is.Null);
     }
 
     /// <summary>Checks a pair sharing a node before the rule survives startup and can be separated.</summary>
