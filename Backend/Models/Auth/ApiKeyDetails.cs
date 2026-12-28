@@ -8,7 +8,7 @@ public class ApiKeyDetails {
     /// <summary>
     /// id of key row
     /// </summary>
-    public long Id { get; set; }
+    public long? Id { get; set; }
 
     /// <summary>
     /// user for which key is valid
@@ -28,12 +28,12 @@ public class ApiKeyDetails {
     /// <summary>
     /// whether the key is currently enabled
     /// </summary>
-    public bool Enabled { get; set; }
+    public bool? Enabled { get; set; }
 
     /// <summary>
     /// timestamp when the key was created
     /// </summary>
-    public DateTime CreatedAt { get; set; }
+    public DateTime? CreatedAt { get; set; }
 
     /// <summary>
     /// timestamp of last successful authentication

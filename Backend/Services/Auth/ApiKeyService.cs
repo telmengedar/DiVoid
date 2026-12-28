@@ -140,7 +140,7 @@ public class ApiKeyService : IApiKeyService {
         return new() {
             Outcome = "created",
             UserId = key.UserId.Value,
-            ApiKeyId = key.Id,
+            ApiKeyId = key.Id.Value,
             KeyId = key.KeyId,
             Permissions = key.Permissions
         };
@@ -201,7 +201,7 @@ public class ApiKeyService : IApiKeyService {
                 : await PrepareExistingUser(enrollment.UserId.Value, transaction);
             ApiKeyDetails row = await InsertKey(user.Id, permissions, token, transaction, expiresAt);
             return new EnrollmentDetails {
-                ApiKeyId = row.Id,
+                ApiKeyId = row.Id.Value,
                 UserId = user.Id,
                 Name = user.Name,
                 Permissions = permissions,
@@ -390,7 +390,7 @@ public class ApiKeyService : IApiKeyService {
         filter ??= new();
         ApiKeyMapper mapper = new();
         return new(
-            mapper.EntitiesFromOperation(mapper.CreateOperation(database, filter.Fields)),
+            mapper.EntitiesFromOperation(mapper.CreateOperation(database, filter.Fields), filter.Fields),
             () => mapper.CreateOperation(database, DB.Count()).ExecuteScalarAsync<long>(),
             filter.Continue
         );

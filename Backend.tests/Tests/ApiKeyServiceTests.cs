@@ -298,7 +298,7 @@ public class ApiKeyServiceTests
         ApiKeyService svc = MakeService(fixture);
         ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
 
-        ApiKeyDetails fetched = await svc.GetApiKeyById(created.Id);
+        ApiKeyDetails fetched = await svc.GetApiKeyById(created.Id!.Value);
 
         Assert.That(fetched.KeyId, Is.EqualTo(created.KeyId));
     }
@@ -325,7 +325,7 @@ public class ApiKeyServiceTests
         ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
 
         ApiKeyDetails updated = await svc.UpdateApiKey(
-            created.Id,
+            created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/userid", Value = 99L });
 
         Assert.That(updated.UserId, Is.EqualTo(99));
@@ -349,10 +349,10 @@ public class ApiKeyServiceTests
         ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
 
         await svc.UpdateApiKey(
-            created.Id,
+            created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/Permissions", Value = new object[] { "read", "write" } });
 
-        ApiKeyDetails fetched = await svc.GetApiKeyById(created.Id);
+        ApiKeyDetails fetched = await svc.GetApiKeyById(created.Id!.Value);
         Assert.That(fetched.Permissions, Is.EqualTo(new[] { "read", "write" }));
     }
 
@@ -363,7 +363,7 @@ public class ApiKeyServiceTests
         ApiKeyService svc = MakeService(fixture);
         ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
 
-        await svc.DeleteApiKey(created.Id);
+        await svc.DeleteApiKey(created.Id!.Value);
 
         long count = await fixture.EntityManager.Load<ApiKey>(Pooshit.Ocelot.Tokens.DB.Count())
                                   .Where(k => k.Id == created.Id)
@@ -520,7 +520,7 @@ public class ApiKeyServiceTests
         ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
 
         // Simulate a read-path details object (PlaintextKey is null, as returned by BuildDetails / GetApiKeyById)
-        ApiKeyDetails readShape = await svc.GetApiKeyById(created.Id);
+        ApiKeyDetails readShape = await svc.GetApiKeyById(created.Id!.Value);
 
         string json = Pooshit.Json.Json.WriteString(readShape);
         Assert.That(json, Does.Not.Contain("plaintextKey"),

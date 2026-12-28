@@ -21,7 +21,7 @@ public class UserServiceEnabledTests {
         IUserService users = Service(fixture);
         UserDetails user = await users.CreateUser(new UserParameters { Name = "U" });
 
-        Assert.That(await users.IsEnabled(user.Id), Is.True);
+        Assert.That(await users.IsEnabled(user.Id!.Value), Is.True);
     }
 
     [Test, Parallelizable]
@@ -29,10 +29,10 @@ public class UserServiceEnabledTests {
         using DatabaseFixture fixture = new();
         IUserService users = Service(fixture);
         UserDetails user = await users.CreateUser(new UserParameters { Name = "U" });
-        UserDetails disabled = await users.UpdateUser(user.Id, new PatchOperation { Op = "replace", Path = "/enabled", Value = false });
+        UserDetails disabled = await users.UpdateUser(user.Id!.Value, new PatchOperation { Op = "replace", Path = "/enabled", Value = false });
 
         Assert.That(disabled.Enabled, Is.False);
-        Assert.That(await users.IsEnabled(user.Id), Is.False);
+        Assert.That(await users.IsEnabled(user.Id!.Value), Is.False);
     }
 
     [Test, Parallelizable]
@@ -41,8 +41,8 @@ public class UserServiceEnabledTests {
         IUserService users = Service(fixture);
         UserDetails user = await users.CreateUser(new UserParameters { Name = "U" });
 
-        Assert.That(await users.IsEnabled(user.Id), Is.True);
-        Assert.That(await users.IsEnabled(user.Id + 1), Is.False);
+        Assert.That(await users.IsEnabled(user.Id!.Value), Is.True);
+        Assert.That(await users.IsEnabled(user.Id!.Value + 1), Is.False);
     }
 
     [Test, Parallelizable]
