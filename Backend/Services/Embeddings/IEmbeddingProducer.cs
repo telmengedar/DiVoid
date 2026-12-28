@@ -30,6 +30,14 @@ public interface IEmbeddingProducer {
     Task<ISqlToken[]> EmbedManyAsync(IReadOnlyList<string> texts, EmbeddingPurpose purpose, CancellationToken cancellationToken);
 
     /// <summary>
+    /// computes the document vectors of the windows of one write ahead of the write statement, producers which can do so compute several windows at the same time
+    /// </summary>
+    /// <param name="windows">texts to embed, not empty, no text null</param>
+    /// <param name="cancellationToken">cancels the windows not yet embedded</param>
+    /// <returns>one constant expression per window in the order of <paramref name="windows"/>, or none when the write statement is to compute the vectors through <see cref="Embed"/></returns>
+    Task<ISqlToken[]> EmbedWindowsAheadAsync(IReadOnlyList<string> windows, CancellationToken cancellationToken) => Task.FromResult(Array.Empty<ISqlToken>());
+
+    /// <summary>
     /// makes the producer ready to embed, acquiring and loading what it needs; throws when it can not be made ready
     /// </summary>
     /// <param name="cancellationToken">cancels the preparation</param>

@@ -94,8 +94,8 @@ public class EmbeddingBackfillService(IEntityManager database, IEmbeddingCapabil
             ct.ThrowIfCancellationRequested();
 
             byte[] content = TextContentTypePredicate.IsText(candidate.ContentType) ? await LoadContent(candidate.Id) : null;
-            long written = await EmbeddingWrite.Build(database, candidate.Id, candidate.Name, content, candidate.ContentType, embeddingCapability.Producer, candidate.LastUpdate)
-                                              .ExecuteAsync();
+            UpdateValuesOperation<Node> update = await EmbeddingWrite.BuildAsync(database, candidate.Id, candidate.Name, content, candidate.ContentType, embeddingCapability.Producer, candidate.LastUpdate, ct);
+            long written = await update.ExecuteAsync();
 
             if (written == 0)
                 skippedChanged++;
