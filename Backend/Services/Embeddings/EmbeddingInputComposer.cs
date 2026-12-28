@@ -1,4 +1,5 @@
 using System.Text;
+using Backend.Extensions;
 
 namespace Backend.Services.Embeddings;
 
@@ -61,19 +62,14 @@ public static class EmbeddingInputComposer {
         if (hasName && hasTextContent) {
             string contentText = Encoding.UTF8.GetString(content);
             int contentBudget = Math.Max(0, MaxLength - name.Length - Separator.Length);
-            if (contentText.Length > contentBudget)
-                contentText = contentText[..contentBudget];
-            string composed = name + Separator + contentText;
-            return composed.Length > MaxLength ? composed[..MaxLength] : composed;
+            string composed = name + Separator + contentText.Truncate(contentBudget);
+            return composed.Truncate(MaxLength);
         }
 
-        if (hasName) {
-            string trimmedName = name.Length > MaxLength ? name[..MaxLength] : name;
-            return trimmedName;
-        }
+        if (hasName)
+            return name.Truncate(MaxLength);
 
-        string text = Encoding.UTF8.GetString(content);
-        return text.Length > MaxLength ? text[..MaxLength] : text;
+        return Encoding.UTF8.GetString(content).Truncate(MaxLength);
     }
 
     /// <summary>
@@ -119,14 +115,10 @@ public static class EmbeddingInputComposer {
     }
 
     static string Window(string text, int start, int budget) {
-        int from = SplitsSurrogatePair(text, start) ? start - 1 : start;
+        int from = text.SplitsSurrogatePair(start) ? start - 1 : start;
         int to = Math.Min(Math.Min(start + Math.Min(WindowLength, budget), text.Length), from + budget);
-        if (SplitsSurrogatePair(text, to))
+        if (text.SplitsSurrogatePair(to))
             to--;
         return text[from..to];
-    }
-
-    static bool SplitsSurrogatePair(string text, int boundary) {
-        return boundary > 0 && boundary < text.Length && char.IsHighSurrogate(text[boundary - 1]) && char.IsLowSurrogate(text[boundary]);
     }
 }

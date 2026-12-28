@@ -34,6 +34,10 @@ public static class DatabasePatchExtensions {
     /// Thrown when the resolved property is not tagged <c>[AllowPatch]</c>.
     /// Mapped to HTTP 400 by <see cref="Backend.Errors.NotSupportedExceptionHandler"/>.
     /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when the path, the operation or the value is invalid.
+    /// Mapped to HTTP 400 by <see cref="Backend.Errors.ArgumentExceptionHandler"/>.
+    /// </exception>
     public static UpdateValuesOperation<T> Patch<T>(this UpdateValuesOperation<T> updateoperation, IEnumerable<PatchOperation> operations) {
         Type entitytype = typeof(T);
 
@@ -53,7 +57,7 @@ public static class DatabasePatchExtensions {
             if (Attribute.IsDefined(property, typeof(JsonColumnAttribute)))
                 targetvalue = ResolveJsonColumnValue(patch.Value, entitytype, property);
             else
-                targetvalue = Converter.Convert(patch.Value, property.PropertyType, true);
+                targetvalue = ConvertValue(patch, property.PropertyType);
 
             switch (patch.Op) {
                 case Pooshit.AspNetCore.Services.Patches.Patch.Op_Replace:
@@ -79,6 +83,31 @@ public static class DatabasePatchExtensions {
         if (setters.Count > 0)
             updateoperation.Set(setters.ToArray());
         return updateoperation;
+    }
+
+    /// <summary>
+    /// converts the value of a patch operation to the type of the patched property
+    /// </summary>
+    /// <param name="patch">operation carrying the value</param>
+    /// <param name="targettype">type of the patched property</param>
+    /// <returns>converted value</returns>
+    /// <exception cref="ArgumentException">
+    /// Thrown when the value cannot be converted or stored. Mapped to HTTP 400 by
+    /// <see cref="Backend.Errors.ArgumentExceptionHandler"/>.
+    /// </exception>
+    public static object ConvertValue(PatchOperation patch, Type targettype) {
+        string message = $"Invalid value for '{patch.Path}'.";
+        object value;
+        try {
+            value = Converter.Convert(patch.Value, targettype, true);
+        }
+        catch (Exception e) when (e is InvalidCastException or FormatException or OverflowException or ArgumentException) {
+            throw new ArgumentException(message, e);
+        }
+
+        if (targettype.IsEnum && value == null || value is double number && !double.IsFinite(number))
+            throw new ArgumentException(message);
+        return value;
     }
 
     /// <summary>
