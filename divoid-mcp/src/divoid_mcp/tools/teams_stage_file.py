@@ -13,9 +13,15 @@ from typing import Any
 import httpx
 
 from .. import contained_files, http_client
-from ..errors import InvariantViolation, make_error_content, map_http_error
+from ..errors import (
+    InvariantViolation,
+    disclosable_error_body,
+    make_error_content,
+    map_http_error,
+)
 
 MAX_BYTES = 62_586_880
+_NOT_FOUND = "The message has no eligible reply route, or this server does not offer the channel."
 
 
 def _code(body: bytearray) -> Any:
@@ -91,8 +97,11 @@ async def stage(route: str, file_path: str, name: str | None, content_type: str 
                     return {"file": descriptor}
                 if response.status_code != 200:
                     message = "File staging was not accepted; no native send was requested."
-                    if response.status_code == 500:
-                        message = f"{message} {map_http_error(response.status_code, bytes(body), api_key)[1]}"
+                    if 400 <= response.status_code <= 500:
+                        shown = disclosable_error_body(response.status_code, bytes(body))
+                        reason = map_http_error(response.status_code, shown, api_key,
+                                                not_found_explanation=_NOT_FOUND)[1]
+                        message = f"{message} {reason}"
                     return {"isError": True, "http_status": response.status_code,
                             "content": make_error_content("file-stage-failed", message)}
                 if not streamed_complete or contained_files.fingerprint(stream) != before:
