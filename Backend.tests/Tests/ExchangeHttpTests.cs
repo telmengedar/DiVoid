@@ -18,6 +18,7 @@ namespace Backend.tests.Tests;
 [TestFixture, Parallelizable]
 public class ExchangeHttpTests {
     const string NoRelease = "An exchange needs a valid release for this key.";
+    const string OtherRight = "Only a key whose permissions are among read, write and enroll can be exchanged.";
 
     static void AssertStatus((HttpStatusCode Status, string Body) answer, HttpStatusCode expected) =>
         Assert.That(answer.Status, Is.EqualTo(expected), answer.Body);
@@ -142,6 +143,28 @@ public class ExchangeHttpTests {
             Assert.That(DateTime.UtcNow, Is.LessThan(deadline), "the exchange neither waited for the lock nor completed");
             await Task.Delay(20);
         }
+    }
+
+    [Test, Parallelizable]
+    [Description("An issued alert key gets no release, and a validly signed one does not exchange it.")]
+    public async Task Release_AndExchange_IssuedAlertKey_IsRefused([Values] bool postgres) {
+        using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
+        ApiKeyDetails alert = await fixture.Feed.AddKeyAsync(await fixture.Feed.AddUserAsync(), ["alert"]);
+        string release = Signed(alert.Id, alert.KeyId, DateTimeOffset.UtcNow.AddMinutes(5));
+        string key = EnrollmentFixture.NewKey();
+
+        (HttpStatusCode Status, string Body) released = await fixture.Release(fixture.AdminKey, alert.KeyId);
+        (HttpStatusCode Status, string Body) exchanged = await fixture.Exchange(alert.PlaintextKey, key, release);
+        AuthorizationFailedException refused = Assert.ThrowsAsync<AuthorizationFailedException>(() =>
+            fixture.Feed.Keys.ExchangeKey(alert.Id, alert.KeyId, new ExchangeParameters { Key = key, Release = release }))!;
+
+        AssertStatus(released, HttpStatusCode.BadRequest);
+        Assert.That(ErrorText(released), Is.EqualTo(OtherRight));
+        AssertStatus(exchanged, HttpStatusCode.Forbidden);
+        Assert.That(exchanged.Body, Does.Contain("authorization_missingscope"));
+        Assert.That(refused.Message, Is.EqualTo(OtherRight));
+        Assert.That((await Row(fixture, alert.Id)).KeyId, Is.EqualTo(alert.KeyId));
+        await fixture.AssertNoLogin(key);
     }
 
     [Test, Parallelizable]

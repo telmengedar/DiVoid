@@ -16,4 +16,4 @@ See docs/drift-policy.md for the full procedure.
 __version__ = "0.39.0"
 
 # SHA-256 of the content of DiVoid #8 as of this release; drift is warning-only.
-PINNED_API_REF_HASH = "baaef7670f2248f6684217a6860d7f95f5e8ce23a9865e0561522414188fa1dd"
+PINNED_API_REF_HASH = "dc52c8462cfe56ba5de483cb4c64e88e335bd26149251079cac14a5e139fd75c"
