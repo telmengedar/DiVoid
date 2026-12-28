@@ -51,6 +51,7 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationS
             identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, userIdString));
             identity.AddClaim(new Claim("divoid.user_id", userIdString));
             identity.AddClaim(new Claim("divoid.api_key_id", details.Id.ToString()));
+            identity.AddClaim(new Claim("divoid.api_key_public_id", details.KeyId));
             foreach (string permission in details.Permissions ?? [])
                 identity.AddClaim(new Claim("permission", permission));
 

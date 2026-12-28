@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
@@ -26,6 +27,8 @@ namespace Backend.Services.Auth;
 /// <inheritdoc />
 public class ApiKeyService : IApiKeyService {
     static readonly TimeSpan EnrollmentLifetime = TimeSpan.FromHours(24);
+    static readonly TimeSpan ReleaseLifetime = TimeSpan.FromMinutes(15);
+    static readonly string[] ExchangeablePermissions = ["read", "write", "enroll"];
 
     readonly IEntityManager database;
     readonly IKeyGenerator keyGenerator;
@@ -61,9 +64,9 @@ public class ApiKeyService : IApiKeyService {
         pepper = Encoding.UTF8.GetBytes(pepperValue);
     }
 
-    byte[] ComputeHmac(string fullKey) {
+    byte[] ComputeHmac(string text) {
         using HMACSHA256 hmac = new(pepper);
-        return hmac.ComputeHash(Encoding.UTF8.GetBytes(fullKey));
+        return hmac.ComputeHash(Encoding.UTF8.GetBytes(text));
     }
 
     static bool ConstantTimeEquals(byte[] a, byte[] b) {
@@ -243,8 +246,7 @@ public class ApiKeyService : IApiKeyService {
 
     /// <inheritdoc />
     public async Task<RedemptionDetails> RedeemEnrollment(RedemptionParameters redemption) {
-        if (!ApiKeyFormat.Matches(redemption.Key))
-            throw new ArgumentException("The key must hold 12 characters of [A-Z0-9], a dot and 24 characters of [A-Z0-9].");
+        RequireKeyFormat(redemption.Key);
         if (!ApiKeyFormat.Matches(redemption.Token))
             throw RefuseRedemption("malformed", null);
 
@@ -254,8 +256,7 @@ public class ApiKeyService : IApiKeyService {
         (RedemptionDetails details, long rowId, long removed) = await units.RunAsync(async work => {
             await SchemaLock.AcquireAsync(database, work.Transaction);
             (ApiKey row, User user) = await LoadRedeemable(redemption.Token, tokenId, work.Transaction);
-            if (await database.Load<ApiKey>(DB.Count()).Where(k => k.KeyId == keyId).ExecuteScalarAsync<long>(work.Transaction) > 0)
-                throw new ArgumentException("The key id is already taken, make another key.");
+            await RequireFreeKeyId(keyId, work.Transaction);
 
             byte[] keyHash = ComputeHmac(redemption.Key);
             DateTime now = DateTime.UtcNow;
@@ -275,6 +276,109 @@ public class ApiKeyService : IApiKeyService {
         logger.LogInformation("event=enrollment.redeemed apiKeyId={ApiKeyId} tokenKeyId={TokenKeyId} userId={UserId} keyId={KeyId} removedKeys={RemovedKeys}",
             rowId, tokenId, details.UserId, keyId, removed);
         return details;
+    }
+
+    /// <inheritdoc />
+    public async Task<ReleaseDetails> CreateRelease(string keyId, long? callerId) {
+        ApiKey row = await database.Load<ApiKey>().Where(k => k.KeyId == keyId).ExecuteEntityAsync();
+        if (row == null)
+            throw new NotFoundException<ApiKey>(keyId);
+        if (row.UserId == callerId)
+            throw new AuthorizationFailedException("A key of your own user cannot be released by you.");
+        User user = await database.Load<User>().Where(u => u.Id == row.UserId).ExecuteEntityAsync();
+        if (!IsUsable(row, user))
+            throw new ArgumentException("A disabled or expired key, or a key of a disabled user, cannot be exchanged.");
+        string obstacle = await ExchangeObstacle(row, user, null);
+        if (obstacle != null)
+            throw new ArgumentException(obstacle);
+
+        long expires = DateTimeOffset.UtcNow.Add(ReleaseLifetime).ToUnixTimeSeconds();
+        DateTime expiresAt = DateTimeOffset.FromUnixTimeSeconds(expires).UtcDateTime;
+        logger.LogInformation("event=apikey.released apiKeyId={ApiKeyId} userId={UserId} keyId={KeyId} releasedBy={ReleasedBy} expiresAt={ExpiresAt:O}",
+            row.Id, user.Id, keyId, callerId, expiresAt);
+        return new() {
+            Release = SignRelease(row.Id, keyId, expires),
+            ExpiresAt = expiresAt,
+            KeyId = keyId,
+            UserId = user.Id,
+            Name = user.Name,
+            Permissions = BuildDetails(row).Permissions
+        };
+    }
+
+    string SignRelease(long apiKeyId, string keyId, long expires) =>
+        $"{expires}-{Convert.ToHexString(ComputeHmac($"release:{apiKeyId}:{keyId}:{expires}"))}";
+
+    bool IsRelease(string release, long apiKeyId, string keyId) {
+        if (release == null)
+            return false;
+        int separator = release.IndexOf('-');
+        if (separator < 0 || !long.TryParse(release.AsSpan(0, separator), NumberStyles.None, CultureInfo.InvariantCulture, out long expires))
+            return false;
+        return ConstantTimeEquals(Encoding.UTF8.GetBytes(release), Encoding.UTF8.GetBytes(SignRelease(apiKeyId, keyId, expires)))
+               && expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    }
+
+    static bool IsUsable(ApiKey row, User user) =>
+        row.Enabled && !(row.ExpiresAt <= DateTime.UtcNow) && user is { Enabled: true };
+
+    async Task<string> ExchangeObstacle(ApiKey row, User user, Transaction transaction) {
+        string[] permissions = BuildDetails(row).Permissions;
+        if (permissions is not { Length: > 0 } || permissions.Except(ExchangeablePermissions).Any())
+            return "Only a key whose permissions are among read, write and enroll can be exchanged.";
+        if (await HoldsAnyAdminPermission(user, transaction))
+            return "No key of a user holding admin permission on the account or on any key, disabled ones included, can be exchanged.";
+        return null;
+    }
+
+    /// <inheritdoc />
+    public async Task<RedemptionDetails> ExchangeKey(long apiKeyId, string presentedKeyId, ExchangeParameters exchange) {
+        RequireKeyFormat(exchange.Key);
+        if (!IsRelease(exchange.Release, apiKeyId, presentedKeyId))
+            throw new AuthorizationFailedException("An exchange needs a valid release for this key.");
+        string keyId = KeyIdOf(exchange.Key);
+        RedemptionDetails details = await units.RunAsync(async work => {
+            await SchemaLock.AcquireAsync(database, work.Transaction);
+            ApiKey row = await database.Load<ApiKey>().Where(k => k.Id == apiKeyId).ExecuteEntityAsync(work.Transaction);
+            if (row == null || row.KeyId != presentedKeyId)
+                throw RefuseExchange();
+            User user = await database.Load<User>().Where(u => u.Id == row.UserId).ExecuteEntityAsync(work.Transaction);
+            if (!IsUsable(row, user))
+                throw RefuseExchange();
+            string obstacle = await ExchangeObstacle(row, user, work.Transaction);
+            if (obstacle != null)
+                throw new AuthorizationFailedException(obstacle);
+            await RequireFreeKeyId(keyId, work.Transaction);
+
+            byte[] keyHash = ComputeHmac(exchange.Key);
+            DateTime now = DateTime.UtcNow;
+            long changed = await database.Update<ApiKey>()
+                                         .Set(k => k.KeyId == keyId, k => k.KeyHash == keyHash)
+                                         .Where(k => k.Id == row.Id && k.KeyId == presentedKeyId && k.Permissions == row.Permissions
+                                                     && k.Enabled == true && (k.ExpiresAt == null || k.ExpiresAt > now))
+                                         .ExecuteAsync(work.Transaction);
+            if (changed == 0)
+                throw RefuseExchange();
+
+            work.RecordAuthority(keyId: row.Id);
+            return new RedemptionDetails { UserId = user.Id, Name = user.Name, Permissions = BuildDetails(row).Permissions };
+        }, serializable: false);
+
+        logger.LogInformation("event=apikey.exchanged apiKeyId={ApiKeyId} userId={UserId} oldKeyId={OldKeyId} keyId={KeyId}",
+            apiKeyId, details.UserId, presentedKeyId, keyId);
+        return details;
+    }
+
+    static AuthenticationFailedException RefuseExchange() => new("The API key is no longer eligible for an exchange.");
+
+    static void RequireKeyFormat(string key) {
+        if (!ApiKeyFormat.Matches(key))
+            throw new ArgumentException("The key must hold 12 characters of [A-Z0-9], a dot and 24 characters of [A-Z0-9].");
+    }
+
+    async Task RequireFreeKeyId(string keyId, Transaction transaction) {
+        if (await database.Load<ApiKey>(DB.Count()).Where(k => k.KeyId == keyId).ExecuteScalarAsync<long>(transaction) > 0)
+            throw new ArgumentException("The key id is already taken, make another key.");
     }
 
     async Task<(ApiKey Row, User User)> LoadRedeemable(string token, string tokenId, Transaction transaction) {

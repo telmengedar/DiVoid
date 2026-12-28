@@ -137,7 +137,7 @@ async def test_create_enrollment_is_not_retried_without_an_answer(server):
     result = await _call(server, {"name": "Nova"})
 
     assert result["isError"] is True
-    assert result["content"][0]["text"].startswith("divoid_unreachable:")
+    assert result["content"][0]["text"].startswith("divoid_outcome_unknown:")
     assert route.call_count == 1
 
 

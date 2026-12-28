@@ -749,7 +749,7 @@ public class NodeChangeFeedTests {
     static PatchOperation Patch(string path, object value) => new() { Op = "replace", Path = path, Value = value };
 
     static Task<NodeChangeSubscription> Subscribe(NodeChangeFeedFixture fixture, NodeChangeFilter filter, ApiKeyDetails? key = null, long? user = null) =>
-        fixture.Hub.SubscribeNodesAsync(fixture.Database, (key ?? fixture.Key).Id!.Value, user ?? fixture.OwnerId, filter, default);
+        fixture.Hub.SubscribeNodesAsync(fixture.Database, (key ?? fixture.Key).Id!.Value, (key ?? fixture.Key).KeyId, user ?? fixture.OwnerId, filter, default);
 
     static async Task Dirty(NodeChangeFeedFixture fixture, NodeChangeSubscription subscription) {
         await fixture.SettleAsync();

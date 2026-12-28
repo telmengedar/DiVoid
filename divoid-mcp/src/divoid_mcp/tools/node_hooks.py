@@ -8,7 +8,7 @@ import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
 from ..config import DivoidConfig
-from ..errors import make_error_content, map_http_error, map_unreachable
+from ..errors import READ_BACK, make_error_content, map_http_error, map_unreachable, map_unreadable
 
 
 _EVENT_FLAGS = {"status": 1, "content": 2, "links": 4, "metadata": 8}
@@ -70,12 +70,20 @@ async def _execute(
         code, message = map_unreachable(exc, config.api_key, operation)
         return {"isError": True, "content": make_error_content(code, message)}
     if not response.ok:
-        code, message = map_http_error(response.status, response.body, config.api_key, operation)
+        code, message = map_http_error(
+            response.status, response.body, config.api_key, operation,
+            if_unknown=None if method == "GET" else READ_BACK,
+        )
         return {"isError": True, "content": make_error_content(code, message)}
     if method == "DELETE":
         return {"success": True, **payload}
-    data = response.json()
-    return {"result": data} if method == "GET" else data
+    if method == "GET":
+        return {"result": response.json()}
+    try:
+        return response.json()
+    except ValueError as exc:
+        code, message = map_unreadable(exc, config.api_key, operation)
+        return {"isError": True, "content": make_error_content(code, message)}
 
 
 def register(mcp_server: fastmcp.FastMCP) -> None:

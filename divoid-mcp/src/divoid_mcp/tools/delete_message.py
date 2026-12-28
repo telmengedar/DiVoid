@@ -32,7 +32,7 @@ import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
 from ..config import DivoidConfig
-from ..errors import make_error_content, map_http_error, map_unreachable
+from ..errors import READ_BACK, make_error_content, map_http_error, map_unreachable
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,7 @@ async def _execute(id: int, config: "DivoidConfig") -> dict[str, Any]:
                 "DiVoid answers 404 rather than 403 so that other callers cannot learn the "
                 "message exists."
             ),
+            if_unknown=READ_BACK,
         )
         logger.info("divoid_delete_message err=%s status=%d", code, result.status)
         return {"isError": True, "content": make_error_content(code, msg)}

@@ -212,7 +212,7 @@ async def test_timeout_declares_uncertainty_without_retry(server):
 
     assert route.call_count == 1
     assert result["isError"]
-    assert "outcome may be unknown" in str(result["content"])
+    assert "outcome is unknown" in str(result["content"])
     assert "do not resend automatically" in str(result["content"])
 
 

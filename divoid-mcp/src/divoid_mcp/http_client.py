@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
@@ -115,19 +116,13 @@ async def post_json(path: str, body: Any, params: dict[str, Any] | None = None) 
     url = f"{_base_url}/{path.lstrip('/')}"
     encoded = json.dumps(body).encode("utf-8")
     logger.debug("POST %s params=%s body_len=%d", url, params, len(encoded))
-    try:
+    with _write_failures():
         resp = await client.post(
             url,
             content=encoded,
             headers={"Content-Type": "application/json"},
             params=params,
         )
-    except httpx.ConnectTimeout as exc:
-        raise DiVoidUnreachable(f"Connect timeout reaching DiVoid: {exc}") from exc
-    except httpx.TimeoutException as exc:
-        raise DiVoidUnreachable(f"Timeout reaching DiVoid: {exc}") from exc
-    except httpx.NetworkError as exc:
-        raise DiVoidUnreachable(f"Network error reaching DiVoid: {exc}") from exc
     return HttpResult(
         status=resp.status_code,
         body=resp.content,
@@ -146,18 +141,12 @@ async def post_bytes(path: str, body: bytes, content_type: str) -> HttpResult:
     client = _assert_ready()
     url = f"{_base_url}/{path.lstrip('/')}"
     logger.debug("POST bytes %s content_type=%s body_len=%d", url, content_type, len(body))
-    try:
+    with _write_failures():
         resp = await client.post(
             url,
             content=body,
             headers={"Content-Type": content_type},
         )
-    except httpx.ConnectTimeout as exc:
-        raise DiVoidUnreachable(f"Connect timeout reaching DiVoid: {exc}") from exc
-    except httpx.TimeoutException as exc:
-        raise DiVoidUnreachable(f"Timeout reaching DiVoid: {exc}") from exc
-    except httpx.NetworkError as exc:
-        raise DiVoidUnreachable(f"Network error reaching DiVoid: {exc}") from exc
     return HttpResult(
         status=resp.status_code,
         body=resp.content,
@@ -172,18 +161,12 @@ async def patch_json(path: str, body: Any) -> HttpResult:
     url = f"{_base_url}/{path.lstrip('/')}"
     encoded = json.dumps(body).encode("utf-8")
     logger.debug("PATCH %s body_len=%d", url, len(encoded))
-    try:
+    with _write_failures():
         resp = await client.patch(
             url,
             content=encoded,
             headers={"Content-Type": "application/json"},
         )
-    except httpx.ConnectTimeout as exc:
-        raise DiVoidUnreachable(f"Connect timeout reaching DiVoid: {exc}") from exc
-    except httpx.TimeoutException as exc:
-        raise DiVoidUnreachable(f"Timeout reaching DiVoid: {exc}") from exc
-    except httpx.NetworkError as exc:
-        raise DiVoidUnreachable(f"Network error reaching DiVoid: {exc}") from exc
     return HttpResult(
         status=resp.status_code,
         body=resp.content,
@@ -196,14 +179,8 @@ async def delete(path: str, body: Any = None) -> HttpResult:
     client = _assert_ready()
     url = f"{_base_url}/{path.lstrip('/')}"
     logger.debug("DELETE %s", url)
-    try:
+    with _write_failures():
         resp = await client.request("DELETE", url, json=body) if body is not None else await client.delete(url)
-    except httpx.ConnectTimeout as exc:
-        raise DiVoidUnreachable(f"Connect timeout reaching DiVoid: {exc}") from exc
-    except httpx.TimeoutException as exc:
-        raise DiVoidUnreachable(f"Timeout reaching DiVoid: {exc}") from exc
-    except httpx.NetworkError as exc:
-        raise DiVoidUnreachable(f"Network error reaching DiVoid: {exc}") from exc
     return HttpResult(
         status=resp.status_code,
         body=resp.content,
@@ -213,6 +190,34 @@ async def delete(path: str, body: Any = None) -> HttpResult:
 
 class DiVoidUnreachable(Exception):
     """Raised when the DiVoid API is not reachable (network / timeout)."""
+
+    outcome_unknown = False
+
+
+class DiVoidOutcomeUnknown(DiVoidUnreachable):
+    """A write which may have reached DiVoid ended without an answer."""
+
+    outcome_unknown = True
+
+
+_NEVER_SENT = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+    httpx.ProxyError,
+    httpx.UnsupportedProtocol,
+)
+
+
+@contextmanager
+def _write_failures() -> Iterator[None]:
+    """Translate a failed write request by whether it can have reached DiVoid."""
+    try:
+        yield
+    except _NEVER_SENT as exc:
+        raise DiVoidUnreachable(f"{type(exc).__name__} reaching DiVoid: {exc}") from exc
+    except httpx.RequestError as exc:
+        raise DiVoidOutcomeUnknown(f"{type(exc).__name__}: {exc}") from exc
 
 
 async def inbox_events() -> AsyncIterator[dict[str, Any]]:

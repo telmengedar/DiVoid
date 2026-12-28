@@ -9,7 +9,7 @@ import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
 from ..config import DivoidConfig
-from ..errors import make_error_content, map_http_error, map_unreachable
+from ..errors import make_error_content, map_http_error, map_unreachable, map_unreadable
 from .teams_stage_file import stage
 
 _CODES = {
@@ -17,6 +17,10 @@ _CODES = {
     "send_in_progress", "send_outcome_unknown", "send_failed", "send_rate_limited",
     "send_unavailable", "file_not_staged", "invalid-file", "file_too_large",
 }
+
+
+_IF_UNKNOWN = ("Inspect the saved send_id receipt; never generate a replacement key or retry "
+               "automatically.")
 
 
 async def _send_file(send_id: str, config: DivoidConfig, request: dict[str, Any], file_path: str | None,
@@ -49,14 +53,19 @@ async def _execute(send_id: str, config: DivoidConfig,
         response = await http_client.post_json("slack/messages", {"sendId": key, **body}) \
             if body is not None else await http_client.get(f"slack/messages/{key}")
     except http_client.DiVoidUnreachable as exc:
-        code, message = map_unreachable(exc, config.api_key, context)
-        if body is not None:
-            message += (" The send outcome may be unknown. Inspect the saved send_id receipt; "
-                        "never generate a replacement key or retry automatically.")
+        code, message = map_unreachable(exc, config.api_key, context, _IF_UNKNOWN)
         return {"isError": True, "content": make_error_content(code, message)}
     if response.ok:
-        return response.json()
-    code, message = map_http_error(response.status, response.body, config.api_key, context)
+        if body is None:
+            return response.json()
+        try:
+            return response.json()
+        except ValueError as exc:
+            code, message = map_unreadable(exc, config.api_key, context, _IF_UNKNOWN)
+            return {"isError": True, "content": make_error_content(code, message)}
+    code, message = map_http_error(
+        response.status, response.body, config.api_key, context,
+        if_unknown=None if body is None else _IF_UNKNOWN)
     selected: dict[str, Any] = {}
     try:
         fields = response.json()
@@ -77,8 +86,6 @@ async def _execute(send_id: str, config: DivoidConfig,
             message += f" Refused part of the text: {refused} Rewrite it and send again."
     except (ValueError, TypeError, AttributeError):
         pass
-    if body is not None and response.status >= 500 and code != "send_unavailable":
-        message += " Inspect the saved receipt; do not retry automatically or change the send_id."
     return {"isError": True, "content": make_error_content(code, message),
             "http_status": response.status, **selected}
 
