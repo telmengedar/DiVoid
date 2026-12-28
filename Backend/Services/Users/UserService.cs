@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Backend.Extensions;
+using Backend.Init;
 using Backend.Services.Organizations;
 using Backend.Services.Transactions;
 using Backend.Models.Auth;
@@ -98,12 +99,26 @@ public class UserService : IUserService {
     /// <inheritdoc />
     public async Task<UserDetails> UpdateUser(long userId, params PatchOperation[] patches) {
         await units.RunAsync(async work => {
+            await ValidateHomeNodeClaim(userId, patches, work.Transaction);
             await OrganizationService.ValidatePatchReference(database, patches, "/organizationId", work.Transaction);
             if (await database.Update<User>().Patch(patches).Where(user => user.Id == userId).ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<User>(userId);
             work.RecordAuthority(userId: userId);
         }, serializable: false);
         return await GetUserById(userId);
+    }
+
+    async Task ValidateHomeNodeClaim(long userId, PatchOperation[] patches, Transaction transaction) {
+        foreach (PatchOperation patch in patches.Where(p => string.Equals(p.Path, "/homeNodeId", StringComparison.OrdinalIgnoreCase))) {
+            if (patch.Op != Patch.Op_Replace)
+                throw new ArgumentException("The home node supports replace only.");
+            long? nodeId = (long?)DatabasePatchExtensions.ConvertValue(patch, typeof(long?));
+            if (nodeId == null)
+                continue;
+            await SchemaLock.AcquireAsync(database, transaction);
+            if (await database.Load<User>(DB.Count()).Where(u => u.HomeNodeId == nodeId && u.Id != userId).ExecuteScalarAsync<long>(transaction) > 0)
+                throw new ArgumentException("The node is already the home node of another user.");
+        }
     }
 
     /// <inheritdoc />
