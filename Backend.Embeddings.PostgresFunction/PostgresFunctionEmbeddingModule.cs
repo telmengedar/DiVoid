@@ -1,3 +1,4 @@
+using Backend.Extensions.Startup;
 using Backend.Services.Embeddings;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Schemas;
@@ -11,7 +12,7 @@ public sealed class PostgresFunctionEmbeddingModule : IServerModule {
     /// <inheritdoc />
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration) {
         if (Producer.Equals(configuration["Embedding:Producer"], StringComparison.OrdinalIgnoreCase))
-            services.AddSingleton<IEmbeddingProducer, PostgresFunctionEmbeddingProducer>();
+            services.AddSingleton<IEmbeddingProducer>(provider => new PostgresFunctionEmbeddingProducer(configuration.PostgresConnectionString(), provider.GetRequiredService<ILogger<PostgresFunctionEmbeddingProducer>>()));
     }
 
     /// <inheritdoc />

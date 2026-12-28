@@ -22,9 +22,18 @@ public static class DatabaseExtensions {
             case "Sqlite":
                 return services.AddSingleton<IEntityManager>(s => new EntityManager(ClientFactory.Create(() => new SqliteConnection($"Data Source={configuration["Database:Source"]}"), new SQLiteInfo(), false, true)));
             default:
-                int commandTimeout = configuration.GetValue("Database:CommandTimeout", 300);
-                string connectionstring = $"Server={configuration["Database:Host"]};Port={configuration["Database:Port"]};Database={configuration["Database:Instance"]};User Id={configuration["Database:User"]};Password={configuration["Database:Password"]};Command Timeout={commandTimeout};";
+                string connectionstring = configuration.PostgresConnectionString();
                 return services.AddSingleton<IEntityManager>(s => new EntityManager(ClientFactory.Create(() => new NpgsqlConnection(connectionstring), new PostgreInfo(), true)));
         }
+    }
+
+    /// <summary>
+    /// connection string of the configured PostgreSQL database
+    /// </summary>
+    /// <param name="configuration">app configuration containing database connection info</param>
+    /// <returns>connection string built from the <c>Database</c> settings</returns>
+    public static string PostgresConnectionString(this IConfiguration configuration) {
+        int commandTimeout = configuration.GetValue("Database:CommandTimeout", 300);
+        return $"Server={configuration["Database:Host"]};Port={configuration["Database:Port"]};Database={configuration["Database:Instance"]};User Id={configuration["Database:User"]};Password={configuration["Database:Password"]};Command Timeout={commandTimeout};";
     }
 }
