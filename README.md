@@ -240,7 +240,7 @@ curl -X PUT <API address>/settings/teams.allowed-senders \
      -d '{"value":[2]}'
 ```
 
-A listed user must still be enabled to send. A stored value which can not be read, for example after a change by hand in the database, fails the requests which need it with 500, the alert address with 503; it does not count as not set. While `teams.allowed-senders` can not be read, nobody may send freely to Teams, and a waiting file transfer which needs the right is marked failed.
+A listed user must still be enabled to send. A stored value which can not be read, for example after a change by hand in the database, fails the requests which need it with 500, the alert address with 503; it does not count as not set. While `teams.allowed-senders` can not be read, nobody may send freely to Teams, and file transfers which need the right do not go on: most are marked failed and have to be sent again, one already being uploaded or confirmed ends as unknown, and one waiting for consent keeps waiting.
 
 ### Optional Google Cloud Monitoring alerts
 
