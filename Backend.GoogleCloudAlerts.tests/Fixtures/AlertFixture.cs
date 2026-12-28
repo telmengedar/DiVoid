@@ -88,7 +88,7 @@ public sealed class AlertFixture : IDisposable {
         fixture.SenderId = await fixture.AddUserAsync("google-cloud-alerts");
         ApiKeyDetails key = await fixture.AddKeyAsync(fixture.SenderId, "alert");
         fixture.Key = key.PlaintextKey;
-        fixture.KeyRowId = key.Id;
+        fixture.KeyRowId = key.Id!.Value;
         return fixture;
     }
 
