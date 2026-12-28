@@ -63,7 +63,9 @@ def _release(key_id: str) -> None:
         )
     status, reason = response.status_code, backend_error_text(response.content)
     if status == 405 or (status == 404 and not reason):
-        raise OnboardError(f"this service offers no release (HTTP {status}); it needs a newer DiVoid.")
+        raise OnboardError(
+            f"this service offers no release (HTTP {status}); it needs a newer DiVoid."
+        )
     if response.is_client_error:
         reason = reason or "no reason given."
         raise OnboardError(f"the service refuses (HTTP {response.status_code}): {reason}")

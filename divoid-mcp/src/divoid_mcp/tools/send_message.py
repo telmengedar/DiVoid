@@ -37,7 +37,15 @@ import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
 from ..config import DivoidConfig
-from ..errors import InvariantViolation, make_error_content, map_http_error, map_unreachable
+from ..errors import (
+    OUTCOME_UNKNOWN,
+    SENT_MESSAGE,
+    InvariantViolation,
+    make_error_content,
+    map_http_error,
+    map_unreachable,
+    map_unreadable,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -186,9 +194,9 @@ async def _execute(
     try:
         post_result = await http_client.post_json("messages", message_body)
     except http_client.DiVoidUnreachable as exc:
-        code, msg = map_unreachable(exc, config.api_key, "send message")
+        code, msg = map_unreachable(exc, config.api_key, "send message", SENT_MESSAGE)
         logger.warning("divoid_send_message step=post_message err=%s", code)
-        if recipient_node_id is not None:
+        if recipient_node_id is not None and code != OUTCOME_UNKNOWN:
             # Resolution succeeded but POST failed — name the resolved user_id
             # so the caller can retry without re-resolving.
             return {
@@ -204,13 +212,14 @@ async def _execute(
 
     if not post_result.ok:
         code, msg = map_http_error(
-            post_result.status, post_result.body, config.api_key, "send message"
+            post_result.status, post_result.body, config.api_key, "send message",
+            if_unknown=SENT_MESSAGE
         )
         logger.info(
             "divoid_send_message step=post_message err=%s status=%d",
             code, post_result.status,
         )
-        if recipient_node_id is not None:
+        if recipient_node_id is not None and code != OUTCOME_UNKNOWN:
             return {
                 "isError": True,
                 "content": make_error_content(
@@ -227,13 +236,8 @@ async def _execute(
         message_id: int = message_data["id"]
         sent_at: str = message_data.get("createdAt", "")
     except Exception as exc:
-        return {
-            "isError": True,
-            "content": make_error_content(
-                "divoid_bad_request",
-                f"send message: Could not parse response: {exc}",
-            ),
-        }
+        code, msg = map_unreadable(exc, config.api_key, "send message", SENT_MESSAGE)
+        return {"isError": True, "content": make_error_content(code, msg)}
 
     logger.info(
         "divoid_send_message message_id=%d recipient_user_id=%d sent",

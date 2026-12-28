@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..config import DivoidConfig
-from ..errors import make_error_content
+from ._step_error import step_error
 from .patch_node import _execute as _patch_node_execute
 
 
@@ -34,13 +34,12 @@ async def write_substance(
         return None
 
     detail = result["content"][0]["text"]
-    return {
-        "isError": True,
-        "content": make_error_content(
-            "partial_state",
-            f"Node #{node_id} was created, its content posted and its links made, but "
-            f"the substance write failed: {detail}. The node is complete apart from "
-            f"substance; repair manually (PATCH /api/nodes/{node_id} replace "
-            f"/substance) or delete it.",
-        ),
-    }
+    return step_error(
+        node_id,
+        "the substance write",
+        detail,
+        f"Node #{node_id} was created, its content posted and its links made, but "
+        f"the substance write failed: {detail}. The node is complete apart from "
+        f"substance; repair manually (PATCH /api/nodes/{node_id} replace "
+        f"/substance) or delete it.",
+    )

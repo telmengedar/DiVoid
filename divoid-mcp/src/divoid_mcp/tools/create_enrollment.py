@@ -9,7 +9,14 @@ import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
 from ..config import DivoidConfig
-from ..errors import backend_error_text, make_error_content, map_http_error, map_unreachable
+from ..errors import (
+    ENROLLMENT,
+    backend_error_text,
+    make_error_content,
+    map_http_error,
+    map_unreachable,
+    map_unreadable,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +56,7 @@ async def _execute(
     try:
         result = await http_client.post_json("apikeys/enrollments", body)
     except http_client.DiVoidUnreachable as exc:
-        code, msg = map_unreachable(exc, config.api_key, context)
+        code, msg = map_unreachable(exc, config.api_key, context, ENROLLMENT)
         logger.warning("divoid_create_enrollment err=%s", code)
         return {"isError": True, "content": make_error_content(code, msg)}
 
@@ -66,23 +73,28 @@ async def _execute(
                 result.status, result.body, config.api_key, context,
                 "There is no user with this user_id, or the DiVoid service is too old to "
                 "know enrollments.",
+                if_unknown=ENROLLMENT,
             )
         logger.info("divoid_create_enrollment err=%s status=%d", code, result.status)
         return {"isError": True, "content": make_error_content(code, msg)}
 
-    data = result.json()
-    logger.info(
-        "divoid_create_enrollment user_id=%d api_key_id=%d", data["userId"], data["apiKeyId"]
-    )
-    return {
-        "api_key_id": data["apiKeyId"],
-        "user_id": data["userId"],
-        "name": data["name"],
-        "permissions": data["permissions"],
-        "expires_at": data["expiresAt"],
-        "token": data["token"],
-        "onboarding_address": f"{config.base_url.rstrip('/')}/onboarding",
-    }
+    try:
+        data = result.json()
+        logger.info(
+            "divoid_create_enrollment user_id=%d api_key_id=%d", data["userId"], data["apiKeyId"]
+        )
+        return {
+            "api_key_id": data["apiKeyId"],
+            "user_id": data["userId"],
+            "name": data["name"],
+            "permissions": data["permissions"],
+            "expires_at": data["expiresAt"],
+            "token": data["token"],
+            "onboarding_address": f"{config.base_url.rstrip('/')}/onboarding",
+        }
+    except (ValueError, KeyError, TypeError) as exc:
+        code, msg = map_unreadable(exc, config.api_key, context, ENROLLMENT)
+        return {"isError": True, "content": make_error_content(code, msg)}
 
 
 def register(mcp_server: fastmcp.FastMCP) -> None:

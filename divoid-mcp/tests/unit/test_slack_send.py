@@ -158,7 +158,7 @@ async def test_refused_text_names_the_part_to_rewrite(server):
     assert "Refused part of the text: @here Rewrite it" in str(result["content"])
 
 
-@pytest.mark.parametrize("failure", [httpx.ConnectError("offline"), httpx.Response(502)])
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout("lost"), httpx.Response(502)])
 @respx.mock
 async def test_unconfirmed_send_forbids_a_new_key(server, failure):
     route = respx.post(_SENDS)
