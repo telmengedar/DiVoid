@@ -99,4 +99,12 @@ public class RequestBodyHttpTests {
     public Task ReadRequestBodyAsync_UnknownFieldInArrayBody_AnswersBadParameterNamingIt(
         [ValueSource(nameof(ArrayEndpoints))] string endpoint) =>
         AssertBadParameter(endpoint, "[{\"nope\":1}]", "Unknown fields in the request body: [0].nope.");
+
+    [Test, Parallelizable]
+    [Description("DiVoid #46306: an unknown field name shortened inside a surrogate pair leaves the pair out.")]
+    public Task ReadRequestBodyAsync_UnknownFieldCutInsideSurrogatePair_NamesWholeCharacters() {
+        string kept = new('f', 63);
+
+        return AssertBadParameter("POST api/nodes", $"{{\"{kept}\U0001F600tail\":1}}", $"Unknown fields in the request body: {kept}....");
+    }
 }

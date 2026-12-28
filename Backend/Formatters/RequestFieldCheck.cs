@@ -34,7 +34,7 @@ public static class RequestFieldCheck {
     }
 
     static UnknownRequestField Unknown(string path, Type type, string name) {
-        string shown = name.Length > NameLength ? name[..NameLength] + "..." : name;
+        string shown = name.Length > NameLength ? name.Truncate(NameLength) + "..." : name;
         return new(Join(path, shown), type, shown);
     }
 
