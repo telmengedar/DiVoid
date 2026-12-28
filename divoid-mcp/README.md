@@ -34,6 +34,8 @@ The credentials file is `~/.divoid-mcp/credentials`, or the file `DIVOID_MCP_CRE
 
 If it fails, run the same command again with the same address: a saved key that already works is used without the token. A saved key is never sent to another address and never overwritten; a run with another address stops and names the saved one. Redirects are not followed. The service must be one that has the enrollment routes.
 
+An existing key is exchanged with `divoid-mcp exchange <release>`, where the release comes from `divoid-mcp release <key id>`, run by somebody of another user with the `enroll` or `admin` permission (0.39.0, see [docs/install.md](docs/install.md)).
+
 ## Tools (41)
 
 | Tool | What it does |

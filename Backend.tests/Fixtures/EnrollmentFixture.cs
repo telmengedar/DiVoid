@@ -102,9 +102,26 @@ public sealed class EnrollmentFixture : IDisposable {
     /// <summary>Requests the exchange of the calling key.</summary>
     /// <param name="bearer">The key of the caller.</param>
     /// <param name="key">The new key.</param>
+    /// <param name="release">The release for the calling key.</param>
     /// <returns>Status and body of the answer.</returns>
-    public Task<(HttpStatusCode Status, string Body)> Exchange(string? bearer, string? key) =>
-        Send(HttpMethod.Post, "api/apikeys/exchanges", bearer, Json.WriteString(new ExchangeParameters { Key = key }, JsonOptions.RestApi));
+    public Task<(HttpStatusCode Status, string Body)> Exchange(string? bearer, string? key, string? release) =>
+        Send(HttpMethod.Post, "api/apikeys/exchanges", bearer, Json.WriteString(new ExchangeParameters { Key = key, Release = release }, JsonOptions.RestApi));
+
+    /// <summary>Requests the release of a key.</summary>
+    /// <param name="bearer">The key of the caller.</param>
+    /// <param name="keyId">The key id of the key to be exchanged.</param>
+    /// <returns>Status and body of the answer.</returns>
+    public Task<(HttpStatusCode Status, string Body)> Release(string? bearer, string? keyId) =>
+        Send(HttpMethod.Post, "api/apikeys/releases", bearer, Json.WriteString(new ReleaseParameters { KeyId = keyId }, JsonOptions.RestApi));
+
+    /// <summary>Releases a key as admin.</summary>
+    /// <param name="key">The full key to be exchanged.</param>
+    /// <returns>The release.</returns>
+    public async Task<string> ReleaseFor(string key) {
+        (HttpStatusCode status, string body) = await Release(AdminKey, key[..12]);
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        return Json.Read<ReleaseDetails>(body).Release;
+    }
 
     /// <summary>Patches one property as admin.</summary>
     /// <param name="path">The patched resource.</param>

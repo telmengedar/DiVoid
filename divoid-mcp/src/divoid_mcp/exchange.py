@@ -1,4 +1,4 @@
-"""The `divoid-mcp exchange` command: design DiVoid #46013, section 4.3."""
+"""The `divoid-mcp exchange` command: design DiVoid #46013, section 3.5."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import Any, Final
 import httpx
 
 from .config import format_credentials, parse_credentials
+from .errors import backend_error_text
 from .onboard import (
     _TIMEOUT,
     OnboardError,
@@ -30,32 +31,28 @@ if os.name == "nt":
 else:
     import fcntl
 
-USAGE: Final[str] = "usage: divoid-mcp exchange"
+USAGE: Final[str] = "usage: divoid-mcp exchange [<release>]"
 
 _REFUSALS: Final[dict[int, str]] = {
     400: "the service rejected the new key (HTTP 400).",
-    403: (
-        "the service refuses to exchange this key (HTTP 403); a key with admin permission "
-        "cannot be exchanged."
-    ),
     405: "this service offers no key exchange (HTTP 405); it needs a newer DiVoid.",
 }
 
 
 def main(arguments: list[str]) -> int:
     """Runs the command for the arguments after `exchange` and returns the exit code:
-    0 exchanged, 1 failed, 2 wrong usage. No output ever holds a key."""
+    0 exchanged, 1 failed or a release is needed, 2 wrong usage. No output ever holds a key."""
     if arguments in (["--help"], ["-h"]):
         print(USAGE)
         return 0
-    if arguments:
+    if len(arguments) > 1 or any(a.startswith("-") or "." in a for a in arguments):
         print(USAGE, file=sys.stderr)
         return 2
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
     try:
-        _exchange()
+        _exchange(arguments[0] if arguments else None)
     except OnboardError as exc:
         print(f"exchange failed: {exc}", file=sys.stderr)
         return 1
@@ -72,12 +69,28 @@ def main(arguments: list[str]) -> int:
     return 0
 
 
-def _exchange() -> None:
+def _exchange(release: str | None) -> None:
     target = credentials_path(os.environ).resolve()
     if not target.is_file():
         raise _unusable(target)
+    if release is None and not os.path.lexists(_pending(target)):
+        address, old = _current(target)
+        with httpx.Client(timeout=_TIMEOUT, follow_redirects=False) as client:
+            raise _needs_release(client, address, old, target)
     with _single_run(target):
-        _exchange_file(target)
+        _exchange_file(target, release)
+
+
+def _pending(target: Path) -> Path:
+    return target.with_name(target.name + ".pending")
+
+
+def _current(target: Path) -> tuple[str, str]:
+    """Returns (address, key) of the credentials file, without a trailing slash."""
+    current = _read(target)
+    if current is None:
+        raise _unusable(target)
+    return current[0].rstrip("/"), current[1]
 
 
 def _unusable(target: Path) -> OnboardError:
@@ -112,13 +125,9 @@ def _single_run(target: Path) -> Iterator[None]:
         os.close(descriptor)
 
 
-def _exchange_file(target: Path) -> None:
-    current = _read(target)
-    if current is None:
-        raise _unusable(target)
-    url, old = current
-    address = url.rstrip("/")
-    pending = target.with_name(target.name + ".pending")
+def _exchange_file(target: Path, release: str | None) -> None:
+    address, old = _current(target)
+    pending = _pending(target)
     saved = _saved_key(pending, address)
     if saved == old:
         pending.unlink()
@@ -128,9 +137,11 @@ def _exchange_file(target: Path) -> None:
         key = saved or _new_key()
         me = _login(client, address, key) if saved else None
         if me is None:
+            if release is None:
+                raise _needs_release(client, address, old, target)
             if not saved:
                 _write(pending, format_credentials(address, key), overwrite=False)
-            _swap(client, address, old, key, pending, fresh=not saved)
+            _swap(client, address, old, key, release, pending, fresh=not saved)
             me = _login(client, address, key)
         if me is None:
             raise OnboardError(
@@ -155,15 +166,52 @@ def _exchange_file(target: Path) -> None:
     _report(me, target)
 
 
+def _needs_release(client: httpx.Client, address: str, old: str, target: Path) -> OnboardError:
+    """Returns the refusal of a run without a release, naming the key to release. It only asks
+    the service who the old key is."""
+    me = _login(client, address, old)
+    if me is None:
+        return OnboardError(
+            f"the key in {target} does not work, so it cannot be exchanged. Nothing was "
+            "changed. Ask your admin for a new token and run "
+            "`divoid-mcp onboard <address> <token> --replace`."
+        )
+    key_id = old.partition(".")[0]
+    return OnboardError(
+        f"an exchange needs a release. This is key id {key_id} of {me['name']} (user "
+        f"{me['id']}). Somebody of another user with the permission enroll makes one with:\n"
+        f"  divoid-mcp release {key_id}\n"
+        "Then run here:\n"
+        "  divoid-mcp exchange <release>\n"
+        "Nothing was changed."
+    )
+
+
 def _swap(
-    client: httpx.Client, address: str, old: str, key: str, pending: Path, *, fresh: bool
+    client: httpx.Client,
+    address: str,
+    old: str,
+    key: str,
+    release: str,
+    pending: Path,
+    *,
+    fresh: bool,
 ) -> None:
     """Asks the service to put `key` in the place of `old`. A 401 is left to the login checks.
     A `fresh` key, one that no earlier run can have activated, is discarded if refused."""
-    response = _send(client, "POST", f"{address}/apikeys/exchanges", old, json={"key": key})
+    response = _send(
+        client, "POST", f"{address}/apikeys/exchanges", old,
+        json={"key": key, "release": release},
+    )
     if response.status_code == 401:
         return
-    refusal = _REFUSALS.get(response.status_code)
+    if response.status_code == 403:
+        reason = backend_error_text(response.content) or "no reason given."
+        refusal = f"the service refuses this exchange (HTTP 403): {reason}"
+        kept = "is sent again with the next release."
+    else:
+        refusal = _REFUSALS.get(response.status_code)
+        kept = "is kept; remove that file to go on with a new one."
     if refusal is None:
         _object(response, "userId")
         return
@@ -171,7 +219,7 @@ def _swap(
         pending.unlink(missing_ok=True)
         advice = ""
     else:
-        advice = f" The key in {pending} is kept; remove that file to go on with a new one."
+        advice = f" The key in {pending} {kept}"
     raise OnboardError(f"{refusal} The old key stays valid.{advice}")
 
 

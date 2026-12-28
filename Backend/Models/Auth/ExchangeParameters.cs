@@ -12,4 +12,9 @@ public class ExchangeParameters {
     /// full api key made by the calling machine
     /// </summary>
     public string Key { get; set; }
+
+    /// <summary>
+    /// release for the calling key
+    /// </summary>
+    public string Release { get; set; }
 }

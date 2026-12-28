@@ -18,7 +18,7 @@ public class ExchangeController(IApiKeyService apiKeyService) : ControllerBase {
     /// <summary>
     /// replaces the api key of the caller with the supplied one, keeping user, permissions and expiry
     /// </summary>
-    /// <param name="parameters">the new key</param>
+    /// <param name="parameters">the new key and the release for the calling one</param>
     /// <returns>user and permissions of the exchanged key, without any secret</returns>
     [HttpPost]
     [ProducesResponseType(200)]

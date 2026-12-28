@@ -415,6 +415,9 @@ file sealed class ThrowIfCalledApiKeyService : IApiKeyService
     public Task<RedemptionDetails> RedeemEnrollment(RedemptionParameters redemption) =>
         throw new NotSupportedException();
 
+    public Task<ReleaseDetails> CreateRelease(ReleaseParameters release, long? callerId) =>
+        throw new NotSupportedException();
+
     public Task<RedemptionDetails> ExchangeKey(long apiKeyId, string presentedKeyId, ExchangeParameters exchange) =>
         throw new NotSupportedException();
 
@@ -461,6 +464,9 @@ file sealed class FixedReturnApiKeyService : IApiKeyService
         throw new NotSupportedException();
 
     public Task<RedemptionDetails> RedeemEnrollment(RedemptionParameters redemption) =>
+        throw new NotSupportedException();
+
+    public Task<ReleaseDetails> CreateRelease(ReleaseParameters release, long? callerId) =>
         throw new NotSupportedException();
 
     public Task<RedemptionDetails> ExchangeKey(long apiKeyId, string presentedKeyId, ExchangeParameters exchange) =>
