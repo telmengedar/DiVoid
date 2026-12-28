@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Backend.Extensions;
+using Backend.Models;
 using Backend.Models.Auth;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
@@ -61,6 +63,7 @@ public sealed class SlackDatabase : IDisposable {
         try {
             using Transaction? migration = postgres ? null : entities.Transaction();
             SchemaService schemas = new(entities.DBClient);
+            await schemas.CreateOrUpdateSchema<Metadata>(migration);
             await schemas.CreateOrUpdateSchema<User>(migration);
             await schemas.CreateOrUpdateSchema<ApiKey>(migration);
             await schemas.CreateOrUpdateSchema<Message>(migration);
@@ -86,6 +89,12 @@ public sealed class SlackDatabase : IDisposable {
         .Columns(user => user.Name, user => user.Enabled, user => user.Permissions, user => user.CreatedAt)
         .Values("slack-test-actor", true, Json.WriteString(permissions), DateTime.UtcNow)
         .ReturnID().ExecuteAsync();
+
+    /// <summary>Disables an actor.</summary>
+    /// <param name="userId">The actor.</param>
+    /// <returns>The asynchronous write.</returns>
+    public Task DisableUserAsync(long userId) => Entities.Update<User>().Set(user => user.Enabled == false)
+        .Where(user => user.Id == userId).ExecuteAsync();
 
     /// <summary>Adds an API key of an actor.</summary>
     /// <param name="userId">The key owner.</param>
@@ -131,6 +140,12 @@ public sealed class SlackDatabase : IDisposable {
         return Entities.Update<Node>().Set(node => node.Content == bytes, node => node.ContentType == contentType)
             .Where(node => node.Id == nodeId).ExecuteAsync();
     }
+
+    /// <summary>Stores text as a setting without any check.</summary>
+    /// <param name="name">The name of the setting.</param>
+    /// <param name="stored">The stored text.</param>
+    /// <returns>The asynchronous write.</returns>
+    public Task SetSettingAsync(string name, string stored) => Entities.ReplaceMetadata(name, stored);
 
     /// <summary>Adds the protected binding of a Slack app to a recipient.</summary>
     /// <param name="appId">The Slack app identifier.</param>

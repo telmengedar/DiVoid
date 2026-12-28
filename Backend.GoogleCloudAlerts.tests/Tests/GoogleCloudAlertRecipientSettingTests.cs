@@ -20,11 +20,34 @@ public sealed class GoogleCloudAlertRecipientSettingTests {
     [TestCase("{\"userId\":1,\"tag\":\"two words\"}", "tag")]
     [TestCase("{\"userId\":1,\"tag\":\"a,b\"}", "tag")]
     [TestCase("{\"userId\":1,\"tag\":\"ops\",\"extra\":1}", "extra")]
+    [TestCase("{\"userId\":1,\"tag\":\"te\\u200bams\"}", "invisible")]
+    [TestCase("{\"userId\":1,\"tag\":\"\\ufeffteams\"}", "invisible")]
+    [TestCase("{\"userId\":1,\"tag\":\"teams\\udb40\\udc01\"}", "invisible")]
     [TestCase("\"ops\"", "object")]
     public void Format_UnusableValue_IsRefused(string value, string reason) {
         ArgumentException? refused = Assert.ThrowsAsync<ArgumentException>(() => Setting().Format(Json.Read(value)));
 
         Assert.That(refused!.Message, Does.Contain(reason));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Format_ManyOverlongUnknownFields_NamesFewAndCutsThem() {
+        Dictionary<string, object> value = Enumerable.Range(10, 12).ToDictionary(number => number + new string('n', 100_000), _ => (object)1L);
+
+        ArgumentException? refused = Assert.ThrowsAsync<ArgumentException>(() => Setting().Format(value));
+
+        Assert.That(refused!.Message, Does.Contain("10" + new string('n', 62) + "..., ").And.EndWith(" and 2 more."));
+        Assert.That(refused.Message, Has.Length.LessThan(1000));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Format_UnknownFieldInTwoCasings_DoesNotEchoItWhole() {
+        string name = new('n', 100_000);
+        Dictionary<string, object> value = new() { [name] = 1L, [name.ToUpperInvariant()] = 1L };
+
+        ArgumentException? refused = Assert.ThrowsAsync<ArgumentException>(() => Setting().Format(value));
+
+        Assert.That(refused!.Message, Has.Length.LessThan(200));
     }
 
     [Test, Parallelizable, Category("Unit")]

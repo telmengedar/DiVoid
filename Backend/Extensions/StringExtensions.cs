@@ -1,3 +1,7 @@
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
 namespace Backend.Extensions;
 
 /// <summary>
@@ -16,6 +20,15 @@ public static class StringExtensions {
             return text;
         return text[..(text.SplitsSurrogatePair(maxLength) ? maxLength - 1 : maxLength)];
     }
+
+    /// <summary>
+    /// determines whether a text holds whitespace, a control character or a unicode format character
+    /// </summary>
+    /// <param name="text">text to examine</param>
+    /// <returns>true when such a character is in the text</returns>
+    public static bool HasBlankOrInvisible(this string text) =>
+        text.EnumerateRunes().Any(rune => Rune.IsWhiteSpace(rune) || Rune.IsControl(rune) ||
+                                          Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format);
 
     /// <summary>
     /// determines whether a boundary lies between the two halves of a surrogate pair
