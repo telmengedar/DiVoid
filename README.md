@@ -232,7 +232,7 @@ A setting exists only while its module is active. A value list is replaced as a 
 | `google-cloud-alerts.recipient` | `{"userId": ..., "tag": ...}` | see below | alerts are off |
 | `teams.allowed-senders` | list of user IDs | positive, each once, the users exist | the configured senders, see the Teams section |
 | `slack.allowed-senders` | list of user IDs | positive, each once, the users exist | nobody may send |
-| `slack.partner-channels` | list of channel IDs | each once, no empty entry, no blanks or invisible characters | no channel is open |
+| `slack.partner-channels` | list of channel IDs | each once, no empty entry, no blanks, control or format characters | no channel is open |
 
 ```
 curl -X PUT <API address>/settings/teams.allowed-senders \
@@ -240,7 +240,7 @@ curl -X PUT <API address>/settings/teams.allowed-senders \
      -d '{"value":[2]}'
 ```
 
-A listed user must still be enabled to send. A stored value which can not be read, for example after a change by hand in the database, fails the requests which need it with 500, the alert address with 503; it does not count as not set.
+A listed user must still be enabled to send. A stored value which can not be read, for example after a change by hand in the database, fails the requests which need it with 500, the alert address with 503; it does not count as not set. While `teams.allowed-senders` can not be read, nobody may send freely to Teams, and a waiting file transfer which needs the right is marked failed.
 
 ### Optional Google Cloud Monitoring alerts
 
@@ -252,7 +252,7 @@ curl -X PUT <API address>/settings/google-cloud-alerts.recipient \
   -d '{"value":{"userId":<id-of-the-user-who-receives-the-alerts>,"tag":"<tag-the-subject-starts-with>"}}'
 ```
 
-The user must exist and be enabled; the tag has at most 128 characters and no blanks, invisible characters, commas or brackets. While the setting is not set, the alert address answers 404 and logs a warning. With authentication disabled the address does not exist.
+The user must exist and be enabled; the tag has at most 128 characters and no blanks, control or format characters, commas or brackets. While the setting is not set, the alert address answers 404 and logs a warning. With authentication disabled the address does not exist.
 
 For installations configured before the setting existed: while the setting is not set, a start copies `GoogleCloudAlerts__RecipientId` and `GoogleCloudAlerts__Tag` into it. An incomplete or invalid pair is logged as an error and the service starts without a recipient. As long as both variables are present, a deleted setting comes back at the next start; after the copy they can be removed.
 

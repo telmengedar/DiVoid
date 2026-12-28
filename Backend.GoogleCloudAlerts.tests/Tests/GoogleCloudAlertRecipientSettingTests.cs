@@ -20,9 +20,9 @@ public sealed class GoogleCloudAlertRecipientSettingTests {
     [TestCase("{\"userId\":1,\"tag\":\"two words\"}", "tag")]
     [TestCase("{\"userId\":1,\"tag\":\"a,b\"}", "tag")]
     [TestCase("{\"userId\":1,\"tag\":\"ops\",\"extra\":1}", "extra")]
-    [TestCase("{\"userId\":1,\"tag\":\"te\\u200bams\"}", "invisible")]
-    [TestCase("{\"userId\":1,\"tag\":\"\\ufeffteams\"}", "invisible")]
-    [TestCase("{\"userId\":1,\"tag\":\"teams\\udb40\\udc01\"}", "invisible")]
+    [TestCase("{\"userId\":1,\"tag\":\"te\\u200bams\"}", "format")]
+    [TestCase("{\"userId\":1,\"tag\":\"\\ufeffteams\"}", "format")]
+    [TestCase("{\"userId\":1,\"tag\":\"teams\\udb40\\udc01\"}", "format")]
     [TestCase("\"ops\"", "object")]
     public void Format_UnusableValue_IsRefused(string value, string reason) {
         ArgumentException? refused = Assert.ThrowsAsync<ArgumentException>(() => Setting().Format(Json.Read(value)));
@@ -30,14 +30,27 @@ public sealed class GoogleCloudAlertRecipientSettingTests {
         Assert.That(refused!.Message, Does.Contain(reason));
     }
 
-    [Test, Parallelizable, Category("Unit")]
-    public void Format_ManyOverlongUnknownFields_NamesFewAndCutsThem() {
-        Dictionary<string, object> value = Enumerable.Range(10, 12).ToDictionary(number => number + new string('n', 100_000), _ => (object)1L);
+    [TestCase(10, ""), Parallelizable, Category("Unit")]
+    [TestCase(11, " and 1 more")]
+    [TestCase(12, " and 2 more")]
+    public void Format_ManyOverlongUnknownFields_NamesTenAndCutsThem(int count, string rest) {
+        string[] names = Enumerable.Range(10, count).Select(number => number + new string('n', 100_000)).ToArray();
+        Dictionary<string, object> value = names.ToDictionary(name => name, _ => (object)1L);
 
         ArgumentException? refused = Assert.ThrowsAsync<ArgumentException>(() => Setting().Format(value));
 
-        Assert.That(refused!.Message, Does.Contain("10" + new string('n', 62) + "..., ").And.EndWith(" and 2 more."));
-        Assert.That(refused.Message, Has.Length.LessThan(1000));
+        string named = string.Join(", ", names.Take(10).Select(name => name[..64] + "..."));
+        Assert.That(refused!.Message, Is.EqualTo($"Unknown fields in the value: {named}{rest}."));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Format_UnknownFieldAtTheLengthLimit_NamesItWhole() {
+        string name = new('n', 64);
+        Dictionary<string, object> value = new() { [name] = 1L };
+
+        ArgumentException? refused = Assert.ThrowsAsync<ArgumentException>(() => Setting().Format(value));
+
+        Assert.That(refused!.Message, Is.EqualTo($"Unknown fields in the value: {name}."));
     }
 
     [Test, Parallelizable, Category("Unit")]

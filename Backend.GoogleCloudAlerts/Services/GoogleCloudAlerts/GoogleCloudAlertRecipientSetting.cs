@@ -41,9 +41,9 @@ public sealed class GoogleCloudAlertRecipientSetting(IEntityManager database) : 
             throw new ArgumentException($"{UserIdField} must be the id of the user who receives the alerts.");
 
         if (!fields.TryGetValue(TagField, out object text) || text is not string tag || tag.Length == 0 || tag.Length > MaximumTagLength ||
-            tag.HasBlankOrInvisible() || tag.Any("[],".Contains))
+            tag.HasBlankControlOrFormat() || tag.Any("[],".Contains))
             throw new ArgumentException(
-                $"{TagField} must be a tag of at most {MaximumTagLength} characters without blanks, invisible characters, commas or brackets.");
+                $"{TagField} must be a tag of at most {MaximumTagLength} characters without blanks, control or format characters, commas or brackets.");
 
         return new() { UserId = userId, Tag = tag };
     }

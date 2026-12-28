@@ -14,8 +14,8 @@ public sealed class SlackPartnerChannelSetting : Setting<string[]> {
     /// <inheritdoc />
     protected override string[] Parse(object value) {
         if (value is not object[] given ||
-            !given.All(item => item is string channel && channel.Length > 0 && !channel.HasBlankOrInvisible()))
-            throw new ArgumentException("The value must be a list of channel ids without blanks or invisible characters.");
+            !given.All(item => item is string channel && channel.Length > 0 && !channel.HasBlankControlOrFormat()))
+            throw new ArgumentException("The value must be a list of channel ids without blanks, control or format characters.");
 
         string[] channels = given.Cast<string>().ToArray();
         if (channels.Distinct(StringComparer.Ordinal).Count() != channels.Length)

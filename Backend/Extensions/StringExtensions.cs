@@ -26,7 +26,7 @@ public static class StringExtensions {
     /// </summary>
     /// <param name="text">text to examine</param>
     /// <returns>true when such a character is in the text</returns>
-    public static bool HasBlankOrInvisible(this string text) =>
+    public static bool HasBlankControlOrFormat(this string text) =>
         text.EnumerateRunes().Any(rune => Rune.IsWhiteSpace(rune) || Rune.IsControl(rune) ||
                                           Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format);
 

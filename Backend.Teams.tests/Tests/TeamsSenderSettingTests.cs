@@ -53,12 +53,17 @@ public class TeamsSenderSettingTests {
         fixture.Host.Send(HttpMethod.Get, Rest.Path("api/teams/messages", id.ToString("D")),
             fixture.UserToken(caller ?? fixture.Database.RecipientId));
 
-    static Task<HttpResponseMessage> Stage(TeamsRoutingFixture fixture, Guid id) {
+    static Task<HttpResponseMessage> Stage(TeamsRoutingFixture fixture, Guid id) =>
+        Upload(fixture, Rest.Path("api/teams/messages", id.ToString("D"), "file"));
+
+    static Task<HttpResponseMessage> StageReply(TeamsRoutingFixture fixture, long message, Guid id) =>
+        Upload(fixture, Rest.Path("api/messages", message, "replies", id.ToString("D"), "file"));
+
+    static Task<HttpResponseMessage> Upload(TeamsRoutingFixture fixture, string address) {
         MultipartFormDataContent form = new();
         form.Add(new StringContent(Json.WriteString(Descriptor()), Encoding.UTF8, "application/json"), "metadata");
         form.Add(new ByteArrayContent(FileBytes), "file", "report.pdf");
-        return fixture.Host.Send(HttpMethod.Put, Rest.Path("api/teams/messages", id.ToString("D"), "file"),
-            fixture.UserToken(fixture.Database.RecipientId), form);
+        return fixture.Host.Send(HttpMethod.Put, address, fixture.UserToken(fixture.Database.RecipientId), form);
     }
 
     static async Task Status(HttpResponseMessage response, HttpStatusCode status, string? code = null) {
@@ -131,6 +136,39 @@ public class TeamsSenderSettingTests {
         await database.Entities.ReplaceMetadata(TeamsRoutingDatabase.SenderSetting, "garbage");
 
         await Status(await Receipt(fixture, Guid.NewGuid()), HttpStatusCode.InternalServerError);
+    }
+
+    /// <summary>A free file send which can not be authorized fails, and the worker goes on to the next transfer and then to its other work.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task ProcessFileTransferAsync_StoredSendersUnreadable_FailsFreeSendAndGoesOn() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using LogCapture capture = new();
+        using TeamsRoutingFixture fixture = new(database, configureServices: services => services.AddLogging(logging => logging.AddProvider(capture)));
+        await Seed(fixture);
+        long message = (await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync()).MessageId;
+        await database.SetSendersAsync(database.RecipientId);
+        Guid send = Guid.NewGuid();
+        await Status(await Stage(fixture, send), HttpStatusCode.OK);
+        await Status(await Send(fixture, Request(send, true)), HttpStatusCode.OK);
+        Guid reply = Guid.NewGuid();
+        await Status(await StageReply(fixture, message, reply), HttpStatusCode.OK);
+        MessageReplyRequest answer = new() { ReplyId = reply.ToString("D"), Format = "file", File = Descriptor() };
+        await Status(await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "replies"), fixture.UserToken(database.RecipientId),
+            new StringContent(Json.WriteString(answer), Encoding.UTF8, "application/json")), HttpStatusCode.OK);
+        await database.Entities.ReplaceMetadata(TeamsRoutingDatabase.SenderSetting, "garbage");
+        ITeamsFileTransferService files = fixture.Host.Services.GetRequiredService<ITeamsFileTransferService>();
+
+        Assert.That(await files.ProcessFileTransferAsync(default), Is.True);
+        Assert.That(await files.ProcessFileTransferAsync(default), Is.True);
+        Assert.That(await files.ProcessFileTransferAsync(default), Is.False);
+
+        Assert.That((await database.Entities.Load<TeamsFileTransfer>().Where(row => row.MessageId == 0).ExecuteEntityAsync()).Stage,
+            Is.EqualTo("failed"));
+        Assert.That((await database.Entities.Load<TeamsFileTransfer>().Where(row => row.MessageId == message).ExecuteEntityAsync()).Stage,
+            Is.EqualTo("awaiting-consent"));
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That(capture.Entries.Count(entry => entry.Level == LogLevel.Error && entry.Fields.ContainsKey("Operation")), Is.EqualTo(1));
     }
 
     /// <summary>A configured sender loses the right as soon as the setting is set without the user.</summary>
