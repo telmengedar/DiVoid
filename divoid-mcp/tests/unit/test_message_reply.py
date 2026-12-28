@@ -125,6 +125,85 @@ async def test_unexpected_server_error_shows_the_error_id(server, payload):
     assert "Error id: 0HNABC:00000001" in str(result["content"])
 
 
+@pytest.mark.parametrize("status", [400, 409, 413, 422, 499])
+@respx.mock
+async def test_formatted_client_error_shows_only_the_server_text(server, status):
+    route = respx.post("http://divoid.test/messages/7/reply").mock(return_value=httpx.Response(status, json={
+        "code": "badparameter", "text": "Refused dummy: " + "y" * 60000, "context": "private-context",
+        "serviceUrl": "private-url",
+    }))
+
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "format": "markdown", "body": "text",
+    })
+
+    assert route.call_count == 1 and result["http_status"] == status
+    text = result["content"][0]["text"]
+    assert f"DiVoid returned {status}. Body: Refused ***: yyy" in text
+    assert len(text) < 600
+    assert "private" not in str(result) and "dummy" not in str(result)
+
+
+@pytest.mark.parametrize("status,content", [
+    (400, b"<html>private-proxy-page</html>"),
+    (400, b'{"title": "private-problem", "text": {"nested": "private-nested"}}'),
+    (400, b'["private-list"]'),
+    (502, b'{"code": "reply_failed", "text": "private-gateway"}'),
+    (302, b'{"code": "moved", "text": "private-redirect"}'),
+])
+@respx.mock
+async def test_formatted_error_without_a_client_error_text_shows_no_body(server, status, content):
+    route = respx.post("http://divoid.test/messages/7/reply").mock(
+        return_value=httpx.Response(status, content=content))
+
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "format": "markdown", "body": "text",
+    })
+
+    assert route.call_count == 1 and result["http_status"] == status
+    assert "private" not in str(result)
+
+
+@pytest.mark.parametrize("status,content", [
+    (413, b"<html>private-proxy-page</html>"),
+    (415, b'{"title": "Unsupported Media Type", "status": 415}'),
+    (403, b""),
+    (400, b'{"code": "badparameter", "text": null}'),
+])
+@respx.mock
+async def test_formatted_client_error_without_a_text_says_no_reason_was_given(server, status, content):
+    respx.post("http://divoid.test/messages/7/reply").mock(
+        return_value=httpx.Response(status, content=content))
+
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "format": "markdown", "body": "text",
+    })
+
+    assert result["content"][0]["text"].endswith(f"DiVoid returned {status}. Body: (no reason given)")
+
+
+@respx.mock
+async def test_formatted_client_error_replaces_a_lone_surrogate_in_the_text(server):
+    respx.post("http://divoid.test/messages/7/reply").mock(
+        return_value=httpx.Response(400, content=rb'{"text": "bad \ud800 text"}'))
+
+    result = await server._tool_manager.call_tool("divoid_reply_message", {
+        "message_id": 7, "format": "markdown", "body": "text",
+    })
+
+    assert result["content"][0]["text"].endswith("DiVoid returned 400. Body: bad ? text")
+
+
+@respx.mock
+async def test_unformatted_client_error_keeps_a_body_which_is_not_the_envelope(server):
+    respx.post("http://divoid.test/messages/7/reply").mock(
+        return_value=httpx.Response(413, content=b"<html>proxy page</html>"))
+
+    result = await server._tool_manager.call_tool("divoid_reply_message", {"message_id": 7, "body": "reply"})
+
+    assert result["content"][0]["text"].endswith("DiVoid returned 413. Body: <html>proxy page</html>")
+
+
 @respx.mock
 async def test_timeout_declares_uncertainty_without_retry(server):
     route = respx.post("http://divoid.test/messages/7/reply").mock(side_effect=httpx.ReadTimeout("timeout"))

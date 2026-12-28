@@ -92,6 +92,19 @@ def backend_error_text(body: bytes) -> str:
     return text if isinstance(text, str) else ""
 
 
+def disclosable_error_body(status: int, body: bytes) -> bytes:
+    """
+    Return the part of a failed answer which a formatted reply or a file staging may show.
+
+    A 500 keeps its body, a 4xx keeps only the envelope's 'text', anything else keeps nothing.
+    """
+    if status == 500:
+        return body
+    if 400 <= status < 500:
+        return backend_error_text(body).encode("utf-8", errors="replace")
+    return b""
+
+
 def map_http_error(
     status: int,
     body: bytes,
@@ -159,7 +172,7 @@ def map_http_error(
     # 4xx other than 401/404
     return (
         "divoid_bad_request",
-        f"{prefix}DiVoid returned {status}. Body: {body_text[:400]}",
+        f"{prefix}DiVoid returned {status}. Body: {body_text[:400] or '(no reason given)'}",
     )
 
 

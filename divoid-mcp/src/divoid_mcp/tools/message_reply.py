@@ -10,6 +10,7 @@ import mcp.server.fastmcp as fastmcp
 from .. import http_client
 from ..config import DivoidConfig
 from ..errors import (
+    disclosable_error_body,
     make_error_content,
     map_http_error,
     map_unreachable,
@@ -85,7 +86,8 @@ async def _execute(
         code, message = map_unreachable(exc, config.api_key, context, _IF_UNKNOWN)
         return {"isError": True, "content": make_error_content(code, message)}
     if not response.ok:
-        code, message = map_http_error(response.status, b"" if formatted and response.status != 500 else response.body, config.api_key, context,
+        shown = disclosable_error_body(response.status, response.body) if formatted else response.body
+        code, message = map_http_error(response.status, shown, config.api_key, context,
             not_found_explanation=_NOT_FOUND if key is not None
             else f"{_NOT_FOUND} A Slack message is answered only with a saved reply_id.",
             if_unknown=_IF_UNKNOWN if send and not settles_outcome(response.body) else None)
