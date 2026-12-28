@@ -1,3 +1,4 @@
+using Backend.Extensions;
 using Backend.Models.Nodes;
 
 namespace Backend.Services.NodeChanges;
@@ -47,5 +48,5 @@ public sealed record NodeChange(Node Before, Node After, string LinkChange) {
         return changes;
     }
 
-    static string StatusText(string status) => status == null ? "(unset)" : status.Length > 128 ? status[..127] + "…" : status;
+    static string StatusText(string status) => status == null ? "(unset)" : status.Length > 128 ? status.Truncate(127) + "…" : status;
 }

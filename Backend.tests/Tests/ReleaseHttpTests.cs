@@ -43,7 +43,7 @@ public class ReleaseHttpTests {
         Assert.That(details.ExpiresAt.ToUniversalTime(), Is.EqualTo(DateTime.UtcNow.AddMinutes(15)).Within(TimeSpan.FromSeconds(30)));
         Assert.That(details.Release, Is.Not.Empty.And.Not.Contains("."));
         Assert.That(answer.Body, Does.Not.Contain(target.PlaintextKey[13..]));
-        Assert.That(await KeyIdOfRow(fixture, target.Id), Is.EqualTo(target.KeyId));
+        Assert.That(await KeyIdOfRow(fixture, target.Id!.Value), Is.EqualTo(target.KeyId));
     }
 
     [Test, Parallelizable]
@@ -144,10 +144,10 @@ public class ReleaseHttpTests {
         string keyId = target.KeyId;
         switch (source) {
             case "key":
-                AssertStatus(await fixture.Patch(KeyPath(target.Id), "/enabled", false), HttpStatusCode.OK);
+                AssertStatus(await fixture.Patch(KeyPath(target.Id!.Value), "/enabled", false), HttpStatusCode.OK);
                 break;
             case "expired":
-                AssertStatus(await fixture.Patch(KeyPath(target.Id), "/expiresAt", DateTime.UtcNow.AddDays(-1)), HttpStatusCode.OK);
+                AssertStatus(await fixture.Patch(KeyPath(target.Id!.Value), "/expiresAt", DateTime.UtcNow.AddDays(-1)), HttpStatusCode.OK);
                 break;
             case "user":
                 AssertStatus(await fixture.Patch(Rest.Path("api", "users", fixture.Feed.OwnerId.ToString()), "/enabled", false), HttpStatusCode.OK);
@@ -175,14 +175,14 @@ public class ReleaseHttpTests {
                 AssertStatus(await fixture.Patch(Rest.Path("api", "users", fixture.Feed.OwnerId.ToString()), "/permissions", new[] { "admin" }), HttpStatusCode.OK);
                 break;
             case "same_key":
-                AssertStatus(await fixture.Patch(KeyPath(target.Id), "/permissions", new[] { "read", "admin" }), HttpStatusCode.OK);
+                AssertStatus(await fixture.Patch(KeyPath(target.Id!.Value), "/permissions", new[] { "read", "admin" }), HttpStatusCode.OK);
                 break;
             case "other_key":
                 await fixture.AddKeyAsync(fixture.Feed.OwnerId, "admin");
                 break;
             default:
                 ApiKeyDetails disabled = await fixture.Feed.AddKeyAsync(fixture.Feed.OwnerId, ["admin"]);
-                AssertStatus(await fixture.Patch(KeyPath(disabled.Id), "/enabled", false), HttpStatusCode.OK);
+                AssertStatus(await fixture.Patch(KeyPath(disabled.Id!.Value), "/enabled", false), HttpStatusCode.OK);
                 break;
         }
         string key = EnrollmentFixture.NewKey();
@@ -207,7 +207,7 @@ public class ReleaseHttpTests {
         ApiKeyDetails target = fixture.Feed.Key;
         string release = await fixture.ReleaseFor(target.PlaintextKey);
         string[] granted = permissions.Split(',', StringSplitOptions.RemoveEmptyEntries);
-        (HttpStatusCode Status, string Body) patched = await fixture.Patch(KeyPath(target.Id), "/permissions", granted);
+        (HttpStatusCode Status, string Body) patched = await fixture.Patch(KeyPath(target.Id!.Value), "/permissions", granted);
         AssertStatus(patched, HttpStatusCode.OK);
         Assert.That(Json.Read<ApiKeyDetails>(patched.Body).Permissions, Is.EquivalentTo(granted));
         string key = EnrollmentFixture.NewKey();
@@ -215,13 +215,13 @@ public class ReleaseHttpTests {
         (HttpStatusCode Status, string Body) released = await fixture.Release(fixture.AdminKey, target.KeyId);
         (HttpStatusCode Status, string Body) exchanged = await fixture.Exchange(target.PlaintextKey, key, release);
         AuthorizationFailedException refused = Assert.ThrowsAsync<AuthorizationFailedException>(() =>
-            fixture.Feed.Keys.ExchangeKey(target.Id, target.KeyId, new ExchangeParameters { Key = key, Release = release }))!;
+            fixture.Feed.Keys.ExchangeKey(target.Id!.Value, target.KeyId, new ExchangeParameters { Key = key, Release = release }))!;
 
         AssertStatus(released, HttpStatusCode.BadRequest);
         Assert.That(ErrorText(released), Is.EqualTo(OtherRight));
         AssertStatus(exchanged, HttpStatusCode.Forbidden);
         Assert.That(refused.Message, Is.EqualTo(OtherRight));
-        Assert.That(await KeyIdOfRow(fixture, target.Id), Is.EqualTo(target.KeyId));
+        Assert.That(await KeyIdOfRow(fixture, target.Id!.Value), Is.EqualTo(target.KeyId));
         await fixture.AssertNoLogin(key);
     }
 }

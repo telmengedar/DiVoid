@@ -66,14 +66,14 @@ public class ExchangeHttpTests {
         ApiKeyDetails old = await fixture.Feed.AddKeyAsync(fixture.Feed.OwnerId, ["read", "enroll"]);
         DateTime expiry = DateTime.UtcNow.AddDays(3);
         AssertStatus(await fixture.Patch(Rest.Path("api", "apikeys", old.Id.ToString()), "/expiresAt", expiry), HttpStatusCode.OK);
-        ApiKey before = await Row(fixture, old.Id);
+        ApiKey before = await Row(fixture, old.Id!.Value);
         Assert.That(before.ExpiresAt, Is.Not.Null);
         long count = await fixture.CountKeys(fixture.Feed.OwnerId);
         string key = EnrollmentFixture.NewKey();
 
         AssertStatus(await fixture.Exchange(old.PlaintextKey, key, await fixture.ReleaseFor(old.PlaintextKey)), HttpStatusCode.OK);
 
-        ApiKey after = await Row(fixture, old.Id);
+        ApiKey after = await Row(fixture, old.Id!.Value);
         Assert.That(after.KeyId, Is.EqualTo(key[..12]));
         Assert.That(after.UserId, Is.EqualTo(before.UserId));
         Assert.That(after.Permissions, Is.EqualTo(before.Permissions));
@@ -88,13 +88,13 @@ public class ExchangeHttpTests {
     public async Task Exchange_LeavesOtherKeysOfTheUserAlone([Values] bool postgres) {
         using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
         ApiKeyDetails other = await fixture.Feed.AddKeyAsync(fixture.Feed.OwnerId, ["read", "write"]);
-        ApiKey before = await Row(fixture, other.Id);
-        Assert.That(before.Permissions, Is.EqualTo((await Row(fixture, fixture.Feed.Key.Id)).Permissions));
+        ApiKey before = await Row(fixture, other.Id!.Value);
+        Assert.That(before.Permissions, Is.EqualTo((await Row(fixture, fixture.Feed.Key.Id!.Value)).Permissions));
         string old = fixture.Feed.Key.PlaintextKey;
 
         AssertStatus(await fixture.Exchange(old, EnrollmentFixture.NewKey(), await fixture.ReleaseFor(old)), HttpStatusCode.OK);
 
-        ApiKey after = await Row(fixture, other.Id);
+        ApiKey after = await Row(fixture, other.Id!.Value);
         Assert.That(after.KeyId, Is.EqualTo(before.KeyId));
         Assert.That(after.KeyHash, Is.EqualTo(before.KeyHash));
         await fixture.LoggedIn(other.PlaintextKey);
@@ -150,20 +150,20 @@ public class ExchangeHttpTests {
     public async Task Release_AndExchange_IssuedAlertKey_IsRefused([Values] bool postgres) {
         using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
         ApiKeyDetails alert = await fixture.Feed.AddKeyAsync(await fixture.Feed.AddUserAsync(), ["alert"]);
-        string release = Signed(alert.Id, alert.KeyId, DateTimeOffset.UtcNow.AddMinutes(5));
+        string release = Signed(alert.Id!.Value, alert.KeyId, DateTimeOffset.UtcNow.AddMinutes(5));
         string key = EnrollmentFixture.NewKey();
 
         (HttpStatusCode Status, string Body) released = await fixture.Release(fixture.AdminKey, alert.KeyId);
         (HttpStatusCode Status, string Body) exchanged = await fixture.Exchange(alert.PlaintextKey, key, release);
         AuthorizationFailedException refused = Assert.ThrowsAsync<AuthorizationFailedException>(() =>
-            fixture.Feed.Keys.ExchangeKey(alert.Id, alert.KeyId, new ExchangeParameters { Key = key, Release = release }))!;
+            fixture.Feed.Keys.ExchangeKey(alert.Id!.Value, alert.KeyId, new ExchangeParameters { Key = key, Release = release }))!;
 
         AssertStatus(released, HttpStatusCode.BadRequest);
         Assert.That(ErrorText(released), Is.EqualTo(OtherRight));
         AssertStatus(exchanged, HttpStatusCode.Forbidden);
         Assert.That(exchanged.Body, Does.Contain("authorization_missingscope"));
         Assert.That(refused.Message, Is.EqualTo(OtherRight));
-        Assert.That((await Row(fixture, alert.Id)).KeyId, Is.EqualTo(alert.KeyId));
+        Assert.That((await Row(fixture, alert.Id!.Value)).KeyId, Is.EqualTo(alert.KeyId));
         await fixture.AssertNoLogin(key);
     }
 
@@ -191,13 +191,13 @@ public class ExchangeHttpTests {
         using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
         ApiKeyDetails old = fixture.Feed.Key;
         DateTimeOffset valid = DateTimeOffset.UtcNow.AddMinutes(5);
-        string good = Signed(old.Id, old.KeyId, valid);
+        string good = Signed(old.Id!.Value, old.KeyId, valid);
         string release = source switch {
-            "expired" => Signed(old.Id, old.KeyId, DateTimeOffset.UtcNow.AddSeconds(-1)),
+            "expired" => Signed(old.Id!.Value, old.KeyId, DateTimeOffset.UtcNow.AddSeconds(-1)),
             "extended" => $"{valid.ToUnixTimeSeconds() + 60}{good[good.IndexOf('-')..]}",
             "signature" => good[..^1] + (good[^1] == '0' ? '1' : '0'),
-            "other_row" => Signed(old.Id + 1000, old.KeyId, valid),
-            _ => Signed(old.Id, EnrollmentFixture.NewKey()[..12], valid)
+            "other_row" => Signed(old.Id!.Value + 1000, old.KeyId, valid),
+            _ => Signed(old.Id!.Value, EnrollmentFixture.NewKey()[..12], valid)
         };
         string key = EnrollmentFixture.NewKey();
 
@@ -231,7 +231,7 @@ public class ExchangeHttpTests {
         using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
         ApiKeyDetails old = fixture.Feed.Key;
         string first = await fixture.ReleaseFor(old.PlaintextKey);
-        string second = Signed(old.Id, old.KeyId, DateTimeOffset.UtcNow.AddMinutes(5));
+        string second = Signed(old.Id!.Value, old.KeyId, DateTimeOffset.UtcNow.AddMinutes(5));
         Assert.That(second, Is.Not.EqualTo(first));
         string key = EnrollmentFixture.NewKey();
 
@@ -340,7 +340,7 @@ public class ExchangeHttpTests {
         string late = EnrollmentFixture.NewKey();
 
         Assert.ThrowsAsync<AuthenticationFailedException>(() =>
-            fixture.Feed.Keys.ExchangeKey(fixture.Feed.Key.Id, fixture.Feed.Key.KeyId, new ExchangeParameters { Key = late, Release = release }));
+            fixture.Feed.Keys.ExchangeKey(fixture.Feed.Key.Id!.Value, fixture.Feed.Key.KeyId, new ExchangeParameters { Key = late, Release = release }));
 
         await fixture.LoggedIn(key);
         await fixture.AssertNoLogin(late);
@@ -362,9 +362,9 @@ public class ExchangeHttpTests {
         AssertStatus(changed, HttpStatusCode.OK);
 
         Assert.ThrowsAsync<AuthenticationFailedException>(() =>
-            fixture.Feed.Keys.ExchangeKey(old.Id, old.KeyId, new ExchangeParameters { Key = EnrollmentFixture.NewKey(), Release = release }));
+            fixture.Feed.Keys.ExchangeKey(old.Id!.Value, old.KeyId, new ExchangeParameters { Key = EnrollmentFixture.NewKey(), Release = release }));
 
-        Assert.That((await Row(fixture, old.Id)).KeyId, Is.EqualTo(old.KeyId));
+        Assert.That((await Row(fixture, old.Id!.Value)).KeyId, Is.EqualTo(old.KeyId));
     }
 
     [Test, Parallelizable]
@@ -445,7 +445,7 @@ public class ExchangeHttpTests {
         Assert.That(fixture.Logged("event=apikey.exchanged", "KeyId"), Is.EqualTo(new object[] { key[..12] }));
 
         byte[][] fingerprints = [Fingerprint(old), Fingerprint(key)];
-        Assert.That((await Row(fixture, fixture.Feed.Key.Id)).KeyHash, Is.EqualTo(fingerprints[1]));
+        Assert.That((await Row(fixture, fixture.Feed.Key.Id!.Value)).KeyHash, Is.EqualTo(fingerprints[1]));
         string[] secrets = [
             .. new[] { old, key, malformed, taken, refused, fixture.AdminKey }.Select(value => value[13..]),
             .. fingerprints.Select(Convert.ToBase64String), .. fingerprints.Select(Convert.ToHexString),

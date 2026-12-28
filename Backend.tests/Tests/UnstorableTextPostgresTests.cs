@@ -111,6 +111,27 @@ public class UnstorableTextPostgresTests {
         await AssertRefused(response, TooLong);
     }
 
+    [TestCase(null), Parallelizable]
+    [TestCase("body")]
+    [Description("DiVoid #45632: a node whose name is cut for embedding inside a surrogate pair is stored and embedded.")]
+    public async Task InvokeAsync_EmbeddingCutInsideSurrogatePair_StoresAndEmbedsNode(string? content) {
+        using EmbeddingPostgresDatabase database = CreateDatabase();
+        using WebApplicationFactory<Program> factory = CreateFactory(database);
+        IHttpService http = TestSetup.HttpServiceFor(factory);
+        NodeDetails node = new() { Type = "task", Name = "a" + string.Concat(Enumerable.Repeat("\U0001F600", 4500)) };
+
+        using HttpResponseMessage created = await Send(http, HttpMethod.Post, Rest.Path(TestSetup.BaseUrl, "api", "nodes"), JsonBody(Json.WriteString(node)));
+        Assert.That(created.StatusCode, Is.EqualTo(HttpStatusCode.OK), await created.Content.ReadAsStringAsync());
+        long id = Json.Read<NodeDetails>(await created.Content.ReadAsStringAsync()).Id;
+        if (content != null) {
+            using HttpResponseMessage uploaded = await Send(http, HttpMethod.Post, Rest.Path(TestSetup.BaseUrl, "api", "nodes", id, "content"), Body(Encoding.UTF8.GetBytes(content), "text/plain"));
+            Assert.That(uploaded.StatusCode, Is.EqualTo(HttpStatusCode.OK), await uploaded.Content.ReadAsStringAsync());
+        }
+
+        Assert.That(database.Scalar<string>("SELECT name FROM node WHERE id = @id", ("id", id)), Is.EqualTo(node.Name));
+        Assert.That(database.Scalar<bool>("SELECT embedding IS NOT NULL FROM node WHERE id = @id", ("id", id)), Is.True);
+    }
+
     [TestCase("text/plain"), Parallelizable]
     [TestCase("application/json")]
     [Description("The refused upload leaves the node's earlier content in place.")]

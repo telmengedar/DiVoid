@@ -65,7 +65,7 @@ public class ApiKeyLastUsedWriteTests
         }
 
         await authentication;
-        ApiKeyDetails reloaded = await keySvc.GetApiKeyById(created.Id);
+        ApiKeyDetails reloaded = await keySvc.GetApiKeyById(created.Id!.Value);
         Assert.That(reloaded.LastUsedAt, Is.Not.Null);
     }
 }
