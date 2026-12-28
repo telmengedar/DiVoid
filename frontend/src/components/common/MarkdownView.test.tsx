@@ -58,7 +58,7 @@ describe('MarkdownView', () => {
   it('inverts the text colours with the app theme class', () => {
     render(<MarkdownView content="text" aria-label="Body" />);
 
-    expect(screen.getByLabelText('Body')).toHaveClass('[.dark_&]:prose-invert');
+    expect(screen.getByLabelText('Body')).toHaveClass('dark:prose-invert');
   });
 
   it('adds the caller attributes and classes to the shared text style', () => {
