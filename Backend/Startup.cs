@@ -212,11 +212,13 @@ public class Startup
                 });
             authentication.AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
                 ApiKeyAuthenticationHandler.SchemeName, null);
+            authentication.AddScheme<AuthenticationSchemeOptions, ApiKeyBasicAuthenticationHandler>(
+                ApiKeyBasicAuthenticationHandler.BasicSchemeName, null);
 
             services.AddTransient<IClaimsTransformation, KeycloakClaimsTransformation>();
 
             services.AddAuthorization(options => {
-                // Policies carry no explicit scheme list: the PolicyScheme (DiVoidBearer) is the
+                // Apart from "alert", policies carry no explicit scheme list: the PolicyScheme (DiVoidBearer) is the
                 // default authenticate scheme and dispatches to exactly one sub-scheme per request.
                 // Listing individual schemes here would cause the framework to ForbidAsync each
                 // listed scheme on a 403, producing spurious "ApiKey was forbidden" log lines.
@@ -225,10 +227,15 @@ public class Startup
                 options.AddPolicy("read",   p => p.AddRequirements(new PermissionRequirement("read")));
                 options.AddPolicy("enroll", p => p.AddRequirements(new PermissionRequirement("enroll")));
 
-                // Fallback: require authentication on every endpoint without explicit [AllowAnonymous].
-                options.FallbackPolicy = new AuthorizationPolicyBuilder()
+                options.AddPolicy("alert",  p => p.AddAuthenticationSchemes(ApiKeyBasicAuthenticationHandler.BasicSchemeName)
+                    .AddRequirements(new PermissionRequirement("alert")));
+
+                AuthorizationPolicy signedIn = new AuthorizationPolicyBuilder()
                     .RequireAuthenticatedUser()
+                    .RequireAssertion(context => !context.User.HasClaim("permission", "alert"))
                     .Build();
+                options.DefaultPolicy = signedIn;
+                options.FallbackPolicy = signedIn;
             });
         } else {
             services.AddAuthorization(options => {

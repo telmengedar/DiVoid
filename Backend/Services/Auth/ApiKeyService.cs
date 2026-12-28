@@ -74,11 +74,11 @@ public class ApiKeyService : IApiKeyService {
         return diff == 0;
     }
 
-    static readonly string[] ValidPermissions = ["admin", "read", "write", "enroll"];
+    static readonly string[] ValidPermissions = ["admin", "read", "write", "enroll", "alert"];
 
     static void ValidatePermissions(string[] permissions) {
         if (permissions == null || permissions.Length == 0)
-            throw new ArgumentException("Permissions must be a non-empty array. Allowed values: admin, read, write, enroll.");
+            throw new ArgumentException("Permissions must be a non-empty array. Allowed values: admin, read, write, enroll, alert.");
 
         foreach (string permission in permissions) {
             bool valid = false;
@@ -86,8 +86,11 @@ public class ApiKeyService : IApiKeyService {
                 if (allowed == permission) { valid = true; break; }
             }
             if (!valid)
-                throw new ArgumentException($"Unknown permission '{permission}'. Allowed values: admin, read, write, enroll.");
+                throw new ArgumentException($"Unknown permission '{permission}'. Allowed values: admin, read, write, enroll, alert.");
         }
+
+        if (permissions.Length > 1 && permissions.Contains("alert"))
+            throw new ArgumentException("The alert permission stands alone, it cannot be combined with another one.");
     }
 
     /// <inheritdoc />
