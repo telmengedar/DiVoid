@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Backend.Extensions;
 using Backend.Models.Messages;
 using Backend.Services.Transactions;
 using Backend.Services.Users;
@@ -105,7 +106,7 @@ public sealed class TeamsAttachmentCaptureService(IEntityManager database, UnitO
 
     internal static string SafeName(string name, int index) {
         name = TeamsPublicText.PublicText(name ?? "", "/attachment/name", new List<TeamsContentOmission>());
-        string safe = new string(name.Where(character => !char.IsControl(character) && character != '/' && character != '\\').Take(200).ToArray()).Trim();
+        string safe = new string(name.Where(character => !char.IsControl(character) && character != '/' && character != '\\').ToArray()).Truncate(200).Trim();
         return safe is "" or "." or ".." ? $"attachment-{index}" : safe;
     }
 

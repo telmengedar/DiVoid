@@ -1,4 +1,5 @@
 using System.Net;
+using Backend.Extensions;
 using Backend.Models.Slack;
 using Pooshit.AspNetCore.Services.Errors;
 
@@ -26,7 +27,7 @@ public sealed class SlackRefusalException : MessageReplyException {
     /// <param name="element">The element type or the undeclared user.</param>
     /// <returns>The refusal.</returns>
     public static SlackRefusalException Element(string element) => new(
-        element?.Length > MaximumElementLength ? element[..MaximumElementLength] : element ?? "user", ElementRefused);
+        element?.Truncate(MaximumElementLength) ?? "user", ElementRefused);
 
     /// <inheritdoc />
     public override ErrorResponse ToResponse() => new SlackRefusalError(Code, $"{Message} Refused: {refusedText}") { RefusedText = refusedText };

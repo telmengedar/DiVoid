@@ -53,6 +53,9 @@ public static class DatabasePatchExtensions {
             if(!Attribute.IsDefined(property, typeof(AllowPatchAttribute)))
                 throw new NotSupportedException($"Patching of '{entitytype.Name}::{property.Name}' is not supported");
 
+            if (property.PropertyType == typeof(bool) && patch.Op != Pooshit.AspNetCore.Services.Patches.Patch.Op_Replace)
+                throw new ArgumentException($"'{patch.Path}' takes 'replace' only.");
+
             object targetvalue;
             if (Attribute.IsDefined(property, typeof(JsonColumnAttribute)))
                 targetvalue = ResolveJsonColumnValue(patch.Value, entitytype, property);
@@ -105,7 +108,9 @@ public static class DatabasePatchExtensions {
             throw new ArgumentException(message, e);
         }
 
-        if (targettype.IsEnum && value == null || value is double number && !double.IsFinite(number))
+        if (targettype.IsEnum && value == null
+            || value is double number && !double.IsFinite(number)
+            || targettype == typeof(bool) && !BooleanValue.Matches(patch.Value))
             throw new ArgumentException(message);
         return value;
     }
