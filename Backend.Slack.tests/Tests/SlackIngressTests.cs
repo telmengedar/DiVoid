@@ -34,6 +34,32 @@ public sealed class SlackIngressTests {
     }
 
     [Test, Parallelizable]
+    [Description("DiVoid #45632: a display name shortened inside a surrogate pair leaves the pair out.")]
+    public async Task PostEvent_DisplayNameCutInsideSurrogatePair_StoresWholeCharacters([Values(false, true)] bool postgres) {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(postgres);
+        string kept = new('n', 255);
+        fixture.Slack.Users[SlackFixture.Member] = SlackFixture.User(SlackFixture.OwnTeam, kept + "\U0001F600tail");
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await fixture.RecordsAsync()).Single().SenderName, Is.EqualTo(kept));
+    }
+
+    [Test, Parallelizable]
+    [Description("DiVoid #45632: a display name keeps its first 256 UTF-16 code units, a pair ending there included.")]
+    public async Task PostEvent_DisplayNameOverLimit_StoresItUpToTheLimit() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string kept = new string('n', 254) + "\U0001F600";
+        fixture.Slack.Users[SlackFixture.Member] = SlackFixture.User(SlackFixture.OwnTeam, kept + "tail");
+
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await fixture.RecordsAsync()).Single().SenderName, Is.EqualTo(kept));
+    }
+
+    [Test, Parallelizable]
     [Description("A text with a NUL is refused on PostgreSQL, which cannot hold it, and delivered on SQLite.")]
     public async Task PostEvent_NulInText_IsRefusedOnlyWhereUnstorable([Values(false, true)] bool postgres) {
         using SlackFixture fixture = await SlackFixture.CreateAsync(postgres);
