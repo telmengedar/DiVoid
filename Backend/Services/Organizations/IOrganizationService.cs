@@ -20,7 +20,7 @@ public interface IOrganizationService {
     /// <summary>Lists organizations.</summary>
     /// <param name="filter">The paging and field filter.</param>
     /// <returns>The organization page.</returns>
-    AsyncPageResponseWriter<Organization> List(ListFilter filter);
+    AsyncPageResponseWriter<OrganizationDetails> List(ListFilter filter);
 
     /// <summary>Patches an organization.</summary>
     /// <param name="id">The organization identifier.</param>

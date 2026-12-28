@@ -127,6 +127,21 @@ public class NodeHookPostgresTests {
         Assert.That(await Messages(db), Is.Empty);
     }
 
+    /// <summary>a status shortened for the notice keeps surrogate pairs whole</summary>
+    [Test, Parallelizable]
+    public async Task Patch_StatusCutInsideSurrogatePair_StoresStatusAndSendsNotice() {
+        using EmbeddingPostgresDatabase database = await CreateDatabase();
+        IEntityManager db = database.Entities;
+        using JwtAuthFixture host = new(db);
+        INodeService service = host.Services.GetRequiredService<INodeService>();
+        (long userId, long nodeId) = await Seed(db, service);
+        await Register(service, userId, nodeId);
+        string status = new string('s', 126) + "\U0001F600tail";
+        await service.Patch(nodeId, [new PatchOperation { Op = "replace", Path = "/status", Value = status }], userId, false, default);
+        Assert.That((await service.GetNodeById(nodeId, userId, false)).Status, Is.EqualTo(status));
+        Assert.That((await Messages(db)).Single().Body, Does.Contain($"Status changed: open → {new string('s', 126)}…"));
+    }
+
     /// <summary>delete racing link has no dangling edge or lost committed notice</summary>
     [Test]
     public async Task DeleteRacingLink_HasNoDanglingEdgeOrLostCommittedNotice() {

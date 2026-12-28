@@ -89,7 +89,7 @@ public class UserService : IUserService {
         filter ??= new();
         UserMapper mapper = new();
         return new(
-            mapper.EntitiesFromOperation(mapper.CreateOperation(database, filter.Fields)),
+            mapper.EntitiesFromOperation(mapper.CreateOperation(database, filter.Fields), filter.Fields),
             () => mapper.CreateOperation(database, DB.Count()).ExecuteScalarAsync<long>(),
             filter.Continue
         );

@@ -328,6 +328,35 @@ public class EmbeddingInputComposerTests
         });
     }
 
+    static string PairsAtOddIndices()
+    {
+        return "a" + string.Concat(Enumerable.Repeat("\U0001F600", 4500));
+    }
+
+    [TestCase(true, false), Parallelizable]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    [Description("DiVoid #45632: a cut at the maximum length which falls inside a surrogate pair leaves the pair out")]
+    public void Compose_CutInsideSurrogatePair_LeavesOutThePair(bool named, bool withContent)
+    {
+        string text = PairsAtOddIndices();
+
+        string result = EmbeddingInputComposer.Compose(named ? text : "", withContent ? Encoding.UTF8.GetBytes(text) : [], "text/plain");
+
+        Assert.That(result, Is.EqualTo(text[..(EmbeddingInputComposer.MaxLength - 1)]));
+    }
+
+    [Test, Parallelizable]
+    [Description("DiVoid #45632: a content cut behind the name which falls inside a surrogate pair leaves the pair out")]
+    public void Compose_ContentBudgetInsideSurrogatePair_LeavesOutThePair()
+    {
+        string body = string.Concat(Enumerable.Repeat("\U0001F600", 4500));
+
+        string result = EmbeddingInputComposer.Compose("N", Encoding.UTF8.GetBytes(body), "text/plain");
+
+        Assert.That(result, Is.EqualTo("N\n\n" + body[..(EmbeddingInputComposer.MaxLength - 4)]));
+    }
+
     [Test, Parallelizable]
     [Description("DiVoid #16207: an input without embeddable surface yields an empty array, never null")]
     public void ComposeWindows_NoSurface_ReturnsEmptyArray()

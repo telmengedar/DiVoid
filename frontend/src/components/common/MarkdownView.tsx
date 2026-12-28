@@ -17,7 +17,7 @@ interface MarkdownViewProps extends Omit<ComponentPropsWithoutRef<'div'>, 'child
  */
 export function MarkdownView({ content, className, ...attributes }: MarkdownViewProps) {
   return (
-    <div {...attributes} className={cn('prose prose-sm [.dark_&]:prose-invert max-w-none', className)}>
+    <div {...attributes} className={cn('prose prose-sm dark:prose-invert max-w-none', className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
         {content}
       </ReactMarkdown>

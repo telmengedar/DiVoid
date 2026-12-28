@@ -58,11 +58,7 @@ import {
   type ViewportBounds,
 } from './useNodesInViewport';
 import { useMoveNode } from './useMoveNode';
-import {
-  useWorkspaceFilters,
-  ALL_STATUS_VALUES,
-  NO_STATUS_VALUE,
-} from './useWorkspaceFilters';
+import { useWorkspaceFilters, NO_STATUS_VALUE } from './useWorkspaceFilters';
 import { useNodeTypes } from './useNodeTypes';
 import {
   WorkspaceFilterPopover,
@@ -83,6 +79,7 @@ import {
 import type { LinkType, NodeLink, PositionedNodeDetails } from '@/types/divoid';
 import { API } from '@/lib/constants';
 import { useApiClient } from '@/lib/useApiClient';
+import { useStatusVocabulary } from '@/features/vocabulary/useStatusVocabulary';
 
 // ─── Stable nodeTypes / edgeTypes references (must be outside component) ──────
 // Declaring these inside the component would create a new object on every
@@ -119,11 +116,6 @@ const VIEWPORT_SESSION_KEY = 'divoid.workspace.viewport';
 const STATUS_LABELS: Record<string, string> = {
   [NO_STATUS_VALUE]: 'no status',
 };
-
-const statusFilterOptions: FilterOption[] = ALL_STATUS_VALUES.map((s) => ({
-  value: s,
-  label: STATUS_LABELS[s] ?? s,
-}));
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -324,31 +316,43 @@ export function WorkspaceCanvas({ onPeek }: WorkspaceCanvasProps) {
   const linkNodes         = useLinkNodes();
   const unlinkNodes       = useUnlinkNodes();
 
-  // ── Live type catalog (DiVoid task #486) ─────────────────────────────────
-  // options: FilterOption[] for the type-filter popover (live from /api/types).
-  // liveTypeValues: fed into useWorkspaceFilters to auto-select new types.
-  // Falls back to the hardcoded ALL_NODE_TYPES list while loading (option c).
-  const { options: typeFilterOptions, liveTypeValues } = useNodeTypes();
+  const {
+    options: typeFilterOptions,
+    liveTypeValues,
+    isLoading: typesLoading,
+  } = useNodeTypes();
+  const { vocabulary, isSettled: vocabularySettled } = useStatusVocabulary();
 
   // ── Filters ───────────────────────────────────────────────────────────────
   const {
     selectedTypes,
+    queryTypes,
     selectedStatuses,
+    statusOptions,
+    statusPending,
     toggleType,
     toggleStatus,
+    recordSeenStatuses,
     typeFilterActive,
     statusFilterActive,
-  } = useWorkspaceFilters({ liveTypeValues });
+  } = useWorkspaceFilters({ liveTypeValues, vocabulary, vocabularySettled });
 
   // Build the filter param object for useNodesInViewport.
   // Memoised so it doesn't cause query key churn on every render.
   const filterParams = useMemo(
-    () => ({ selectedTypes, selectedStatuses }),
-    [selectedTypes, selectedStatuses],
+    () => ({ selectedTypes: queryTypes, selectedStatuses }),
+    [queryTypes, selectedStatuses],
   );
 
-  const selectedTypesSet    = useMemo(() => new Set(selectedTypes),    [selectedTypes]);
+  const selectedTypesSet    = useMemo(
+    () => new Set(typeFilterOptions.map((o) => o.value).filter((v) => selectedTypes.includes(v))),
+    [typeFilterOptions, selectedTypes],
+  );
   const selectedStatusesSet = useMemo(() => new Set(selectedStatuses), [selectedStatuses]);
+  const statusFilterOptions: FilterOption[] = statusOptions.map((s) => ({
+    value: s,
+    label: STATUS_LABELS[s] ?? s,
+  }));
 
   // ── Container ref (to read pixel dimensions for bounds calc) ──────────────
   const containerRef = useRef<HTMLDivElement>(null);
@@ -373,9 +377,15 @@ export function WorkspaceCanvas({ onPeek }: WorkspaceCanvasProps) {
   }, []); // intentional: run once on mount
 
   const { data: nodesPage } = useNodesInViewport(
-    debouncedBounds ?? DEFAULT_VIEWPORT_BOUNDS,
+    statusPending ? null : (debouncedBounds ?? DEFAULT_VIEWPORT_BOUNDS),
     filterParams,
   );
+
+  useEffect(() => {
+    recordSeenStatuses(
+      (nodesPage?.result ?? []).flatMap((n) => (n.status ? [n.status] : [])),
+    );
+  }, [nodesPage, recordSeenStatuses]);
 
   const visibleDetails = nodesPage?.result ?? [];
 
@@ -638,6 +648,7 @@ export function WorkspaceCanvas({ onPeek }: WorkspaceCanvasProps) {
             selected={selectedTypesSet}
             onToggle={toggleType}
             active={typeFilterActive}
+            emptyText={typesLoading ? 'Loading types…' : 'No types available'}
           />
           <WorkspaceFilterPopover
             label="Status"
@@ -645,7 +656,13 @@ export function WorkspaceCanvas({ onPeek }: WorkspaceCanvasProps) {
             selected={selectedStatusesSet}
             onToggle={toggleStatus}
             active={statusFilterActive}
+            emptyText="Loading statuses…"
           />
+          {statusPending && (
+            <span className="rounded px-2 py-0.5 text-xs font-medium bg-muted text-muted-foreground" role="status">
+              Loading nodes…
+            </span>
+          )}
           {/* Truncation badge — shown when the viewport holds more than MAX_VIEWPORT_NODES
               matching nodes. Reads nodesPage.total directly (not result.length) to avoid
               a false positive when the viewport happens to contain exactly 250 rows.

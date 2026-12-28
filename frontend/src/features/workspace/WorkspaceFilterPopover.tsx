@@ -39,6 +39,8 @@ interface WorkspaceFilterPopoverProps {
    * state. Badge text is the count of selected options.
    */
   active: boolean;
+  /** Shown in place of the list when there is no option. */
+  emptyText?: string;
 }
 
 export function WorkspaceFilterPopover({
@@ -47,6 +49,7 @@ export function WorkspaceFilterPopover({
   selected,
   onToggle,
   active,
+  emptyText,
 }: WorkspaceFilterPopoverProps) {
   const selectedCount = selected.size;
 
@@ -94,6 +97,9 @@ export function WorkspaceFilterPopover({
           <p className="px-1 pb-1.5 text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
             {label}
           </p>
+          {options.length === 0 && (
+            <p className="px-1 py-1 text-sm text-muted-foreground">{emptyText}</p>
+          )}
           <ul role="list" className="space-y-0.5">
             {options.map((opt) => {
               const checked = selected.has(opt.value);
