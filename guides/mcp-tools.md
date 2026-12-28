@@ -21,7 +21,7 @@ The `divoid-mcp` server gives you the `divoid_*` tools. Their descriptions say h
 
 Further tools cover node change subscriptions and, where switched on, chat systems.
 
-Onboarding needs the permission `enroll` or `admin`. Give the returned one-time token and address to the person who asked; write the token nowhere.
+Onboarding, and releasing a key exchange (`divoid-mcp release`), need the permission `enroll` or `admin`. Give the returned one-time token and address to the person who asked; write the token nowhere.
 
 Deleting cannot be undone. Prefer the status `obsolete` or `closed`.
 

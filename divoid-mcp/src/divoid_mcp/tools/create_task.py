@@ -43,9 +43,18 @@ import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
 from ..config import ENV_TASKS_GROUP, DivoidConfig
-from ..errors import InvariantViolation, make_error_content, map_http_error, map_unreachable
+from ..errors import (
+    CREATED_NODE,
+    READ_BACK,
+    InvariantViolation,
+    make_error_content,
+    map_http_error,
+    map_unreachable,
+    map_unreadable,
+)
 from ._content import PATH_DESCRIPTION_CLAUSE, guard_exclusive, resolve_body
 from ._groups import resolve_group
+from ._step_error import content_step_error, link_step_error
 from ._substance import write_substance
 from .patch_node import _canonicalize_access
 
@@ -281,12 +290,15 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
         try:
             create_result = await http_client.post_json("nodes", node_body)
         except http_client.DiVoidUnreachable as exc:
-            code, msg = map_unreachable(exc, config.api_key, "create task node")
+            code, msg = map_unreachable(exc, config.api_key, "create task node", CREATED_NODE)
             logger.warning("divoid_create_task step=create_node err=%s", code)
             return {"isError": True, "content": make_error_content(code, msg)}
 
         if not create_result.ok:
-            code, msg = map_http_error(create_result.status, create_result.body, config.api_key, "create task node")
+            code, msg = map_http_error(
+                create_result.status, create_result.body, config.api_key, "create task node",
+                if_unknown=CREATED_NODE,
+            )
             logger.info("divoid_create_task step=create_node err=%s status=%d", code, create_result.status)
             return {"isError": True, "content": make_error_content(code, msg)}
 
@@ -294,13 +306,8 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             node_data = create_result.json()
             node_id: int = node_data["id"]
         except Exception as exc:
-            return {
-                "isError": True,
-                "content": make_error_content(
-                    "divoid_bad_request",
-                    f"create task node: Could not parse response: {exc}",
-                ),
-            }
+            code, msg = map_unreadable(exc, config.api_key, "create task node", CREATED_NODE)
+            return {"isError": True, "content": make_error_content(code, msg)}
 
         logger.info("divoid_create_task node_id=%d created", node_id)
 
@@ -316,34 +323,28 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
             except http_client.DiVoidUnreachable as exc:
                 code, msg = map_unreachable(exc, config.api_key, f"post content for node #{node_id}")
                 logger.warning("divoid_create_task node_id=%d step=post_content err=%s", node_id, code)
-                return {
-                    "isError": True,
-                    "content": make_error_content(
-                        "partial_state",
-                        f"Node #{node_id} was created successfully but content POST failed: "
-                        f"{code}: {msg}. The node is orphaned and content-empty; repair manually "
-                        f"(POST /api/nodes/{node_id}/content) or delete it.",
-                    ),
-                }
+                return content_step_error(
+                    node_id, code, msg,
+                    f"Node #{node_id} was created successfully but content POST failed: "
+                    f"{code}: {msg}. The node is orphaned and content-empty; repair manually "
+                    f"(POST /api/nodes/{node_id}/content) or delete it.",
+                )
 
             if not content_result.ok:
                 code, msg = map_http_error(
                     content_result.status, content_result.body, config.api_key,
-                    f"post content for node #{node_id}",
+                    f"post content for node #{node_id}", if_unknown=READ_BACK,
                 )
                 logger.warning(
                     "divoid_create_task node_id=%d step=post_content err=%s status=%d",
                     node_id, code, content_result.status,
                 )
-                return {
-                    "isError": True,
-                    "content": make_error_content(
-                        "partial_state",
-                        f"Node #{node_id} was created successfully but content POST failed "
-                        f"({content_result.status}): {msg}. The node exists but has no content; "
-                        f"repair manually (POST /api/nodes/{node_id}/content) or delete it.",
-                    ),
-                }
+                return content_step_error(
+                    node_id, code, msg,
+                    f"Node #{node_id} was created successfully but content POST failed "
+                    f"({content_result.status}): {msg}. The node exists but has no content; "
+                    f"repair manually (POST /api/nodes/{node_id}/content) or delete it.",
+                )
 
             content_posted = True
             content_length = len(content_bytes)
@@ -362,37 +363,31 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                     "divoid_create_task node_id=%d step=link target=%d err=%s",
                     node_id, link_target, code,
                 )
-                return {
-                    "isError": True,
-                    "content": make_error_content(
-                        "partial_state",
-                        f"Node #{node_id} was created (content_posted={content_posted}) "
-                        f"but linking to #{link_target} failed: {code}: {msg}. "
-                        f"Links created so far: {links_created}. Repair manually or delete node.",
-                    ),
-                }
+                return link_step_error(
+                    node_id, link_target, links_created, code, msg,
+                    f"Node #{node_id} was created (content_posted={content_posted}) "
+                    f"but linking to #{link_target} failed: {code}: {msg}. "
+                    f"Links created so far: {links_created}. Repair manually or delete node.",
+                )
 
             if not link_result.ok:
                 code, msg = map_http_error(
                     link_result.status, link_result.body, config.api_key,
-                    f"link node #{node_id} to #{link_target}",
+                    f"link node #{node_id} to #{link_target}", if_unknown=READ_BACK,
                 )
                 logger.warning(
                     "divoid_create_task node_id=%d step=link target=%d err=%s status=%d",
                     node_id, link_target, code, link_result.status,
                 )
                 is_tasks_group = (link_target == resolved_group_id)
-                return {
-                    "isError": True,
-                    "content": make_error_content(
-                        "partial_state",
-                        f"Node #{node_id} was created (content_posted={content_posted}) "
-                        f"but linking to #{link_target} "
-                        f"({'Tasks group' if is_tasks_group else 'extra link'}) "
-                        f"failed ({link_result.status}): {msg}. "
-                        f"Links created so far: {links_created}. Repair manually or delete node.",
-                    ),
-                }
+                return link_step_error(
+                    node_id, link_target, links_created, code, msg,
+                    f"Node #{node_id} was created (content_posted={content_posted}) "
+                    f"but linking to #{link_target} "
+                    f"({'Tasks group' if is_tasks_group else 'extra link'}) "
+                    f"failed ({link_result.status}): {msg}. "
+                    f"Links created so far: {links_created}. Repair manually or delete node.",
+                )
 
             links_created.append(link_target)
             logger.info("divoid_create_task node_id=%d linked to %d", node_id, link_target)

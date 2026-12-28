@@ -182,7 +182,7 @@ def test_onboard_output_contains_neither_key_nor_token(home, capsys, caplog):
         assert onboard.main([ADDRESS, TOKEN, "extra"]) == 2
         assert onboard.main([ADDRESS, f"--{TOKEN}"]) == 2
         router.get(f"{ADDRESS}/users/me").mock(side_effect=RuntimeError(f"{TOKEN} leaks"))
-        pending.write_text(f"Url={ADDRESS}\nApiKey={service.redemptions[0]}\n")
+        _leave(pending, f"Url={ADDRESS}\nApiKey={service.redemptions[0]}\n")
         assert onboard.main([ADDRESS, TOKEN]) == 1
 
     captured = capsys.readouterr()
@@ -314,6 +314,7 @@ SAVED = f"Url={ADDRESS}\nApiKey=SAVEDKEYID00.SAVEDSECRET0000000000000\n"
 def _leave(path, content):
     path.parent.mkdir(exist_ok=True)
     path.write_text(content)
+    path.chmod(0o600)
 
 
 def test_onboard_at_another_address_keeps_the_saved_key_and_sends_it_nowhere(home, capsys):
@@ -335,6 +336,29 @@ def test_onboard_at_another_address_keeps_the_saved_key_and_sends_it_nowhere(hom
         assert onboard.main([ADDRESS, TOKEN]) == 0
 
     assert target.read_text() == saved
+
+
+@pytest.mark.skipif(os.name != "posix", reason="links and file modes are POSIX")
+@pytest.mark.parametrize("planted", ["link", 0o640, 0o620, 0o604, 0o602])
+def test_onboard_planted_pending_file_is_sent_nowhere(home, capsys, planted):
+    target, pending = _paths(home)
+    if planted == "link":
+        _leave(home / "chosen", SAVED)
+        pending.parent.mkdir()
+        pending.symlink_to(home / "chosen")
+    else:
+        _leave(pending, SAVED)
+        pending.chmod(planted)
+    with respx.mock(assert_all_called=False) as router:
+        Service(router, pending)
+        assert onboard.main([ADDRESS, TOKEN]) == 1
+        assert [call.request.url.path for call in router.calls] == ["/api/health"]
+
+    assert not target.exists()
+    assert pending.exists()
+    error = capsys.readouterr().err
+    assert "is not a file of your own" in error
+    assert "Do not delete it yet" in error and "only working key" in error
 
 
 def test_onboard_keeps_an_unusable_pending_file(home, capsys):

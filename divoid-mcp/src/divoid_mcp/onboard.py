@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import secrets
 import shlex
+import stat
 import string
 import subprocess
 import sys
@@ -117,10 +118,12 @@ def _onboard(address: str, token: str, replace: bool) -> None:
 
 def _saved_key(pending: Path, address: str) -> str | None:
     """Returns the key an earlier run saved for this address, or None if there is no pending
-    file. Refuses a pending file that holds anything else, which must not be overwritten."""
-    if not pending.exists():
+    file. Refuses a pending file that somebody else may have written, or that holds anything
+    else and must not be overwritten."""
+    content = _private_content(pending)
+    if content is None:
         return None
-    saved = _read(pending)
+    saved = _credentials(content)
     if saved is None:
         raise OnboardError(
             f"{pending} exists but holds no usable key. Nothing was changed. Remove it if no "
@@ -133,6 +136,30 @@ def _saved_key(pending: Path, address: str) -> str | None:
             "wrong or is gone, ask your admin for a new token and remove the file first."
         )
     return saved[1]
+
+
+def _private_content(path: Path) -> bytes | None:
+    """Returns the bytes of a regular file that only this user can read and write, or None if
+    there is nothing at `path`. Refuses a link and every other file. Owner and mode are
+    checked on POSIX only."""
+    refusal = OnboardError(
+        f"{path} is not a file of your own that only you can read and write. Somebody else may "
+        "have put it there, so it was not read or changed and nothing was sent. Do not delete it "
+        "yet: after an unanswered run it can hold the only working key. Find out who made it. If "
+        "a run of yours did, run the command again as the user who owns the file, after chmod "
+        "600. Remove it only if no run of yours made it, or your key works without it."
+    )
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise refusal
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        status = os.fstat(handle.fileno())
+        if os.name == "posix" and (status.st_uid != os.geteuid() or status.st_mode & 0o077):
+            raise refusal
+        return handle.read()
 
 
 def _occupied(target: Path, pending: Path, saved: str | None) -> OnboardError:
@@ -152,8 +179,16 @@ def _occupied(target: Path, pending: Path, saved: str | None) -> OnboardError:
 def _read(path: Path) -> tuple[str, str] | None:
     """Returns (address, key) from a credentials file, or None if it is missing or unusable."""
     try:
-        url, key = parse_credentials(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, UnicodeDecodeError):
+        return _credentials(path.read_bytes())
+    except FileNotFoundError:
+        return None
+
+
+def _credentials(content: bytes) -> tuple[str, str] | None:
+    """Returns (address, key) from the bytes of a credentials file, or None if unusable."""
+    try:
+        url, key = parse_credentials(content.decode("utf-8"))
+    except UnicodeDecodeError:
         return None
     if not url or not key or not key.isascii() or not key.isprintable():
         return None

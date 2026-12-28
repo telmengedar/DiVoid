@@ -23,7 +23,7 @@ public sealed class ChangeHub : IHostedService {
     bool listening;
     bool stopping;
 
-    internal async Task<NodeChangeSubscription> SubscribeNodesAsync(IEntityManager database, long keyId, long userId, NodeChangeFilter request, CancellationToken cancellationToken) {
+    internal async Task<NodeChangeSubscription> SubscribeNodesAsync(IEntityManager database, long keyId, string presentedKeyId, long userId, NodeChangeFilter request, CancellationToken cancellationToken) {
         NodeChangeFilter filter = request.Validate();
         for (int attempt = 0; attempt < 4; ++attempt) {
             cancellationToken.ThrowIfCancellationRequested();
@@ -32,7 +32,7 @@ public sealed class ChangeHub : IHostedService {
                 observed = generation;
             NodeChangeAuthority authority;
             try {
-                authority = await ReadAuthorityAsync(database, keyId, userId, filter);
+                authority = await ReadAuthorityAsync(database, keyId, presentedKeyId, userId, filter);
             } catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6) {
                 throw Busy();
             }
@@ -86,11 +86,11 @@ public sealed class ChangeHub : IHostedService {
         return existing.Length >= total || existing.Count(subscription => subscription.KeyId == keyId) >= perKey;
     }
 
-    static async Task<NodeChangeAuthority> ReadAuthorityAsync(IEntityManager database, long keyId, long userId, NodeChangeFilter filter) {
-        ApiKey key = await database.Load<ApiKey>(row => row.Id, row => row.UserId, row => row.Enabled, row => row.Permissions, row => row.ExpiresAt)
+    static async Task<NodeChangeAuthority> ReadAuthorityAsync(IEntityManager database, long keyId, string presentedKeyId, long userId, NodeChangeFilter filter) {
+        ApiKey key = await database.Load<ApiKey>(row => row.Id, row => row.KeyId, row => row.UserId, row => row.Enabled, row => row.Permissions, row => row.ExpiresAt)
             .Where(row => row.Id == keyId).ExecuteEntityAsync();
         User user = await database.Load<User>(row => row.Id, row => row.Enabled, row => row.OrganizationId).Where(row => row.Id == userId).ExecuteEntityAsync();
-        if (key == null || key.UserId != userId || !key.Enabled || user == null || !user.Enabled || key.ExpiresAt <= DateTime.UtcNow)
+        if (key == null || key.KeyId != presentedKeyId || key.UserId != userId || !key.Enabled || user == null || !user.Enabled || key.ExpiresAt <= DateTime.UtcNow)
             return new NodeChangeAuthority(false, key?.ExpiresAt, new AuthenticationFailedException("The API key is no longer eligible."));
         string[] permissions = string.IsNullOrEmpty(key.Permissions) ? [] : Json.Read<string[]>(key.Permissions) ?? [];
         bool admin = permissions.Contains("admin", StringComparer.Ordinal);

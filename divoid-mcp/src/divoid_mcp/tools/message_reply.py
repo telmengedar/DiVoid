@@ -9,9 +9,17 @@ import mcp.server.fastmcp as fastmcp
 
 from .. import http_client
 from ..config import DivoidConfig
-from ..errors import make_error_content, map_http_error, map_unreachable
+from ..errors import (
+    disclosable_error_body,
+    make_error_content,
+    map_http_error,
+    map_unreachable,
+    map_unreadable,
+    settles_outcome,
+)
 
 
+_IF_UNKNOWN = "Inspect reply status; do not resend automatically."
 _NOT_FOUND = "No eligible reply route exists for this authenticated recipient."
 
 
@@ -75,14 +83,14 @@ async def _execute(
         response = await http_client.post_json(route, payload) if send \
             else await http_client.get(route)
     except http_client.DiVoidUnreachable as exc:
-        code, message = map_unreachable(exc, config.api_key, context)
-        if send:
-            message += " The external outcome may be unknown. Inspect reply status; do not resend automatically."
+        code, message = map_unreachable(exc, config.api_key, context, _IF_UNKNOWN)
         return {"isError": True, "content": make_error_content(code, message)}
     if not response.ok:
-        code, message = map_http_error(response.status, b"" if formatted and response.status != 500 else response.body, config.api_key, context,
+        shown = disclosable_error_body(response.status, response.body) if formatted else response.body
+        code, message = map_http_error(response.status, shown, config.api_key, context,
             not_found_explanation=_NOT_FOUND if key is not None
-            else f"{_NOT_FOUND} A Slack message is answered only with a saved reply_id.")
+            else f"{_NOT_FOUND} A Slack message is answered only with a saved reply_id.",
+            if_unknown=_IF_UNKNOWN if send and not settles_outcome(response.body) else None)
         selected: dict[str, Any] = {}
         try:
             fields = response.json()
@@ -101,11 +109,15 @@ async def _execute(
                 code = fields["code"]
         except (ValueError, TypeError, AttributeError):
             pass
-        if send and response.status >= 500:
-            message += " Inspect reply status; do not resend automatically."
         return {"isError": True, "content": make_error_content(code, message),
                 "http_status": response.status, **selected}
-    return response.json()
+    if not send:
+        return response.json()
+    try:
+        return response.json()
+    except ValueError as exc:
+        code, message = map_unreadable(exc, config.api_key, context, _IF_UNKNOWN)
+        return {"isError": True, "content": make_error_content(code, message)}
 
 
 def register(mcp_server: fastmcp.FastMCP) -> None:

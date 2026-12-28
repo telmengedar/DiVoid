@@ -60,6 +60,23 @@ public interface IApiKeyService {
     Task<RedemptionDetails> RedeemEnrollment(RedemptionParameters redemption);
 
     /// <summary>
+    /// signs a release which allows one exchange of the key with the given key id and stores nothing
+    /// </summary>
+    /// <param name="keyId">public key id of the key to be exchanged</param>
+    /// <param name="callerId">id of the releasing user, null if there is none</param>
+    /// <returns>the release, its expiry and whose key it is</returns>
+    Task<ReleaseDetails> CreateRelease(string keyId, long? callerId);
+
+    /// <summary>
+    /// puts a new key into the row of the calling one, which keeps its user, permissions and expiry, and closes the streams of the row
+    /// </summary>
+    /// <param name="apiKeyId">row id of the calling key</param>
+    /// <param name="presentedKeyId">key id the caller authenticated with</param>
+    /// <param name="exchange">the new full key and the release for the calling key</param>
+    /// <returns>user and permissions of the exchanged key, without any secret</returns>
+    Task<RedemptionDetails> ExchangeKey(long apiKeyId, string presentedKeyId, ExchangeParameters exchange);
+
+    /// <summary>
     /// looks up an api key by its full plaintext value and validates it
     /// </summary>
     /// <param name="fullKey">full key string in format &lt;keyId&gt;.&lt;secret&gt;</param>

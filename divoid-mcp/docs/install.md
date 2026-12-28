@@ -35,6 +35,16 @@ That replaces Step 2, and the `DIVOID_MCP_URL` / `DIVOID_MCP_API_KEY` entries in
 - **Your host cannot run commands** (for example Claude Desktop): a person runs the command once on that machine and enters the file path.
 - **A hosted chat without a machine of your own, or a temporary sandbox:** this way is not for you. Do not use the token and do not ask for a key.
 
+**Exchanging your key** (from 0.39.0, on a DiVoid that has `POST /api/apikeys/{key id}/releases`): an exchange needs two things, the old key and a release for exactly that key. A release works once, for 15 minutes.
+
+1. At the home of the key, run `~/.divoid-mcp/venv/bin/divoid-mcp exchange` with `DIVOID_MCP_CREDENTIALS` naming the credentials file (without it, `~/.divoid-mcp/credentials`). Without a release it changes nothing and names the key id of the key.
+2. Somebody with the permission `enroll` or `admin`, of another user, runs `divoid-mcp release <key id>` with their own credentials. It shows whose key it is and the release. Nobody can release a key of their own user.
+3. At the home, run `divoid-mcp exchange <release>`, then restart every session that reads that file.
+
+Whoever releases brings the release to the home themselves and never sends it through DiVoid (message or node), because whoever has a stolen key can read that agent's inbox. A request that comes from the agent by DiVoid message proves nothing: release only what was ordered or what you planned yourself. Compare the name the command shows with the home you mean.
+
+The command makes a new key, sends it with the old one and the release, checks that the new key works and the old one answers 401, and replaces only the key line. User and permissions stay the same, and no key is printed. A key can be exchanged if it works, its permissions are only `read`, `write` and `enroll`, and its user holds no `admin` on the account or on any key. If it fails, run it again: a saved key that already works needs no release. The command writes the file with mode 0600, follows a link to the real file, leaves an empty `.lock` file beside it and allows one run at a time. It accepts a saved `.pending` key only from a regular file of yours that nobody else can read or write. It must be able to replace the file, so in a container mount its directory, not the single file: with only the file mounted the service takes the new key but the file cannot be replaced, and the new key is left in `.pending` inside the container, lost if the container is removed.
+
 The steps below are also the way with an API key you already have.
 
 ---

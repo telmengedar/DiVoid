@@ -36,7 +36,7 @@ public sealed class NodeChangesController(ChangeHub hub, IEntityManager database
         if (identity == null || !long.TryParse(identity.FindFirst("divoid.api_key_id")?.Value, out long keyId) || keyId <= 0 ||
             !long.TryParse(identity.FindFirst("divoid.user_id")?.Value, out long userId) || userId <= 0)
             throw new AuthenticationFailedException("An authenticated API key is required for graph changes.");
-        await using NodeChangeSubscription subscription = await hub.SubscribeNodesAsync(database, keyId, userId, filter, cancellationToken);
+        await using NodeChangeSubscription subscription = await hub.SubscribeNodesAsync(database, keyId, identity.FindFirst("divoid.api_key_public_id")?.Value, userId, filter, cancellationToken);
         await subscription.StreamAsync(HttpContext, cancellationToken);
     }
 
