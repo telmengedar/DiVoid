@@ -68,12 +68,12 @@ function propsAreEqual(prev: NodeProps<WorkspaceNode>, next: NodeProps<Workspace
 /** Maps common type names to a background colour class for the badge. */
 function typeColour(type: string): string {
   switch (type) {
-    case 'task':        return 'bg-blue-500/20 text-blue-600 dark:text-blue-400';
-    case 'bug':         return 'bg-red-500/20 text-red-600 dark:text-red-400';
-    case 'project':     return 'bg-purple-500/20 text-purple-600 dark:text-purple-400';
-    case 'documentation': return 'bg-amber-500/20 text-amber-600 dark:text-amber-400';
-    case 'person':      return 'bg-green-500/20 text-green-600 dark:text-green-400';
-    case 'organization': return 'bg-teal-500/20 text-teal-600 dark:text-teal-400';
+    case 'task':        return 'bg-blue-500/20 text-blue-800 dark:text-blue-400';
+    case 'bug':         return 'bg-red-500/20 text-red-800 dark:text-red-400';
+    case 'project':     return 'bg-purple-500/20 text-purple-800 dark:text-purple-400';
+    case 'documentation': return 'bg-amber-500/20 text-amber-800 dark:text-amber-400';
+    case 'person':      return 'bg-green-500/20 text-green-800 dark:text-green-400';
+    case 'organization': return 'bg-teal-500/20 text-teal-800 dark:text-teal-400';
     default:            return 'bg-muted text-muted-foreground';
   }
 }
@@ -81,9 +81,9 @@ function typeColour(type: string): string {
 /** Maps status strings to a colour hint. */
 function statusColour(status: string): string {
   switch (status) {
-    case 'open':        return 'text-blue-500 dark:text-blue-400';
-    case 'in-progress': return 'text-amber-500 dark:text-amber-400';
-    case 'closed':      return 'text-green-500 dark:text-green-400';
+    case 'open':        return 'text-blue-700 dark:text-blue-400';
+    case 'in-progress': return 'text-amber-700 dark:text-amber-400';
+    case 'closed':      return 'text-green-700 dark:text-green-400';
     case 'new':         return 'text-muted-foreground';
     default:            return 'text-muted-foreground';
   }

@@ -7,10 +7,6 @@
  *  2. The ThemeToggle control cycles the theme (dark → system → light → …).
  *     After one click from dark, the theme is "system"; after another it is "light",
  *     which removes the "dark" class from <html>.
- *  3. A markdown preview wrapper rendered inside the tree carries
- *     "prose dark:prose-invert" in light mode AND dark mode — the class string
- *     is always present; Tailwind's dark: modifier activates the prose-invert
- *     half only when <html> has class="dark".
  *
  * Negative proof requirement (DiVoid #275):
  *  See PR body — tests were run with ThemeProvider removed from the wrapper;
@@ -66,7 +62,7 @@ const server = setupServer(
 );
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }));
-afterEach(() => { server.resetHandlers(); document.documentElement.className = ''; });
+afterEach(() => { server.resetHandlers(); localStorage.clear(); document.documentElement.className = ''; });
 afterAll(() => server.close());
 
 vi.mock('@/features/auth/AppSession', () => ({
@@ -107,31 +103,9 @@ function ThemeTestWrapper({
   );
 }
 
-/**
- * Simulates the read-path markdown wrapper used in NodeDetailPage and
- * MarkdownEditorSurface. The className must be "prose prose-sm dark:prose-invert max-w-none"
- * (or a superset). This test asserts that class string is present regardless of
- * theme, and that prose-invert is only applied by Tailwind's dark: modifier
- * (i.e., it's in the class attribute but activation is CSS-only).
- */
-function MarkdownPreview({ content }: { content: string }) {
-  return (
-    <div
-      className="prose prose-sm dark:prose-invert max-w-none"
-      data-testid="markdown-preview"
-    >
-      <p>{content}</p>
-    </div>
-  );
-}
-
 describe('ThemeProvider wiring + ThemeToggle', () => {
   it('applies "dark" class to <html> when defaultTheme="dark"', async () => {
-    render(
-      <ThemeTestWrapper defaultTheme="dark">
-        <MarkdownPreview content="Hello world" />
-      </ThemeTestWrapper>,
-    );
+    render(<ThemeTestWrapper defaultTheme="dark" />);
 
     // next-themes applies the class synchronously after mount via a script
     // injected into head. Wait for any effects to flush.
@@ -141,11 +115,7 @@ describe('ThemeProvider wiring + ThemeToggle', () => {
   });
 
   it('does NOT apply "dark" class when defaultTheme="light"', async () => {
-    render(
-      <ThemeTestWrapper defaultTheme="light">
-        <MarkdownPreview content="Hello world" />
-      </ThemeTestWrapper>,
-    );
+    render(<ThemeTestWrapper defaultTheme="light" />);
 
     await act(async () => {});
 
@@ -179,35 +149,6 @@ describe('ThemeProvider wiring + ThemeToggle', () => {
     await user.click(toggle);
     await act(async () => {});
     expect(document.documentElement.classList.contains('dark')).toBe(true);
-  });
-
-  it('markdown preview wrapper always carries prose + dark:prose-invert classes', async () => {
-    const user = userEvent.setup();
-    render(
-      <ThemeTestWrapper defaultTheme="dark">
-        <MarkdownPreview content="# Heading" />
-      </ThemeTestWrapper>,
-    );
-
-    await act(async () => {});
-
-    const preview = screen.getByTestId('markdown-preview');
-
-    // In dark mode: both prose and dark:prose-invert must be in className
-    expect(preview).toHaveClass('prose');
-    expect(preview.className).toContain('dark:prose-invert');
-
-    // Toggle to light mode
-    const toggle = screen.getByRole('button', { name: /switch to (dark|system|light) theme/i });
-    await user.click(toggle); // dark → system
-    await user.click(toggle); // system → light
-    await act(async () => {});
-
-    // In light mode: prose class still present, dark:prose-invert still in className
-    // (it's always in the DOM; CSS engine applies it only when .dark is on <html>)
-    expect(preview).toHaveClass('prose');
-    expect(preview.className).toContain('dark:prose-invert');
-    expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
 
   it('toggle button has accessible aria-label reflecting next action', async () => {
