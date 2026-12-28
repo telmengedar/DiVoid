@@ -17,7 +17,7 @@ public static class GoogleCloudAlertEndpoints {
     public static void MapGoogleCloudAlerts(this IEndpointRouteBuilder endpoints) =>
         endpoints.MapPost("/api/alerts/google-cloud", (Func<HttpContext, Task<IResult>>)ReceiveAsync)
             .RequireAuthorization("alert").WithMetadata(new SelfAuthenticatingAttribute())
-            .Produces(200).Produces(400).Produces(401).Produces(403).Produces(413).Produces(503);
+            .Produces(200).Produces(400).Produces(401).Produces(403).Produces(404).Produces(413).Produces(503);
 
     static async Task<IResult> ReceiveAsync(HttpContext context) {
         ILogger logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GoogleCloudAlertEndpoints));
@@ -41,7 +41,10 @@ public static class GoogleCloudAlertEndpoints {
                 .ReceiveAsync(context.User.GetDivoidUserId(), alert, context.RequestAborted);
             logger.LogInformation("event=alert.google-cloud.received notice={Notice} apiKeyId={ApiKeyId}", notice?.ToString() ?? "none", apiKeyId);
             return Results.Ok();
-        } catch (Exception exception) when (exception is NotFoundException<User> or DBConcurrencyException || IsDatabaseFailure(exception)) {
+        } catch (NotFoundException<GoogleCloudAlertRecipient>) {
+            logger.LogWarning("event=alert.google-cloud.refused reason={Reason} size={Size} apiKeyId={ApiKeyId}", "no_recipient", body.Length, apiKeyId);
+            return Results.NotFound();
+        } catch (Exception exception) when (exception is NotFoundException<User> or DBConcurrencyException or InvalidDataException || IsDatabaseFailure(exception)) {
             logger.LogError(exception, "event=alert.google-cloud.failed apiKeyId={ApiKeyId}", apiKeyId);
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }

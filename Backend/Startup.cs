@@ -16,6 +16,7 @@ using Backend.Services.Messages;
 using Backend.Services.Nodes;
 using Backend.Services.Onboarding;
 using Backend.Services.OperatorLists;
+using Backend.Services.Settings;
 using Backend.Services.Users;
 using Backend.Services.Organizations;
 using Backend.Services.Transactions;
@@ -121,6 +122,7 @@ public class Startup
         services.AddTransient<IOperatorListReader, OperatorListReader>();
         services.AddTransient<INodeService, NodeService>();
         services.AddTransient<IOnboardingService, OnboardingService>();
+        services.AddTransient<ISettingStore, SettingStore>();
         services.AddTransient<IKeyGenerator, KeyGenerator>();
         services.AddTransient<IUserService, UserService>();
         services.AddTransient<IOrganizationService, OrganizationService>();

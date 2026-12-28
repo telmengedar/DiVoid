@@ -1,33 +1,31 @@
 using Backend.Extensions.Startup;
+using Backend.Init;
 using Backend.Models.GoogleCloudAlerts;
 using Backend.Services.GoogleCloudAlerts;
+using Backend.Services.Settings;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Schemas;
 
 namespace Backend.Modules;
 
-/// <summary>Attaches the receiver of Google Cloud Monitoring alerts when a recipient is configured.</summary>
+/// <summary>Attaches the receiver of Google Cloud Monitoring alerts and the setting naming its recipient.</summary>
 public sealed class GoogleCloudAlertsModule : IServerModule {
 
     /// <inheritdoc />
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration) {
-        if (!GoogleCloudAlertOptions.Configured(configuration))
-            return;
-        services.AddSingleton(new GoogleCloudAlertOptions(configuration));
+        services.AddTransient<GoogleCloudAlertRecipientSetting>();
+        services.AddTransient<Setting>(provider => provider.GetRequiredService<GoogleCloudAlertRecipientSetting>());
         services.AddTransient<IGoogleCloudAlertService, GoogleCloudAlertService>();
+        services.AddHostedService<GoogleCloudAlertRecipientCopyService>();
     }
 
     /// <inheritdoc />
-    public async Task CreateSchemaAsync(ISchemaService schemas, Transaction transaction, IConfiguration configuration) {
-        if (!GoogleCloudAlertOptions.Configured(configuration))
-            return;
-        await schemas.CreateOrUpdateSchema<GoogleCloudIncident>(transaction);
-    }
+    public Task CreateSchemaAsync(ISchemaService schemas, Transaction transaction, IConfiguration configuration) =>
+        schemas.CreateOrUpdateSchema<GoogleCloudIncident>(transaction);
 
     /// <inheritdoc />
     public void MapEndpoints(IEndpointRouteBuilder endpoints, IConfiguration configuration) {
-        if (!GoogleCloudAlertOptions.Configured(configuration))
-            return;
-        endpoints.MapGoogleCloudAlerts();
+        if (configuration.IsAuthEnabled())
+            endpoints.MapGoogleCloudAlerts();
     }
 }

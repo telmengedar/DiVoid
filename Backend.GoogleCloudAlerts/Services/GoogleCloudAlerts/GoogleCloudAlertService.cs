@@ -1,7 +1,9 @@
 using System.Data;
 using Backend.Models.GoogleCloudAlerts;
 using Backend.Services.Messages;
+using Backend.Services.Settings;
 using Backend.Services.Transactions;
+using Pooshit.AspNetCore.Services.Errors.Exceptions;
 using Pooshit.Ocelot.Entities;
 
 namespace Backend.Services.GoogleCloudAlerts;
@@ -13,18 +15,22 @@ public sealed class GoogleCloudAlertService : IGoogleCloudAlertService {
     readonly IEntityManager database;
     readonly IMessageService messages;
     readonly UnitOfWorkRunner units;
-    readonly GoogleCloudAlertOptions options;
+    readonly ISettingStore settings;
+    readonly GoogleCloudAlertRecipientSetting recipientSetting;
 
     /// <summary>Creates the alert delivery.</summary>
     /// <param name="database">The application database.</param>
     /// <param name="messages">The inbox insertion service.</param>
     /// <param name="units">The unit-of-work runner.</param>
-    /// <param name="options">Recipient and tag.</param>
-    public GoogleCloudAlertService(IEntityManager database, IMessageService messages, UnitOfWorkRunner units, GoogleCloudAlertOptions options) {
+    /// <param name="settings">The settings of the service.</param>
+    /// <param name="recipientSetting">The setting naming recipient and tag.</param>
+    public GoogleCloudAlertService(IEntityManager database, IMessageService messages, UnitOfWorkRunner units, ISettingStore settings,
+        GoogleCloudAlertRecipientSetting recipientSetting) {
         this.database = database;
         this.messages = messages;
         this.units = units;
-        this.options = options;
+        this.settings = settings;
+        this.recipientSetting = recipientSetting;
     }
 
     /// <inheritdoc />
@@ -39,9 +45,11 @@ public sealed class GoogleCloudAlertService : IGoogleCloudAlertService {
     }
 
     async Task<GoogleCloudAlertNotice?> DeliverAsync(long authorId, GoogleCloudAlert alert, UnitOfWork work) {
+        GoogleCloudAlertRecipient recipient = await settings.Read(recipientSetting, work.Transaction)
+            ?? throw new NotFoundException<GoogleCloudAlertRecipient>(recipientSetting.Name, "No recipient of the alerts is set.");
         GoogleCloudAlertNotice? notice = alert.Test ? GoogleCloudAlertNotice.Test : await RecordAsync(alert, work);
         if (notice != null)
-            await messages.Insert(authorId, GoogleCloudAlertText.Compose(alert, notice.Value, options), work);
+            await messages.Insert(authorId, GoogleCloudAlertText.Compose(alert, notice.Value, recipient), work);
         return notice;
     }
 

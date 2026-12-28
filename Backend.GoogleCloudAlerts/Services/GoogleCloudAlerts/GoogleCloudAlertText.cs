@@ -14,10 +14,10 @@ public static class GoogleCloudAlertText {
     /// <summary>Builds the message which reports an alert.</summary>
     /// <param name="alert">The read alert.</param>
     /// <param name="notice">What the message reports.</param>
-    /// <param name="options">Recipient and tag.</param>
+    /// <param name="recipient">Recipient and tag.</param>
     /// <returns>Recipient, subject and body of the message.</returns>
-    public static MessageDetails Compose(GoogleCloudAlert alert, GoogleCloudAlertNotice notice, GoogleCloudAlertOptions options) {
-        string subject = $"[{options.Tag}] Google Cloud alert {notice.ToString().ToUpperInvariant()}";
+    public static MessageDetails Compose(GoogleCloudAlert alert, GoogleCloudAlertNotice notice, GoogleCloudAlertRecipient recipient) {
+        string subject = $"[{recipient.Tag}] Google Cloud alert {notice.ToString().ToUpperInvariant()}";
         string policy = alert.Policy?.Replace("[", "").Replace("]", "");
         if (!string.IsNullOrWhiteSpace(policy))
             subject += $": {policy}";
@@ -37,7 +37,7 @@ public static class GoogleCloudAlertText {
         Append(body, "Id", Literal(alert.IncidentId));
 
         return new() {
-            RecipientId = options.RecipientId,
+            RecipientId = recipient.UserId,
             Subject = GoogleCloudAlertReader.Line(subject, MaximumSubjectLength),
             Body = body.ToString()
         };
