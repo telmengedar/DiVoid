@@ -62,10 +62,10 @@ public interface IApiKeyService {
     /// <summary>
     /// signs a release which allows one exchange of the key with the given key id and stores nothing
     /// </summary>
-    /// <param name="release">key id of the key to be exchanged</param>
+    /// <param name="keyId">public key id of the key to be exchanged</param>
     /// <param name="callerId">id of the releasing user, null if there is none</param>
     /// <returns>the release, its expiry and whose key it is</returns>
-    Task<ReleaseDetails> CreateRelease(ReleaseParameters release, long? callerId);
+    Task<ReleaseDetails> CreateRelease(string keyId, long? callerId);
 
     /// <summary>
     /// puts a new key into the row of the calling one, which keeps its user, permissions and expiry, and closes the streams of the row

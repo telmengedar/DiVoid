@@ -1,4 +1,5 @@
 using System.Net;
+using Backend.Errors.Exceptions;
 using Backend.Models.Auth;
 using Backend.tests.Fixtures;
 using Pooshit.AspNetCore.Services.Errors;
@@ -107,25 +108,31 @@ public class ReleaseHttpTests {
     public async Task Release_UnknownKeyId_IsNotFound([Values] bool postgres) {
         using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
 
-        AssertStatus(await fixture.Release(fixture.AdminKey, EnrollmentFixture.NewKey()[..12]), HttpStatusCode.NotFound);
-    }
-
-    [Test, Parallelizable]
-    public async Task Release_NoKeyIdOrAFullKey_IsRefusedWithoutRepeatingIt([Values("missing", "empty", "full_key")] string source) {
-        using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(false);
-        string full = fixture.Feed.Key.PlaintextKey;
-        string? keyId = source switch {
-            "missing" => null,
-            "empty" => "",
-            _ => full
-        };
+        string keyId = EnrollmentFixture.NewKey()[..12];
 
         (HttpStatusCode Status, string Body) answer = await fixture.Release(fixture.AdminKey, keyId);
 
-        AssertStatus(answer, HttpStatusCode.BadRequest);
-        Assert.That(ErrorText(answer), Is.EqualTo("A release needs the key id, which is the part of a key before the dot."));
-        Assert.That(answer.Body, Does.Not.Contain(full[13..]));
+        AssertStatus(answer, HttpStatusCode.NotFound);
+        Assert.That(ErrorText(answer), Does.Contain(keyId));
+    }
+
+    [Test, Parallelizable]
+    public async Task Release_AddressWithAFullKey_IsNotFoundWithoutRepeatingIt([Values("full_key", "shorter", "longer")] string source) {
+        using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(false);
+        string full = fixture.Feed.Key.PlaintextKey;
+        string address = source switch {
+            "shorter" => full[..11],
+            "longer" => full[..12] + "A",
+            _ => full
+        };
+        AssertStatus(await fixture.Release(fixture.AdminKey, full[..12]), HttpStatusCode.OK);
+
+        (HttpStatusCode Status, string Body) answer = await fixture.Release(fixture.AdminKey, address);
+
+        AssertStatus(answer, HttpStatusCode.NotFound);
+        Assert.That(answer.Body, Is.Empty);
         Assert.That(string.Join('\n', fixture.Log.Messages), Does.Not.Contain(full[13..]));
+        Assert.That(fixture.Logged("event=apikey.released", "KeyId"), Has.Length.EqualTo(1));
     }
 
     [Test, Parallelizable]
@@ -200,17 +207,21 @@ public class ReleaseHttpTests {
         ApiKeyDetails target = fixture.Feed.Key;
         string release = await fixture.ReleaseFor(target.PlaintextKey);
         string[] granted = permissions.Split(',', StringSplitOptions.RemoveEmptyEntries);
-        AssertStatus(await fixture.Patch(KeyPath(target.Id), "/permissions", granted), HttpStatusCode.OK);
-        Assert.That((await fixture.LoggedIn(target.PlaintextKey)).Permissions, Is.EquivalentTo(granted));
+        (HttpStatusCode Status, string Body) patched = await fixture.Patch(KeyPath(target.Id), "/permissions", granted);
+        AssertStatus(patched, HttpStatusCode.OK);
+        Assert.That(Json.Read<ApiKeyDetails>(patched.Body).Permissions, Is.EquivalentTo(granted));
         string key = EnrollmentFixture.NewKey();
 
         (HttpStatusCode Status, string Body) released = await fixture.Release(fixture.AdminKey, target.KeyId);
         (HttpStatusCode Status, string Body) exchanged = await fixture.Exchange(target.PlaintextKey, key, release);
+        AuthorizationFailedException refused = Assert.ThrowsAsync<AuthorizationFailedException>(() =>
+            fixture.Feed.Keys.ExchangeKey(target.Id, target.KeyId, new ExchangeParameters { Key = key, Release = release }))!;
 
         AssertStatus(released, HttpStatusCode.BadRequest);
         Assert.That(ErrorText(released), Is.EqualTo(OtherRight));
         AssertStatus(exchanged, HttpStatusCode.Forbidden);
-        Assert.That(ErrorText(exchanged), Is.EqualTo(OtherRight));
+        Assert.That(refused.Message, Is.EqualTo(OtherRight));
+        Assert.That(await KeyIdOfRow(fixture, target.Id), Is.EqualTo(target.KeyId));
         await fixture.AssertNoLogin(key);
     }
 }

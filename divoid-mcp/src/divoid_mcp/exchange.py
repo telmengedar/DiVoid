@@ -1,4 +1,4 @@
-"""The `divoid-mcp exchange` command: design DiVoid #46013, section 3.5."""
+"""The `divoid-mcp exchange` command: exchange the key of this home with a release."""
 
 from __future__ import annotations
 
@@ -32,12 +32,6 @@ else:
     import fcntl
 
 USAGE: Final[str] = "usage: divoid-mcp exchange [<release>]"
-
-_REFUSALS: Final[dict[int, str]] = {
-    400: "the service rejected the new key (HTTP 400).",
-    405: "this service offers no key exchange (HTTP 405); it needs a newer DiVoid.",
-}
-
 
 def main(arguments: list[str]) -> int:
     """Runs the command for the arguments after `exchange` and returns the exit code:
@@ -200,19 +194,23 @@ def _swap(
     """Asks the service to put `key` in the place of `old`. A 401 is left to the login checks.
     A `fresh` key, one that no earlier run can have activated, is discarded if refused."""
     response = _send(
-        client, "POST", f"{address}/apikeys/exchanges", old,
+        client, "POST", f"{address}/apikeys/me/exchanges", old,
         json={"key": key, "release": release},
     )
     if response.status_code == 401:
         return
-    if response.status_code == 403:
-        reason = backend_error_text(response.content) or "no reason given."
-        refusal = f"the service refuses this exchange (HTTP 403): {reason}"
+    status, reason = response.status_code, backend_error_text(response.content)
+    kept = "is kept; remove that file to go on with a new one."
+    if status == 403:
+        refusal = f"the service refuses this exchange (HTTP 403): {reason or 'no reason given.'}"
         kept = "is sent again with the next release."
+    elif status == 405 or (status == 404 and not reason):
+        refusal = f"this service offers no key exchange (HTTP {status}); it needs a newer DiVoid."
+    elif status == 404:
+        refusal = f"the service refuses this exchange (HTTP 404): {reason}"
+    elif status == 400:
+        refusal = "the service rejected the new key (HTTP 400)."
     else:
-        refusal = _REFUSALS.get(response.status_code)
-        kept = "is kept; remove that file to go on with a new one."
-    if refusal is None:
         _object(response, "userId")
         return
     if fresh:

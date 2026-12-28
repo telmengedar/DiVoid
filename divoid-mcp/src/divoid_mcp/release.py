@@ -1,7 +1,8 @@
-"""The `divoid-mcp release` command: design DiVoid #46013, section 3.5."""
+"""The `divoid-mcp release` command: release one exchange of another user's key."""
 
 from __future__ import annotations
 
+import re
 import sys
 from typing import Any, Final
 
@@ -12,6 +13,8 @@ from .errors import backend_error_text
 from .onboard import _TIMEOUT, OnboardError, _object, _send
 
 USAGE: Final[str] = "usage: divoid-mcp release <key id>"
+
+_KEY_ID: Final[re.Pattern[str]] = re.compile(r"[A-Z0-9]{12}")
 
 _RULES: Final[str] = """\
 - Bring the release to the home of that agent yourself. Never send it through DiVoid (message \
@@ -27,13 +30,13 @@ def main(arguments: list[str]) -> int:
     if arguments in (["--help"], ["-h"]):
         print(USAGE)
         return 0
-    if len(arguments) != 1 or not arguments[0] or arguments[0].startswith("-"):
+    if len(arguments) != 1:
         print(USAGE, file=sys.stderr)
         return 2
-    if "." in arguments[0]:
+    if not _KEY_ID.fullmatch(arguments[0]):
         print(
-            f"release failed: a key id is the part of a key before the dot. Nothing was sent. "
-            f"{USAGE}",
+            "release failed: a key id is the 12 characters of A-Z and 0-9 before the dot of a "
+            f"key. Nothing was sent. {USAGE}",
             file=sys.stderr,
         )
         return 2
@@ -55,13 +58,14 @@ def _release(key_id: str) -> None:
     config = load_secret()
     with httpx.Client(timeout=_TIMEOUT, follow_redirects=False) as client:
         response = _send(
-            client, "POST", f"{config.base_url.rstrip('/')}/apikeys/releases", config.api_key,
-            json={"keyId": key_id},
+            client, "POST", f"{config.base_url.rstrip('/')}/apikeys/{key_id}/releases",
+            config.api_key,
         )
-    if response.status_code == 405:
-        raise OnboardError("this service offers no release (HTTP 405); it needs a newer DiVoid.")
+    status, reason = response.status_code, backend_error_text(response.content)
+    if status == 405 or (status == 404 and not reason):
+        raise OnboardError(f"this service offers no release (HTTP {status}); it needs a newer DiVoid.")
     if response.is_client_error:
-        reason = backend_error_text(response.content) or "no reason given."
+        reason = reason or "no reason given."
         raise OnboardError(f"the service refuses (HTTP {response.status_code}): {reason}")
     _report(_object(response, "release"))
 

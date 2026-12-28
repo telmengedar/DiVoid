@@ -35,7 +35,7 @@ That replaces Step 2, and the `DIVOID_MCP_URL` / `DIVOID_MCP_API_KEY` entries in
 - **Your host cannot run commands** (for example Claude Desktop): a person runs the command once on that machine and enters the file path.
 - **A hosted chat without a machine of your own, or a temporary sandbox:** this way is not for you. Do not use the token and do not ask for a key.
 
-**Exchanging your key** (from 0.39.0, on a DiVoid that has `POST /api/apikeys/releases`): an exchange needs two things, the old key and a release for exactly that key. A release works once, for 15 minutes.
+**Exchanging your key** (from 0.39.0, on a DiVoid that has `POST /api/apikeys/{key id}/releases`): an exchange needs two things, the old key and a release for exactly that key. A release works once, for 15 minutes.
 
 1. At the home of the key, run `~/.divoid-mcp/venv/bin/divoid-mcp exchange` with `DIVOID_MCP_CREDENTIALS` naming the credentials file (without it, `~/.divoid-mcp/credentials`). Without a release it changes nothing and names the key id of the key.
 2. Somebody with the permission `enroll` or `admin`, of another user, runs `divoid-mcp release <key id>` with their own credentials. It shows whose key it is and the release. Nobody can release a key of their own user.

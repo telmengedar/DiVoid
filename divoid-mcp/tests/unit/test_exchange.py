@@ -39,6 +39,7 @@ class Service:
         self.pending = pending
         self.keys = {OLD_KEY}
         self.answer: int | None = None
+        self.answer_text: str | None = REASON
         self.lose_answer = False
         self.keep_old = False
         self.accept_new = True
@@ -47,7 +48,7 @@ class Service:
         self.sent: list[str] = []
         self.releases: list[str] = []
         router.get(f"{ADDRESS}/users/me").mock(side_effect=self._me)
-        router.post(f"{ADDRESS}/apikeys/exchanges").mock(side_effect=self._exchange)
+        router.post(f"{ADDRESS}/apikeys/me/exchanges").mock(side_effect=self._exchange)
 
     def _bearer(self, request):
         return request.headers["authorization"].removeprefix("Bearer ")
@@ -67,7 +68,9 @@ class Service:
             hook, self.during_exchange = self.during_exchange, None
             hook()
         if self.answer is not None:
-            return httpx.Response(self.answer, json={"text": REASON})
+            return httpx.Response(
+                self.answer, json={"text": self.answer_text} if self.answer_text else None
+            )
         if self._bearer(request) not in self.keys:
             return httpx.Response(401, json={})
         if not self.keep_old:
@@ -175,13 +178,16 @@ def test_exchange_output_contains_no_key(home, capsys, fault):
 @pytest.mark.parametrize("status, reason", [
     (400, "rejected the new key (HTTP 400)"),
     (403, f"refuses this exchange (HTTP 403): {REASON}"),
-    (405, "needs a newer DiVoid"),
+    (404, f"refuses this exchange (HTTP 404): {REASON}"),
+    (404, "offers no key exchange (HTTP 404); it needs a newer DiVoid"),
+    (405, "offers no key exchange (HTTP 405); it needs a newer DiVoid"),
 ])
 def test_exchange_refused_new_key_is_discarded(home, capsys, status, reason):
     target, pending = _files(home)
     with respx.mock as router:
         service = Service(router, pending)
         service.answer = status
+        service.answer_text = None if "offers no" in reason else REASON
         assert exchange.main([RELEASE]) == 1
 
     assert service.sent
@@ -472,7 +478,7 @@ def test_exchange_redirect_is_not_followed(home, capsys):
     target, pending = _files(home)
     with respx.mock(assert_all_called=False) as router:
         service = Service(router, pending)
-        router.post(f"{ADDRESS}/apikeys/exchanges").respond(
+        router.post(f"{ADDRESS}/apikeys/me/exchanges").respond(
             307, headers={"location": "https://elsewhere.test/collect"}
         )
         elsewhere = router.post("https://elsewhere.test/collect").respond(200, json={})
@@ -489,7 +495,7 @@ def test_exchange_unexpected_error_names_only_its_type(home, capsys):
     with respx.mock as router:
         Service(router, pending)
         router.get(f"{ADDRESS}/users/me").mock(side_effect=RuntimeError(f"sent {OLD_KEY}"))
-        router.post(f"{ADDRESS}/apikeys/exchanges").respond(401)
+        router.post(f"{ADDRESS}/apikeys/me/exchanges").respond(401)
         assert exchange.main([RELEASE]) == 1
 
     assert capsys.readouterr().err == "exchange failed: unexpected RuntimeError\n"

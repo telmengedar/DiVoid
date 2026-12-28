@@ -276,11 +276,7 @@ public class ApiKeyService : IApiKeyService {
     }
 
     /// <inheritdoc />
-    public async Task<ReleaseDetails> CreateRelease(ReleaseParameters release, long? callerId) {
-        string keyId = release.KeyId;
-        if (string.IsNullOrEmpty(keyId) || keyId.Contains('.'))
-            throw new ArgumentException("A release needs the key id, which is the part of a key before the dot.");
-
+    public async Task<ReleaseDetails> CreateRelease(string keyId, long? callerId) {
         ApiKey row = await database.Load<ApiKey>().Where(k => k.KeyId == keyId).ExecuteEntityAsync();
         if (row == null)
             throw new NotFoundException<ApiKey>(keyId);

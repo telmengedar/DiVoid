@@ -10,7 +10,7 @@ namespace Backend.Controllers.V1;
 /// <summary>
 /// exchanges the api key which makes the call
 /// </summary>
-[Route("api/apikeys/exchanges")]
+[Route("api/apikeys/me/exchanges")]
 [ApiController]
 public class ExchangeController(IApiKeyService apiKeyService) : ControllerBase {
     readonly IApiKeyService apiKeyService = apiKeyService;

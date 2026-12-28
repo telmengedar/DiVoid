@@ -9,6 +9,7 @@ using Pooshit.AspNetCore.Services.Errors;
 using Pooshit.Http;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
+using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Tokens;
 
 namespace Backend.tests.Tests;
@@ -112,6 +113,35 @@ public class ExchangeHttpTests {
         Assert.That(ErrorText(answer), Is.EqualTo(NoRelease));
         await fixture.LoggedIn(old);
         await fixture.AssertNoLogin(key);
+    }
+
+    [Test, Parallelizable]
+    [Description("The release is checked before the database lock, so a key without a release cannot wait on it.")]
+    public async Task Exchange_WithoutReleaseWhileTheLockIsHeld_IsRefusedWithoutWaiting() {
+        using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(true);
+        string old = fixture.Feed.Key.PlaintextKey;
+        string release = await fixture.ReleaseFor(old);
+        using Transaction holder = fixture.Database.Transaction();
+        await fixture.Database.DBClient.NonQueryAsync(holder, "SELECT pg_advisory_xact_lock(1145656911,34331)");
+
+        (HttpStatusCode Status, string Body) answer = await fixture.Exchange(old, EnrollmentFixture.NewKey(), null).WaitAsync(TimeSpan.FromSeconds(10));
+
+        AssertStatus(answer, HttpStatusCode.Forbidden);
+        Assert.That(ErrorText(answer), Is.EqualTo(NoRelease));
+        Task<(HttpStatusCode Status, string Body)> released = Task.Run(() => fixture.Exchange(old, EnrollmentFixture.NewKey(), release));
+        await LockWaiterOrCompletion(fixture, released);
+        Assert.That(released.IsCompleted, Is.False);
+        holder.Rollback();
+        AssertStatus(await released.WaitAsync(TimeSpan.FromSeconds(10)), HttpStatusCode.OK);
+    }
+
+    static async Task LockWaiterOrCompletion(EnrollmentFixture fixture, Task exchange) {
+        const string Waiters = "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())";
+        DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!exchange.IsCompleted && fixture.Feed.PostgresScalar<long>(Waiters, []) == 0) {
+            Assert.That(DateTime.UtcNow, Is.LessThan(deadline), "the exchange neither waited for the lock nor completed");
+            await Task.Delay(20);
+        }
     }
 
     [Test, Parallelizable]
@@ -371,7 +401,7 @@ public class ExchangeHttpTests {
         long adminId = (await fixture.LoggedIn(fixture.AdminKey)).Id;
         string release = await fixture.ReleaseFor(old);
 
-        (HttpStatusCode Status, string Body) unreadable = await fixture.Send(HttpMethod.Post, "api/apikeys/exchanges", old,
+        (HttpStatusCode Status, string Body) unreadable = await fixture.Send(HttpMethod.Post, "api/apikeys/me/exchanges", old,
             "{\"release\":\"" + release + "\",\"key\":[\"" + key + "\"");
         AssertStatus(unreadable, HttpStatusCode.BadRequest);
         AssertStatus(await fixture.Exchange(old, malformed, release), HttpStatusCode.BadRequest);

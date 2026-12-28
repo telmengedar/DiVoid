@@ -105,14 +105,14 @@ public sealed class EnrollmentFixture : IDisposable {
     /// <param name="release">The release for the calling key.</param>
     /// <returns>Status and body of the answer.</returns>
     public Task<(HttpStatusCode Status, string Body)> Exchange(string? bearer, string? key, string? release) =>
-        Send(HttpMethod.Post, "api/apikeys/exchanges", bearer, Json.WriteString(new ExchangeParameters { Key = key, Release = release }, JsonOptions.RestApi));
+        Send(HttpMethod.Post, "api/apikeys/me/exchanges", bearer, Json.WriteString(new ExchangeParameters { Key = key, Release = release }, JsonOptions.RestApi));
 
     /// <summary>Requests the release of a key.</summary>
     /// <param name="bearer">The key of the caller.</param>
     /// <param name="keyId">The key id of the key to be exchanged.</param>
     /// <returns>Status and body of the answer.</returns>
-    public Task<(HttpStatusCode Status, string Body)> Release(string? bearer, string? keyId) =>
-        Send(HttpMethod.Post, "api/apikeys/releases", bearer, Json.WriteString(new ReleaseParameters { KeyId = keyId }, JsonOptions.RestApi));
+    public Task<(HttpStatusCode Status, string Body)> Release(string? bearer, string keyId) =>
+        Send(HttpMethod.Post, Rest.Path("api", "apikeys", keyId, "releases"), bearer);
 
     /// <summary>Releases a key as admin.</summary>
     /// <param name="key">The full key to be exchanged.</param>

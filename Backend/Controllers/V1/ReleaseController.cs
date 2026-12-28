@@ -9,7 +9,7 @@ namespace Backend.Controllers.V1;
 /// <summary>
 /// releases the exchange of api keys
 /// </summary>
-[Route("api/apikeys/releases")]
+[Route("api/apikeys/{keyId:length(12)}/releases")]
 [ApiController]
 public class ReleaseController(IApiKeyService apiKeyService) : ControllerBase {
     readonly IApiKeyService apiKeyService = apiKeyService;
@@ -17,7 +17,7 @@ public class ReleaseController(IApiKeyService apiKeyService) : ControllerBase {
     /// <summary>
     /// releases one exchange of a key of another user
     /// </summary>
-    /// <param name="parameters">key id of the key to be exchanged</param>
+    /// <param name="keyId">public key id of the key to be exchanged, the part before the dot</param>
     /// <returns>the release, its expiry and whose key it is</returns>
     [HttpPost]
     [Authorize(Policy = "enroll")]
@@ -26,6 +26,6 @@ public class ReleaseController(IApiKeyService apiKeyService) : ControllerBase {
     [ProducesResponseType(401)]
     [ProducesResponseType(403)]
     [ProducesResponseType(404)]
-    public Task<ReleaseDetails> CreateRelease([FromBody] ReleaseParameters parameters) =>
-        apiKeyService.CreateRelease(parameters, User.Identity?.IsAuthenticated == true ? User.GetDivoidUserId() : null);
+    public Task<ReleaseDetails> CreateRelease(string keyId) =>
+        apiKeyService.CreateRelease(keyId, User.Identity?.IsAuthenticated == true ? User.GetDivoidUserId() : null);
 }
