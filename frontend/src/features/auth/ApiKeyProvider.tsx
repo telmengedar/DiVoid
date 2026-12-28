@@ -108,7 +108,10 @@ export function ApiKeyProvider({ children }: { children: ReactNode }) {
         client: boundary.client,
         login,
         signinRedirect: () => navigate(ROUTES.WORKSPACE),
-        signoutRedirect: endSession,
+        signoutRedirect: () => {
+          endSession();
+          navigate(ROUTES.HOME, { replace: true });
+        },
       }}>
         {children}
       </AppSessionContext.Provider>

@@ -4,7 +4,7 @@
  * Shows a form with:
  *  - type (free-text input, optional — leaving it blank creates an untyped node)
  *  - name (required text input)
- *  - status dropdown (only rendered when type is "task" or "bug")
+ *  - status (optional free text for every type, suggesting the type's declared statuses)
  *
  * On success: calls the onCreated callback with the new node id.
  * On error: the mutation hook surfaces a sonner toast; the dialog stays open
@@ -27,7 +27,7 @@ import { useStatusVocabulary } from '@/features/vocabulary/useStatusVocabulary';
 import { StatusField } from '@/components/common/StatusField';
 import { NodeAccessFields } from './NodeAccessFields';
 import { useCreateNode } from './mutations';
-import { createNodeSchema, statusOptionsForType, type CreateNodeFormValues } from './schemas';
+import { createNodeSchema, type CreateNodeFormValues } from './schemas';
 
 interface CreateNodeDialogProps {
   open: boolean;
@@ -57,7 +57,6 @@ export function CreateNodeDialog({ open, onOpenChange, onCreated, initialPositio
 
   const typeValue = watch('type');
   const { vocabulary } = useStatusVocabulary();
-  const statusOptions = statusOptionsForType(typeValue, vocabulary);
 
   // When the dialog closes, reset the form and mutation state.
   // Done in onOpenChange (an event) rather than useEffect to avoid depending on
@@ -77,7 +76,7 @@ export function CreateNodeDialog({ open, onOpenChange, onCreated, initialPositio
       ...(trimmedType ? { type: trimmedType } : {}),
       name: values.name.trim(),
       ...(values.access !== undefined && values.access !== 3 ? { access: values.access } : {}),
-      ...(values.status?.trim() && statusOptions !== null ? { status: values.status.trim() } : {}),
+      ...(values.status?.trim() ? { status: values.status.trim() } : {}),
       ...(initialPosition != null ? { x: initialPosition.x, y: initialPosition.y } : {}),
     };
 
@@ -161,10 +160,11 @@ export function CreateNodeDialog({ open, onOpenChange, onCreated, initialPositio
               )}
             </div>
 
-            {/* Status — only for task/bug */}
-            {statusOptions !== null && (
-              <StatusField id="create-status" registration={register('status')} suggestions={statusOptions} />
-            )}
+            <StatusField
+              id="create-status"
+              registration={register('status')}
+              suggestions={vocabulary.forType(typeValue).ordered}
+            />
 
             <Controller
               name="access"

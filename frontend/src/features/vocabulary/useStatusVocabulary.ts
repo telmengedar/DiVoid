@@ -21,8 +21,10 @@ const RETRY_DELAYS_MS = [400, 1000];
 export interface UseStatusVocabulary {
   /** The vocabulary; empty while loading, when nothing is declared and when a read failed. */
   vocabulary: StatusVocabulary;
-  /** True until the first read settles. */
+  /** True while the first read is in flight. */
   isLoading: boolean;
+  /** True once the session's read has settled; also false while it has not started, as offline. */
+  isSettled: boolean;
 }
 
 /**
@@ -45,7 +47,7 @@ export function useStatusVocabulary(): UseStatusVocabulary {
     retry: false,
   });
 
-  return { vocabulary: data ?? EMPTY_STATUS_VOCABULARY, isLoading };
+  return { vocabulary: data ?? EMPTY_STATUS_VOCABULARY, isLoading, isSettled: data !== undefined };
 }
 
 function isClientError(error: unknown): boolean {

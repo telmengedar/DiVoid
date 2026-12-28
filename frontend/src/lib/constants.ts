@@ -36,6 +36,7 @@ export const TASKS_GROUP_NAME = getEnv('VITE_TASKS_GROUP_NAME') || 'Tasks';
 export const ROUTES = {
   HOME: '/',
   CALLBACK: '/callback',
+  /** Where the identity provider returns after sign-out; forwards to the start page. */
   LOGOUT: '/logout',
   // Future routes (PRs 2–5) — listed here so they can be referenced in nav stubs
   SEARCH: '/search',

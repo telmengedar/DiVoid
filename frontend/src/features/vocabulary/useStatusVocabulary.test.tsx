@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeAll, afterEach, afterAll } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { QueryClient, QueryClientProvider, focusManager, onlineManager } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  focusManager,
+  onlineManager,
+  useQuery,
+} from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -65,6 +71,21 @@ function wrapperFor(queryClient: QueryClient) {
 const wrapper = wrapperFor(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
 
 describe('useStatusVocabulary', () => {
+  it('useStatusVocabulary is not settled while the read is paused offline', async () => {
+    onlineManager.setOnline(false);
+    try {
+      const { result } = renderHook(() => useStatusVocabulary(), { wrapper: wrapperFor(new QueryClient()) });
+
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.isSettled).toBe(false);
+
+      act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(result.current.isSettled).toBe(true));
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
   it('useStatusVocabulary reads the status nodes with link details and the type documentation nodes', async () => {
     const { result } = renderHook(() => useStatusVocabulary(), { wrapper });
 
@@ -149,6 +170,29 @@ describe('useStatusVocabulary', () => {
     expect(third.result.current.isLoading).toBe(false);
     expect(client.isFetching()).toBe(0);
     await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(client.isFetching()).toBe(0);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('useStatusVocabulary is not read again when every node query is invalidated', async () => {
+    const client = new QueryClient();
+    let nodeReads = 0;
+    const { result } = renderHook(
+      () => {
+        useQuery({ queryKey: ['nodes', 'probe'], queryFn: () => ++nodeReads });
+        return useStatusVocabulary();
+      },
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['nodes'] });
+    });
+
+    expect(nodeReads).toBe(2);
     expect(client.isFetching()).toBe(0);
     expect(requests).toHaveLength(2);
   });

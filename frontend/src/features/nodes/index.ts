@@ -29,12 +29,8 @@ export type {
   UploadContentInput,
 } from './mutations';
 
-// Schemas and status vocabulary
 export {
   createNodeSchema,
   editNodeSchema,
   linkSearchSchema,
-  statusOptionsForType,
-  BUG_STATUSES,
-  STATUS_BEARING_TYPES,
 } from './schemas';

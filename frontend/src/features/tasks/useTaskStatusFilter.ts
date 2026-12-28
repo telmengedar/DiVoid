@@ -1,31 +1,9 @@
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { mergeStatuses, type StatusVocabulary } from '@/features/vocabulary/statusVocabulary';
+import { appendUnseen, useSessionStringArray } from '@/lib/useSessionStringArray';
 
 const STORAGE_KEY = 'divoid.tasks.statusFilter';
 const KNOWN_STORAGE_KEY = 'divoid.tasks.statusFilter.known';
-
-function loadStringArray(key: string): string[] | null {
-  try {
-    const raw = sessionStorage.getItem(key);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.every((v): v is string => typeof v === 'string')) {
-        return parsed;
-      }
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function saveStringArray(key: string, values: string[]): void {
-  try {
-    sessionStorage.setItem(key, JSON.stringify(values));
-  } catch {
-    return;
-  }
-}
 
 /** Status filter state of the task list, persisted to sessionStorage for the tab's lifetime. */
 export interface TaskStatusFilter {
@@ -58,20 +36,8 @@ export interface TaskStatusFilter {
  */
 export function useTaskStatusFilter(vocabulary: StatusVocabulary): TaskStatusFilter {
   const { ordered: declaredStatuses, terminal } = vocabulary.forType('task');
-  const [persistedSelection, setPersistedSelection] = useState<string[] | null>(() =>
-    loadStringArray(STORAGE_KEY),
-  );
-  const [knownStatuses, setKnownStatuses] = useState<string[]>(
-    () => loadStringArray(KNOWN_STORAGE_KEY) ?? [],
-  );
-
-  useEffect(() => {
-    if (persistedSelection !== null) saveStringArray(STORAGE_KEY, persistedSelection);
-  }, [persistedSelection]);
-
-  useEffect(() => {
-    saveStringArray(KNOWN_STORAGE_KEY, knownStatuses);
-  }, [knownStatuses]);
+  const [persistedSelection, setPersistedSelection] = useSessionStringArray(STORAGE_KEY);
+  const [knownStatuses, setKnownStatuses] = useSessionStringArray(KNOWN_STORAGE_KEY);
 
   const defaultSelection = useMemo(
     () => declaredStatuses.filter((s) => !terminal.has(s)),
@@ -86,22 +52,22 @@ export function useTaskStatusFilter(vocabulary: StatusVocabulary): TaskStatusFil
         return base.includes(value) ? base.filter((v) => v !== value) : [...base, value];
       });
     },
-    [defaultSelection],
+    [defaultSelection, setPersistedSelection],
   );
 
   const selectAll = useCallback(() => {
     setPersistedSelection([]);
-  }, []);
+  }, [setPersistedSelection]);
 
-  const recordSeenStatuses = useCallback((values: readonly string[]) => {
-    setKnownStatuses((prev) => {
-      const unseen = values.filter((v) => !prev.includes(v));
-      return unseen.length === 0 ? prev : [...prev, ...new Set(unseen)];
-    });
-  }, []);
+  const recordSeenStatuses = useCallback(
+    (values: readonly string[]) => {
+      setKnownStatuses((prev) => appendUnseen(prev ?? [], values));
+    },
+    [setKnownStatuses],
+  );
 
   const statusOptions = useMemo(
-    () => mergeStatuses(declaredStatuses, [...knownStatuses, ...selectedStatuses]),
+    () => mergeStatuses(declaredStatuses, [...(knownStatuses ?? []), ...selectedStatuses]),
     [declaredStatuses, knownStatuses, selectedStatuses],
   );
 

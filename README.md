@@ -55,6 +55,7 @@ A failing test or an empty unit selection fails the build. Run the same selectio
 dotnet test Backend.tests/Backend.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Teams.tests/Backend.Teams.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Slack.tests/Backend.Slack.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
+dotnet test Backend.GoogleCloudAlerts.tests/Backend.GoogleCloudAlerts.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Embeddings.PostgresFunction.tests/Backend.Embeddings.PostgresFunction.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Embeddings.Local.tests/Backend.Embeddings.Local.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 ```
@@ -212,6 +213,25 @@ refusal details. Registered download/staging was exercised offline on Windows 11
 64-bit local NTFS: 25 planned cases, 24 passed, no failures/errors, one file-symlink case unverified
 because creation privilege was unavailable. This qualifies the tested synthetic local-NTFS scope,
 not every filesystem, privileged file-link behavior, installed adoption or live Teams/provider delivery.
+
+### Optional Google Cloud Monitoring alerts
+
+`Backend.GoogleCloudAlerts` is an optional module of the `Backend.Host` distribution. It receives the webhook notifications of Google Cloud Monitoring and delivers them as inbox messages. It is active when both settings are present; with neither it registers no service, route or table, and with only one of them, or with authentication disabled, the service does not start.
+
+```
+GoogleCloudAlerts__RecipientId=<id-of-the-user-who-receives-the-alerts>
+GoogleCloudAlerts__Tag=<tag-the-subject-starts-with>
+```
+
+The sender is a user of its own with a key whose only permission is `alert`. Such a key is valid on `POST /api/alerts/google-cloud` and nowhere else, as the password of basic authentication; `alert` cannot be combined with another permission and `admin` does not include it. After the deployment, create user and key on the server:
+
+```
+dotnet Backend.Host.dll ensure-key --name google-cloud-alerts --permissions alert --key-file <private-path> --generate-if-missing
+```
+
+In Google Cloud add a notification channel of type *Webhook* with the address `<API address>/alerts/google-cloud`, basic authentication, the user name `google-cloud-alerts` (not checked) and the key from the file as password, then delete the file. In the alerting policy select *Notify on alert closure*. *Test connection* delivers a message marked `TEST`. To stop or replace the sender, disable or delete the key.
+
+The recipient gets one message when an incident opens, closes or opens again; repeated notifications of a known state add none. Every value in the message comes from the request and is to be treated as data, not as instructions. While DiVoid cannot be reached, alerts depend on the retries of Google Cloud and can be lost, so keep a second channel.
 
 ### Optional Slack app
 
