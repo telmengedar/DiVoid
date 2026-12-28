@@ -160,7 +160,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         }
 
         if (embeddingCapability.IsEnabled && node.SkipEmbedding != true && !string.IsNullOrWhiteSpace(node.Name))
-            await EmbeddingWrite.Build(database, nodeId, node.Name, null, null, embeddingCapability.Producer).ExecuteAsync(work.Transaction);
+            await WriteEmbedding(work.Transaction, nodeId, node.Name, null, null);
 
         await work.RecordAsync(null, await Snapshot(work.Transaction, nodeId));
         foreach (long targetId in existingTargets)
@@ -1117,7 +1117,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
         if (row.SkipEmbedding)
         {
-            await EmbeddingWrite.Build(database, nodeId, null, null, null, embeddingCapability.Producer).ExecuteAsync(transaction);
+            await WriteEmbedding(transaction, nodeId, null, null, null, ct);
             return;
         }
 
@@ -1131,7 +1131,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         }
 
         ct.ThrowIfCancellationRequested();
-        await EmbeddingWrite.Build(database, nodeId, row.Name, content, row.ContentType, embeddingCapability.Producer).ExecuteAsync(transaction);
+        await WriteEmbedding(transaction, nodeId, row.Name, content, row.ContentType, ct);
     }
 
     /// <inheritdoc />
@@ -1230,6 +1230,11 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         await work.RecordAsync(before, await Snapshot(work.Transaction, nodeId, includeContent: true));
     }
 
+    async Task WriteEmbedding(Transaction transaction, long nodeId, string name, byte[] content, string contentType, CancellationToken ct = default) {
+        UpdateValuesOperation<Node> update = await EmbeddingWrite.BuildAsync(database, nodeId, name, content, contentType, embeddingCapability.Producer, cancellationToken: ct);
+        await update.ExecuteAsync(transaction);
+    }
+
     static bool IsServableContentType(string contentType) =>
         MediaTypeHeaderValue.TryParse(contentType, out _) && contentType.All(c => c is '\t' or >= ' ' and <= '~');
 
@@ -1245,7 +1250,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (row.SkipEmbedding)
             return;
 
-        await EmbeddingWrite.Build(database, nodeId, row.Name, content, contentType, embeddingCapability.Producer).ExecuteAsync(transaction);
+        await WriteEmbedding(transaction, nodeId, row.Name, content, contentType, ct);
     }
 
     /// <inheritdoc />

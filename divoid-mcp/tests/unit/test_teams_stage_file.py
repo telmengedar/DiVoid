@@ -120,9 +120,54 @@ async def test_unexpected_staging_error_bounds_and_redacts_the_server_text(serve
     assert len(text) < 400
 
 
-@pytest.mark.parametrize("status", [400, 409, 502, 503])
+@pytest.mark.parametrize("status", [400, 403, 409, 413, 422, 429, 499])
 @respx.mock
-async def test_refused_staging_does_not_show_the_server_text(server, tmp_path, status):
+async def test_stage_client_error_shows_only_the_server_text(server, tmp_path, status):
+    source = tmp_path / "file.md"; source.write_bytes(b"hello")
+    key = str(uuid4())
+    route = respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(return_value=httpx.Response(
+        status, json={"code": "refused", "text": "Refused dummy: " + "y" * 60000, "context": "private-context"},
+        headers={"Location": "https://untrusted.invalid/capability?token=private"}))
+
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+
+    assert route.call_count == 1 and result["http_status"] == status
+    text = result["content"][0]["text"]
+    assert f"DiVoid returned {status}. Body: Refused ***: yyy" in text
+    assert len(text) < 600
+    assert "private" not in str(result) and "dummy" not in str(result)
+
+
+@pytest.mark.parametrize("status,explanation", [(401, "API key"), (404, "no eligible reply route")])
+@respx.mock
+async def test_stage_auth_or_route_failure_explains_without_server_text(server, tmp_path, status, explanation):
+    source = tmp_path / "file.md"; source.write_bytes(b"hello")
+    key = str(uuid4())
+    respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(return_value=httpx.Response(
+        status, json={"code": "refused", "text": "server-side-detail"}))
+
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+
+    text = result["content"][0]["text"]
+    assert explanation in text and str(status) in text
+    assert "server-side-detail" not in text
+
+
+@respx.mock
+async def test_stage_client_error_without_a_text_says_no_reason_was_given(server, tmp_path):
+    source = tmp_path / "file.md"; source.write_bytes(b"hello")
+    key = str(uuid4())
+    respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(
+        return_value=httpx.Response(413, content=b"<html>private-proxy-page</html>"))
+
+    result = await server._tool_manager.call_tool("divoid_teams_send", {"send_id": key, "target": {"conversationId": "personal"}, "format": "file", "file_path": str(source)})
+
+    assert result["content"][0]["text"].endswith("DiVoid returned 413. Body: (no reason given)")
+
+
+@pytest.mark.parametrize("status", [302, 502, 503])
+@respx.mock
+async def test_stage_other_failure_does_not_show_the_server_text(server, tmp_path, status):
     source = tmp_path / "file.md"; source.write_bytes(b"hello")
     key = str(uuid4())
     route = respx.put(f"http://divoid.test/teams/messages/{key}/file").mock(return_value=httpx.Response(

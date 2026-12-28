@@ -29,6 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Backend.tests\Fixtures\EmbeddingPostgresDatabase.cs" Link="Fixtures\EmbeddingPostgresDatabase.cs" />
     <Compile Include="..\Backend.tests\Fixtures\ExpressionPreparer.cs" Link="Fixtures\ExpressionPreparer.cs" />
     <Compile Include="..\Backend.tests\Fixtures\StubFunctionEmbeddingProducer.cs" Link="Fixtures\StubFunctionEmbeddingProducer.cs" />
     <Compile Include="..\Backend.tests\TestRunDirectory.cs" Link="TestRunDirectory.cs" />
