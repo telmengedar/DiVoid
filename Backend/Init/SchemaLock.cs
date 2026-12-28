@@ -4,7 +4,7 @@ using Pooshit.Ocelot.Info;
 
 namespace Backend.Init;
 
-/// <summary>Serializes schema initialization and key provisioning across processes.</summary>
+/// <summary>Serializes schema initialization, guide imports, key provisioning and home node claims across processes.</summary>
 internal static class SchemaLock {
     /// <summary>Holds the lock until <paramref name="transaction"/> ends.</summary>
     /// <param name="database">The application database.</param>
