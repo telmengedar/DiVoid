@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Backend.Extensions;
@@ -25,8 +26,17 @@ public class SettingStore(IEntityManager database, IEnumerable<Setting> settings
     /// <inheritdoc />
     public async Task<SettingDetails[]> List() {
         List<SettingDetails> result = [];
-        foreach (Setting setting in settings.OrderBy(s => s.Name, StringComparer.Ordinal))
-            result.Add(Details(setting, await Value(setting, null)));
+        foreach (Setting setting in settings.OrderBy(s => s.Name, StringComparer.Ordinal)) {
+            try {
+                result.Add(Details(setting, await Value(setting, null)));
+            } catch (InvalidDataException exception) {
+                logger.LogError(exception, "event=setting.unreadable setting={Setting}", setting.Name);
+                SettingDetails unreadable = Details(setting, null);
+                unreadable.Error = exception.Message;
+                result.Add(unreadable);
+            }
+        }
+
         return result.ToArray();
     }
 

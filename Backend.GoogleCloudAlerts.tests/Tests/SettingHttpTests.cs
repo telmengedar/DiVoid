@@ -1,13 +1,17 @@
 using System.Net;
+using System.Text;
 using Backend.Models;
 using Backend.Models.Users;
 using Backend.Modules;
+using Backend.Services.Settings;
 using Backend.tests.Fixtures;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Pooshit.Http;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
+using Pooshit.Ocelot.Entities;
 using Microsoft.AspNetCore.TestHost;
 
 namespace Backend.tests.Tests;
@@ -200,15 +204,43 @@ public sealed class SettingHttpTests {
     }
 
     [Test, Parallelizable]
+    public async Task List_OneStoredValueUnreadable_StillShowsTheOthers() {
+        using AlertFixture fixture = await AlertFixture.CreateAsync(configureServices: services => services.AddTransient<Setting, TextSetting>());
+        string key = await AdminKeyAsync(fixture);
+        await fixture.SettingsAsync(HttpMethod.Put, TextSetting.SettingName, key, "{\"value\":\"kept\"}");
+        await fixture.StoreRawAsync("garbage");
+
+        (HttpStatusCode status, string body) = await fixture.SettingsAsync(HttpMethod.Get, null, key);
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK));
+        Dictionary<string, object>[] listed = ((object[])Read(body)["result"]).Cast<Dictionary<string, object>>().ToArray();
+        Assert.That(listed.Select(setting => setting["name"]), Is.EqualTo(new[] { AlertFixture.SettingName, TextSetting.SettingName }));
+        Assert.That(listed[0].ContainsKey("value"), Is.False);
+        Assert.That(listed[0]["error"], Does.Contain(AlertFixture.SettingName));
+        Assert.That(listed[1]["value"], Is.EqualTo("kept"));
+        Assert.That(listed[1].ContainsKey("error"), Is.False);
+        Assert.That(fixture.Logged("event=setting.unreadable").Select(entry => (entry.Level, entry.Fields["Setting"])),
+            Is.EqualTo(new[] { (LogLevel.Error, (object?)AlertFixture.SettingName) }));
+    }
+
+    [Test, Parallelizable]
     public async Task Set_AuthenticationDisabled_StoresTheValue() {
         Dictionary<string, string?> configuration = AlertFixture.Configuration(TestRunDirectory.DatabasePath("settings-open-" + Guid.NewGuid().ToString("N")));
         configuration["Auth:Enabled"] = "false";
         using IHost host = TestSetup.CreateTestHost([new GoogleCloudAlertsModule()], _ => { }, configuration);
         await host.StartAsync();
+        IEntityManager entities = host.Services.GetRequiredService<IEntityManager>();
+        long userId = await entities.Insert<User>()
+            .Columns(user => user.Name, user => user.Enabled, user => user.Permissions, user => user.CreatedAt)
+            .Values("recipient", true, "[]", DateTime.UtcNow).ReturnID().ExecuteAsync();
         IHttpService http = new HttpService(host.GetTestServer().CreateHandler());
+        using HttpRequestMessage request = new(HttpMethod.Put, Rest.Path(TestSetup.BaseUrl, "api/settings", AlertFixture.SettingName));
+        request.Content = new StringContent(Value(userId, "ops"), Encoding.UTF8, "application/json");
 
-        using HttpResponseMessage response = await http.Delete<HttpResponseMessage>(Rest.Path(TestSetup.BaseUrl, "api/settings", AlertFixture.SettingName));
+        using HttpResponseMessage response = await http.Send<HttpResponseMessage>(request, null);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Metadata? stored = await entities.Load<Metadata>().Where(row => row.Name == AlertFixture.SettingName).ExecuteEntityAsync();
+        Assert.That(stored?.Value, Is.EqualTo("{\"userId\":" + userId + ",\"tag\":\"ops\"}"));
     }
 }

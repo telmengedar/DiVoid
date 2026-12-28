@@ -22,4 +22,9 @@ public class SettingDetails {
     /// the value, absent when not set
     /// </summary>
     public object Value { get; set; }
+
+    /// <summary>
+    /// why the list shows no value although one is stored, absent otherwise
+    /// </summary>
+    public string Error { get; set; }
 }

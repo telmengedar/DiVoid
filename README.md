@@ -220,7 +220,7 @@ Some features have settings which an administrator changes through the API, with
 
 | Call | Result |
 |---|---|
-| `GET /api/settings` | every setting of this build with `name`, `description` and `value`; a setting which is not set has no `value` |
+| `GET /api/settings` | every setting of this build with `name`, `description` and `value`; a setting which is not set has no `value`; a setting whose stored value can not be read has `error` instead |
 | `GET /api/settings/{name}` | one of them |
 | `PUT /api/settings/{name}` | body `{"value": ...}` in the shape of the read; 400 with the reason when the value is not acceptable, the old value then stays |
 | `DELETE /api/settings/{name}` | the setting is not set any more |

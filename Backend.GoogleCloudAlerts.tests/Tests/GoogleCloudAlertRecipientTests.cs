@@ -120,6 +120,7 @@ public sealed class GoogleCloudAlertRecipientTests {
     [TestCase("selene", "teams")]
     [TestCase("0", "teams")]
     [TestCase("9", "teams")]
+    [TestCase(" 1", "teams")]
     [TestCase("1", "two words")]
     public async Task StartAsync_IncompleteEnvironmentValues_StartsWithAlertsOff(string? recipient, string? tag) {
         string database = await DatabaseWithOneUserAsync();
