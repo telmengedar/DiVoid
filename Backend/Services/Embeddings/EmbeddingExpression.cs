@@ -24,11 +24,20 @@ public static class EmbeddingExpression {
         if (texts == null || texts.Length == 0)
             throw new ArgumentException("at least one text is required", nameof(texts));
 
-        if (texts.Length == 1)
-            return producer.Embed(texts[0], EmbeddingPurpose.Document);
+        return OfVectors(texts.Select(text => producer.Embed(text, EmbeddingPurpose.Document)).ToArray());
+    }
 
-        ISqlToken sum = texts
-                        .Select(text => DB.CustomFunction("l2_normalize", producer.Embed(text, EmbeddingPurpose.Document)))
+    /// <summary>
+    /// expression yielding the vector stored for a list of window vectors: the only vector itself, the normalised sum of the normalised vectors otherwise
+    /// </summary>
+    /// <param name="vectors">vector expressions, at least one</param>
+    /// <returns>vector expression usable for column writes</returns>
+    public static ISqlToken OfVectors(ISqlToken[] vectors) {
+        if (vectors.Length == 1)
+            return vectors[0];
+
+        ISqlToken sum = vectors
+                        .Select(vector => DB.CustomFunction("l2_normalize", vector))
                         .Aggregate((total, next) => DB.CustomFunction("vector_add", total, next));
         return DB.CustomFunction("l2_normalize", sum);
     }
