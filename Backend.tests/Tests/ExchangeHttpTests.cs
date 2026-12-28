@@ -421,7 +421,7 @@ public class ExchangeHttpTests {
         string malformed = EnrollmentFixture.NewKey() + "X";
         string taken = EnrollmentFixture.NewKey(fixture.Feed.Key.KeyId);
         string refused = EnrollmentFixture.NewKey();
-        long adminId = (await fixture.LoggedIn(fixture.AdminKey)).Id;
+        long adminId = (await fixture.LoggedIn(fixture.AdminKey)).Id!.Value;
         string release = await fixture.ReleaseFor(old);
 
         (HttpStatusCode Status, string Body) unreadable = await fixture.Send(HttpMethod.Post, "api/apikeys/me/exchanges", old,
