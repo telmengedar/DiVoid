@@ -52,7 +52,7 @@ public class ChangeTransportTests {
                 Assert.That(await inbox.Frame(), Is.EqualTo(Invalidate));
                 break;
             case "authority":
-                await other.Services.GetRequiredService<IApiKeyService>().UpdateApiKey(fixture.Key.Id, Patch("/enabled", false));
+                await other.Services.GetRequiredService<IApiKeyService>().UpdateApiKey(fixture.Key.Id!.Value, Patch("/enabled", false));
                 Assert.That(await nodes.Frame(), Is.EqualTo("<eof>"));
                 Assert.That(await inbox.Frame(), Is.EqualTo("<eof>"));
                 break;
@@ -85,11 +85,11 @@ public class ChangeTransportTests {
         await using NodeChangeFeedConnection nodes = await OpenNodes(fixture);
         await using NodeChangeFeedConnection inbox = await OpenInbox(fixture);
         switch (change) {
-            case "key-disable": await fixture.Keys.UpdateApiKey(fixture.Key.Id, Patch("/enabled", false)); break;
-            case "key-delete": await fixture.Keys.DeleteApiKey(fixture.Key.Id); break;
-            case "key-owner": await fixture.Keys.UpdateApiKey(fixture.Key.Id, Patch("/userId", await fixture.AddUserAsync())); break;
-            case "key-permissions": await fixture.Keys.UpdateApiKey(fixture.Key.Id, Patch("/permissions", Array.Empty<string>())); break;
-            case "key-expiry": await fixture.Keys.UpdateApiKey(fixture.Key.Id, Patch("/expiresAt", DateTime.UtcNow.AddHours(1))); break;
+            case "key-disable": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/enabled", false)); break;
+            case "key-delete": await fixture.Keys.DeleteApiKey(fixture.Key.Id!.Value); break;
+            case "key-owner": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/userId", await fixture.AddUserAsync())); break;
+            case "key-permissions": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/permissions", Array.Empty<string>())); break;
+            case "key-expiry": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/expiresAt", DateTime.UtcNow.AddHours(1))); break;
             case "user-disable": await fixture.Users.UpdateUser(fixture.OwnerId, Patch("/enabled", false)); break;
             case "user-delete": await fixture.Users.DeleteUser(fixture.OwnerId); break;
             case "user-permissions": await fixture.Users.UpdateUser(fixture.OwnerId, Patch("/permissions", new[] { "admin" })); break;

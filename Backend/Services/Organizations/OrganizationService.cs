@@ -28,17 +28,17 @@ public class OrganizationService(IEntityManager database) : IOrganizationService
 
     /// <inheritdoc />
     public async Task<Organization> Get(long id) {
-        Organization organization = await new OrganizationMapper().EntityFromOperation(database.Load<Organization>().Where(o => o.Id == id));
+        Organization organization = await database.Load<Organization>().Where(o => o.Id == id).ExecuteEntityAsync();
         return organization ?? throw new NotFoundException<Organization>(id);
     }
 
     /// <inheritdoc />
-    public AsyncPageResponseWriter<Organization> List(ListFilter filter) {
+    public AsyncPageResponseWriter<OrganizationDetails> List(ListFilter filter) {
         filter ??= new();
         OrganizationMapper mapper = new();
         LoadOperation<Organization> operation = mapper.CreateOperation(database, filter.Fields);
         operation.ApplyFilter(filter, mapper);
-        return new(mapper.EntitiesFromOperation(operation),
+        return new(mapper.EntitiesFromOperation(operation, filter.Fields),
             () => database.Load<Organization>(DB.Count()).ExecuteScalarAsync<long>(), filter.Continue);
     }
 

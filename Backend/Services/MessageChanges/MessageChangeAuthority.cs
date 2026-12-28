@@ -17,7 +17,7 @@ internal static class MessageChangeAuthority {
         } catch (Exception exception) when (exception is NotFoundException<ApiKey> or InvalidOperationException) {
             throw new AuthenticationFailedException("The API key is no longer eligible for inbox changes.");
         }
-        if (key.Id != keyId || key.UserId != userId || !key.Enabled || key.ExpiresAt <= DateTime.UtcNow)
+        if (key.Id != keyId || key.UserId != userId || key.Enabled != true || key.ExpiresAt <= DateTime.UtcNow)
             throw new AuthenticationFailedException("The API key is no longer eligible for inbox changes.");
         if (!(key.Permissions ?? []).Any(permission => permission is "read" or "write" or "admin"))
             throw new AuthorizationFailedException("The API key requires read permission.");

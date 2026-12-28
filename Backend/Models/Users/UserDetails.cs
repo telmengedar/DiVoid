@@ -8,7 +8,7 @@ public class UserDetails {
     /// <summary>
     /// id of user
     /// </summary>
-    public long Id { get; set; }
+    public long? Id { get; set; }
 
     /// <summary>
     /// name of user
@@ -23,12 +23,12 @@ public class UserDetails {
     /// <summary>
     /// whether the user is enabled
     /// </summary>
-    public bool Enabled { get; set; }
+    public bool? Enabled { get; set; }
 
     /// <summary>
     /// timestamp when the user was created
     /// </summary>
-    public DateTime CreatedAt { get; set; }
+    public DateTime? CreatedAt { get; set; }
 
     /// <summary>
     /// permissions for Keycloak-authenticated requests (empty array when none are set).

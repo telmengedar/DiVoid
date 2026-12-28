@@ -54,7 +54,7 @@ public class OrganizationNotificationTests {
         NodeDetails member = await environment.Graph.Nodes.CreateNode(new NodeDetails { Name = "member", RootNodeId = environment.Graph.RootId, Access = NodeAccess.OrgRead }, environment.Graph.OwnerId);
         NodeChangeFilter filter = new() { RootNodeId = environment.Graph.RootId };
         await environment.Graph.SettleAsync();
-        await using NodeChangeSubscription subscription = await environment.Graph.Hub.SubscribeNodesAsync(environment.Database, read.Id, observer, filter, default);
+        await using NodeChangeSubscription subscription = await environment.Graph.Hub.SubscribeNodesAsync(environment.Database, read.Id!.Value, observer, filter, default);
         Assert.That(subscription.Admin, Is.False);
         await environment.Graph.Nodes.Patch(member.Id, [Patch("/name", "queued-private")], environment.Graph.OwnerId, false, default);
         await environment.Graph.SettleAsync();
@@ -63,10 +63,10 @@ public class OrganizationNotificationTests {
         await environment.Graph.SettleAsync();
         Assert.That(subscription.Closed, Is.True);
         Assert.That(environment.Graph.Hub.Admit(subscription), Is.False);
-        Assert.ThrowsAsync<NotFoundException<Node>>(() => environment.Graph.Hub.SubscribeNodesAsync(environment.Database, read.Id, observer, filter, default));
+        Assert.ThrowsAsync<NotFoundException<Node>>(() => environment.Graph.Hub.SubscribeNodesAsync(environment.Database, read.Id!.Value, observer, filter, default));
         await environment.Assign(observer, environment.OrganizationId);
         await environment.Graph.SettleAsync();
-        await using NodeChangeSubscription restored = await environment.Graph.Hub.SubscribeNodesAsync(environment.Database, read.Id, observer, filter, default);
+        await using NodeChangeSubscription restored = await environment.Graph.Hub.SubscribeNodesAsync(environment.Database, read.Id!.Value, observer, filter, default);
         await environment.Graph.Nodes.Patch(member.Id, [Patch("/organizationId", environment.OtherOrganizationId)], environment.Graph.OwnerId, true, default);
         await environment.Graph.SettleAsync();
         Assert.That(restored.Reader.TryRead(out bool removed) && removed, Is.True);
@@ -78,7 +78,7 @@ public class OrganizationNotificationTests {
         Assert.That(restored.Closed, Is.True);
         Assert.That(environment.Graph.Hub.Admit(restored), Is.False);
         await environment.Graph.Nodes.Patch(environment.Graph.RootId, [Patch("/access", "Read")], environment.Graph.OwnerId, false, default);
-        await using NodeChangeSubscription global = await environment.Graph.Hub.SubscribeNodesAsync(environment.Database, read.Id, observer, filter, default);
+        await using NodeChangeSubscription global = await environment.Graph.Hub.SubscribeNodesAsync(environment.Database, read.Id!.Value, observer, filter, default);
         await environment.Graph.Nodes.Patch(member.Id, [Patch("/access", "Read"), Patch("/name", "global-member")], environment.Graph.OwnerId, false, default);
         await environment.Graph.SettleAsync();
         Assert.That(global.Reader.TryRead(out bool visible) && visible, Is.True);
