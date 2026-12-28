@@ -131,10 +131,12 @@ describe('TaskListView status filter', () => {
         .getAllByRole('button')
         .map((b) => b.textContent),
     ).toEqual(['All', 'new', 'open', 'in-progress', 'cancelled', 'closed', 'blocked']);
-    expect(JSON.parse(sessionStorage.getItem('divoid.tasks.statusFilter.known') ?? '[]')).toEqual([
-      'open',
-      'blocked',
-    ]);
+    await waitFor(() =>
+      expect(JSON.parse(sessionStorage.getItem('divoid.tasks.statusFilter.known') ?? '[]')).toEqual([
+        'open',
+        'blocked',
+      ]),
+    );
   });
 
   it('shows every fetched task on the board, off-list and status-less ones included', async () => {

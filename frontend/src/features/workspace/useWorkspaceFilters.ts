@@ -1,49 +1,6 @@
-/**
- * useWorkspaceFilters — manages the type and status filter selections for the
- * workspace canvas, persisted via sessionStorage.
- *
- * ## Filter contract
- *
- * Type filter:
- *  - Options: fetched live from GET /api/types (see useNodeTypes). The hardcoded
- *    ALL_NODE_TYPES list is the fallback during load and the default selection base.
- *  - Default: all selected — including newly-discovered types not in sessionStorage.
- *  - sessionStorage key: divoid.workspace.typeFilter
- *  - sessionStorage key: divoid.workspace.typeFilter.known  (set of all types the
- *    user has already been offered — see "Known-types set" below)
- *
- * Status filter:
- *  - Options: new, open, in-progress, closed, fixed + synthetic "nostatus" for null.
- *  - Default: all EXCEPT closed and fixed (they clutter the active workspace).
- *  - sessionStorage key: divoid.workspace.statusFilter
- *
- * ## Synthetic values
- *  - UNTYPED_VALUE = "__untyped__" — synthetic key for type=null nodes.
- *  - NO_STATUS_VALUE = "__nostatus__" — synthetic key for status=null nodes.
- *
- * Both are NOT sent to the API directly; the caller must check for them and
- * translate to the correct API parameters (nostatus=true / separate notype fetch).
- *
- * ## Known-types set and new-type auto-select (DiVoid task #486, Jenny review #512)
- *
- * The `liveTypeValues` param allows the caller to pass the live type catalog.
- * When the catalog arrives, the merge effect computes:
- *
- *   newlyDiscovered = liveTypeValues \ knownTypes   (set-minus against KNOWN, not selection)
- *   selectedTypes   = selectedTypes ∪ newlyDiscovered
- *   knownTypes      = knownTypes ∪ liveTypeValues
- *
- * Using "known" (not "selected") as the exclusion set is critical: a type the user
- * previously deselected is absent from selectedTypes but IS in knownTypes, so it is
- * NOT in newlyDiscovered and stays deselected. Only types appearing for the first
- * time ever get the all-on-default treatment.
- *
- * Task: DiVoid node #318 / #486
- */
-
-import { useState, useCallback, useEffect } from 'react';
-
-// ─── Constants ────────────────────────────────────────────────────────────────
+import { useCallback, useEffect, useMemo } from 'react';
+import { mergeStatuses, type StatusVocabulary } from '@/features/vocabulary/statusVocabulary';
+import { appendUnseen, useSessionStringArray } from '@/lib/useSessionStringArray';
 
 /** Synthetic option value representing nodes with null/empty type. */
 export const UNTYPED_VALUE = '__untyped__';
@@ -51,187 +8,145 @@ export const UNTYPED_VALUE = '__untyped__';
 /** Synthetic option value representing nodes with null/empty status. */
 export const NO_STATUS_VALUE = '__nostatus__';
 
-/** All known node types in the DiVoid graph (vocabulary per node #9). */
-export const ALL_NODE_TYPES: string[] = [
-  'task',
-  'bug',
-  'documentation',
-  'session-log',
-  'project',
-  'organization',
-  'agent',
-  'person',
-  'chat',
-  'feature',
-  'status',
-  UNTYPED_VALUE,
-];
+const TYPE_FILTER_KEY = 'divoid.workspace.typeFilter';
+const TYPE_FILTER_KNOWN_KEY = 'divoid.workspace.typeFilter.known';
+const STATUS_FILTER_KEY = 'divoid.workspace.statusFilter';
+const STATUS_FILTER_KNOWN_KEY = 'divoid.workspace.statusFilter.known';
 
-/** All known status values (vocabulary per node #9). */
-export const ALL_STATUS_VALUES: string[] = [
-  'new',
-  'open',
-  'in-progress',
-  NO_STATUS_VALUE,
-  'closed',
-  'fixed',
-];
-
-/**
- * Status values excluded by default to keep the active workspace uncluttered.
- * The user can opt in by toggling them.
- */
-export const DEFAULT_EXCLUDED_STATUSES = new Set(['closed', 'fixed']);
-
-// ─── sessionStorage helpers ───────────────────────────────────────────────────
-
-const TYPE_FILTER_KEY        = 'divoid.workspace.typeFilter';
-const TYPE_FILTER_KNOWN_KEY  = 'divoid.workspace.typeFilter.known';
-const STATUS_FILTER_KEY      = 'divoid.workspace.statusFilter';
-
-function loadSet(key: string, fallback: string[]): string[] {
-  try {
-    const raw = sessionStorage.getItem(key);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')) {
-        return parsed as string[];
-      }
-    }
-  } catch {
-    // sessionStorage unavailable or corrupt — fall back.
-  }
-  return fallback;
-}
-
-function saveSet(key: string, values: string[]): void {
-  try {
-    sessionStorage.setItem(key, JSON.stringify(values));
-  } catch {
-    // Best-effort.
-  }
-}
-
-// ─── Default selections ───────────────────────────────────────────────────────
-
-/** Default type selection: all types selected. */
-export const DEFAULT_TYPE_SELECTION: string[] = [...ALL_NODE_TYPES];
-
-/** Default status selection: all except closed/fixed. */
-export const DEFAULT_STATUS_SELECTION: string[] = ALL_STATUS_VALUES.filter(
-  (s) => !DEFAULT_EXCLUDED_STATUSES.has(s),
-);
-
-// ─── Hook ─────────────────────────────────────────────────────────────────────
-
+/** Filter state of the workspace canvas, persisted to sessionStorage for the tab's lifetime. */
 export interface WorkspaceFilters {
-  /** Currently selected type values (includes UNTYPED_VALUE if selected). */
+  /** Checked type values, which may include UNTYPED_VALUE. */
   selectedTypes: string[];
-  /** Currently selected status values (includes NO_STATUS_VALUE if selected). */
+  /** Types the node query is narrowed to; empty while the catalog is unavailable or nothing was chosen. */
+  queryTypes: string[];
+  /** Checked status values, which may include NO_STATUS_VALUE; empty means every node. */
   selectedStatuses: string[];
-
+  /** Declared statuses in lifecycle order, seen and checked ones by name, then "no status"; none while pending. */
+  statusOptions: string[];
+  /** True while nothing was chosen and the default still waits for the vocabulary. */
+  statusPending: boolean;
   /** Toggle a single type value on or off. */
   toggleType: (value: string) => void;
   /** Toggle a single status value on or off. */
   toggleStatus: (value: string) => void;
-
-  /**
-   * Whether the type filter is in its default (all-selected) state.
-   * Used to decide whether to show the badge on the trigger button.
-   */
+  /** Remember statuses present on loaded nodes so they stay offered. */
+  recordSeenStatuses: (values: readonly string[]) => void;
+  /** True when the node query is narrowed and a type is unchecked. */
   typeFilterActive: boolean;
-  /**
-   * Whether the status filter is in its default state.
-   * Used to decide whether to show the badge on the trigger button.
-   */
+  /** True when the status selection differs from the default. */
   statusFilterActive: boolean;
 }
 
+/** Input of {@link useWorkspaceFilters}. */
 export interface WorkspaceFiltersOptions {
-  /**
-   * Live type values from GET /api/types (real types only, no UNTYPED_VALUE).
-   * Any value in this list not already in the current selection is auto-selected,
-   * preserving the all-on-by-default rule from #318 for newly-discovered types.
-   * Pass an empty array while the live catalog is still loading.
-   */
-  liveTypeValues?: string[];
+  /** Real types of the live catalog, without UNTYPED_VALUE; empty while the catalog is unavailable. */
+  liveTypeValues: string[];
+  /** Status vocabulary read from the graph. */
+  vocabulary: StatusVocabulary;
+  /** True once the vocabulary read has settled. */
+  vocabularySettled: boolean;
 }
 
-export function useWorkspaceFilters(options: WorkspaceFiltersOptions = {}): WorkspaceFilters {
-  const { liveTypeValues = [] } = options;
+/**
+ * Canvas filter state. By default all types are checked, plus every declared non-terminal status
+ * and "no status"; with no such status declared, no status is checked and none is filtered out.
+ * @param options Live type catalog and status vocabulary.
+ * @returns The current filter state and its actions.
+ */
+export function useWorkspaceFilters({
+  liveTypeValues,
+  vocabulary,
+  vocabularySettled,
+}: WorkspaceFiltersOptions): WorkspaceFilters {
+  const [persistedTypes, setPersistedTypes] = useSessionStringArray(TYPE_FILTER_KEY);
+  const [knownTypes, setKnownTypes] = useSessionStringArray(TYPE_FILTER_KNOWN_KEY);
+  const [persistedStatuses, setPersistedStatuses] = useSessionStringArray(STATUS_FILTER_KEY);
+  const [knownStatuses, setKnownStatuses] = useSessionStringArray(STATUS_FILTER_KNOWN_KEY);
 
-  const [selectedTypes, setSelectedTypes] = useState<string[]>(() =>
-    loadSet(TYPE_FILTER_KEY, DEFAULT_TYPE_SELECTION),
-  );
-
-  const [selectedStatuses, setSelectedStatuses] = useState<string[]>(() =>
-    loadSet(STATUS_FILTER_KEY, DEFAULT_STATUS_SELECTION),
-  );
-
-  // ── Auto-select newly-discovered types (DiVoid task #486, Jenny review #512) ──
-  // When the live type catalog arrives, only auto-select types the user has NEVER
-  // been offered before (newlyDiscovered = liveTypeValues \ knownTypes). Types the
-  // user previously saw and deselected are in knownTypes but not in selectedTypes —
-  // they must NOT be re-added here. See header doc for the full invariant.
-  //
-  // The dep is a primitive so the effect only fires when the actual set of live
-  // types changes, not on every render where the array ref is new. The live values
-  // are recovered inside the effect by splitting the same primitive, which keeps
-  // the dep array exhaustive without a lint-disable comment.
   const liveTypeKey = liveTypeValues.join(',');
+  const allTypes = useMemo(
+    () => [...(liveTypeKey ? liveTypeKey.split(',') : []), UNTYPED_VALUE],
+    [liveTypeKey],
+  );
+  const catalogAvailable = liveTypeKey !== '';
+
   useEffect(() => {
     if (!liveTypeKey) return;
-    const currentLiveTypes = liveTypeKey.split(',');
-    const knownTypes = new Set(loadSet(TYPE_FILTER_KNOWN_KEY, []));
-    const newlyDiscovered = currentLiveTypes.filter((t) => !knownTypes.has(t));
+    const discovered = liveTypeKey.split(',').filter((t) => !knownTypes?.includes(t));
+    if (discovered.length === 0) return;
+    setKnownTypes((prev) => appendUnseen(prev ?? [], discovered));
+    setPersistedTypes((prev) => (prev === null ? prev : appendUnseen(prev, discovered)));
+  }, [liveTypeKey, knownTypes, setKnownTypes, setPersistedTypes]);
 
-    // Always update the known set, even if nothing new was discovered.
-    const nextKnown = Array.from(new Set([...knownTypes, ...currentLiveTypes]));
-    saveSet(TYPE_FILTER_KNOWN_KEY, nextKnown);
+  const { ordered: declared, terminal } = vocabulary.acrossTypes;
+  const defaultStatuses = useMemo(() => {
+    const unfinished = declared.filter((s) => !terminal.has(s));
+    return unfinished.length === 0 ? [] : [...unfinished, NO_STATUS_VALUE];
+  }, [declared, terminal]);
 
-    if (newlyDiscovered.length === 0) return;
-    setSelectedTypes((prev) => {
-      const next = [...new Set([...prev, ...newlyDiscovered])];
-      saveSet(TYPE_FILTER_KEY, next);
-      return next;
-    });
-  }, [liveTypeKey]);
+  const selectedTypes = persistedTypes ?? allTypes;
+  const selectedStatuses = persistedStatuses ?? defaultStatuses;
+  const queryTypes = useMemo(
+    () => (catalogAvailable ? (persistedTypes ?? []) : []),
+    [catalogAvailable, persistedTypes],
+  );
 
-  const toggleType = useCallback((value: string) => {
-    setSelectedTypes((prev) => {
-      const next = prev.includes(value)
-        ? prev.filter((v) => v !== value)
-        : [...prev, value];
-      saveSet(TYPE_FILTER_KEY, next);
-      return next;
-    });
-  }, []);
+  const statusPending = !vocabularySettled && persistedStatuses === null;
 
-  const toggleStatus = useCallback((value: string) => {
-    setSelectedStatuses((prev) => {
-      const next = prev.includes(value)
-        ? prev.filter((v) => v !== value)
-        : [...prev, value];
-      saveSet(STATUS_FILTER_KEY, next);
-      return next;
-    });
-  }, []);
+  const statusOptions = useMemo(() => {
+    if (statusPending) return [];
+    const extra = [...(knownStatuses ?? []), ...selectedStatuses];
+    return [
+      ...mergeStatuses(
+        declared,
+        extra.filter((s) => s !== NO_STATUS_VALUE),
+      ),
+      NO_STATUS_VALUE,
+    ];
+  }, [statusPending, declared, knownStatuses, selectedStatuses]);
 
-  // Badge / active state: is the filter NOT in its default state?
+  const toggleType = useCallback(
+    (value: string) => {
+      setPersistedTypes((prev) => toggled(prev ?? allTypes, value));
+    },
+    [allTypes, setPersistedTypes],
+  );
+
+  const toggleStatus = useCallback(
+    (value: string) => {
+      setPersistedStatuses((prev) => toggled(prev ?? defaultStatuses, value));
+    },
+    [defaultStatuses, setPersistedStatuses],
+  );
+
+  const recordSeenStatuses = useCallback(
+    (values: readonly string[]) => {
+      setKnownStatuses((prev) => appendUnseen(prev ?? [], values));
+    },
+    [setKnownStatuses],
+  );
+
   const typeFilterActive =
-    selectedTypes.length !== DEFAULT_TYPE_SELECTION.length ||
-    !DEFAULT_TYPE_SELECTION.every((t) => selectedTypes.includes(t));
+    catalogAvailable && allTypes.some((t) => !selectedTypes.includes(t));
 
   const statusFilterActive =
-    selectedStatuses.length !== DEFAULT_STATUS_SELECTION.length ||
-    !DEFAULT_STATUS_SELECTION.every((s) => selectedStatuses.includes(s));
+    selectedStatuses.length !== defaultStatuses.length ||
+    !defaultStatuses.every((s) => selectedStatuses.includes(s));
 
   return {
     selectedTypes,
+    queryTypes,
     selectedStatuses,
+    statusOptions,
+    statusPending,
     toggleType,
     toggleStatus,
+    recordSeenStatuses,
     typeFilterActive,
     statusFilterActive,
   };
+}
+
+function toggled(list: string[], value: string): string[] {
+  return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }
