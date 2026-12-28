@@ -33,7 +33,7 @@ public class PatchArithmeticHttpTests {
     static Task<HttpResponseMessage> PatchAsync(NodeChangeFeedFixture graph, HttpOptions options, string url, string path, string op, object value) =>
         graph.HttpService().Patch<PatchOperation[], HttpResponseMessage>(url, [new PatchOperation { Op = op, Path = path, Value = value }], options);
 
-    static async Task<NodeDetails> NodeAsync(NodeChangeFeedFixture graph) => await graph.Nodes.CreateNode(
+    static Task<NodeDetails> NodeAsync(NodeChangeFeedFixture graph) => graph.Nodes.CreateNode(
         new NodeDetails { Name = "abc", Type = "task", Status = "open", Refinement = "draft", Substance = "condensed", Severity = 6, X = 1.5 }, graph.OwnerId);
 
     static async Task<(string Url, string Path, Func<Task<string>> Stored)> TargetAsync(NodeChangeFeedFixture graph, HttpOptions options, string target) {
