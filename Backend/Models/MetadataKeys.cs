@@ -1,7 +1,7 @@
 namespace Backend.Models;
 
 /// <summary>
-/// registry of all <see cref="Metadata"/> names; each is <c>feature.item</c>, holds text and is written only by its owner
+/// registry of the core's own <see cref="Metadata"/> names; each is <c>feature.item</c>, holds text and is written only by its owner
 /// </summary>
 public static class MetadataKeys {
 

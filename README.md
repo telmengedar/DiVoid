@@ -214,14 +214,32 @@ refusal details. Registered download/staging was exercised offline on Windows 11
 because creation privilege was unavailable. This qualifies the tested synthetic local-NTFS scope,
 not every filesystem, privileged file-link behavior, installed adoption or live Teams/provider delivery.
 
+### Settings changed while DiVoid runs
+
+Some features have settings which an administrator changes through the API, without a deployment or a restart. A change counts from the next use. All four calls need the `admin` permission.
+
+| Call | Result |
+|---|---|
+| `GET /api/settings` | every setting of this build with `name`, `description` and `value`; a setting which is not set has no `value` |
+| `GET /api/settings/{name}` | one of them |
+| `PUT /api/settings/{name}` | body `{"value": ...}` in the shape of the read; 400 with the reason when the value is not acceptable, the old value then stays |
+| `DELETE /api/settings/{name}` | the setting is not set any more |
+
+The only setting so far is `google-cloud-alerts.recipient`, described below.
+
 ### Optional Google Cloud Monitoring alerts
 
-`Backend.GoogleCloudAlerts` is an optional module of the `Backend.Host` distribution. It receives the webhook notifications of Google Cloud Monitoring and delivers them as inbox messages. It is active when both settings are present; with neither it registers no service, route or table, and with only one of them, or with authentication disabled, the service does not start.
+`Backend.GoogleCloudAlerts` is an optional module of the `Backend.Host` distribution. It receives the webhook notifications of Google Cloud Monitoring and delivers them as inbox messages. Who receives them is the setting `google-cloud-alerts.recipient`, with the id of the user and the tag the subject starts with:
 
 ```
-GoogleCloudAlerts__RecipientId=<id-of-the-user-who-receives-the-alerts>
-GoogleCloudAlerts__Tag=<tag-the-subject-starts-with>
+curl -X PUT <API address>/settings/google-cloud-alerts.recipient \
+  -H "Authorization: Bearer <admin key>" -H "Content-Type: application/json" \
+  -d '{"value":{"userId":<id-of-the-user-who-receives-the-alerts>,"tag":"<tag-the-subject-starts-with>"}}'
 ```
+
+The user must exist and be enabled; the tag has at most 128 characters and no blanks, commas or brackets. While the setting is not set, the alert address answers 404 and logs a warning. With authentication disabled the address does not exist.
+
+For installations configured before the setting existed: while the setting is not set, a start copies `GoogleCloudAlerts__RecipientId` and `GoogleCloudAlerts__Tag` into it. An incomplete or invalid pair is logged as an error and the service starts without a recipient. As long as both variables are present, a deleted setting comes back at the next start; after the copy they can be removed.
 
 The sender is a user of its own with a key whose only permission is `alert`. Such a key is valid on `POST /api/alerts/google-cloud` and nowhere else, as the password of basic authentication; `alert` cannot be combined with another permission and `admin` does not include it. After the deployment, create user and key on the server:
 

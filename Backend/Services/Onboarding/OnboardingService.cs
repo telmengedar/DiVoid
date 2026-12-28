@@ -1,4 +1,5 @@
 using System.Globalization;
+using Backend.Extensions;
 using Backend.Models;
 using Backend.Models.Nodes;
 using Backend.Services.Embeddings;
@@ -40,25 +41,8 @@ public class OnboardingService(IEntityManager database) : IOnboardingService {
         if ((node.Access & OtherWriters) != 0)
             throw new ArgumentException($"Node '{nodeId}' is writable by everybody or the organization. The onboarding page may only be writable by its owner and admins.");
 
-        string value = nodeId.ToString(CultureInfo.InvariantCulture);
-        if (await ReplaceChoice(value) > 0)
-            return;
-
-        try {
-            await database.Insert<Metadata>()
-                          .Columns(m => m.Name, m => m.Value)
-                          .Values(MetadataKeys.OnboardingNode, value)
-                          .ExecuteAsync();
-        } catch (Exception) {
-            if (await ReplaceChoice(value) == 0)
-                throw;
-        }
+        await database.ReplaceMetadata(MetadataKeys.OnboardingNode, nodeId.ToString(CultureInfo.InvariantCulture));
     }
-
-    Task<long> ReplaceChoice(string value) => database.Update<Metadata>()
-                                                      .Set(m => m.Value == value)
-                                                      .Where(m => m.Name == MetadataKeys.OnboardingNode)
-                                                      .ExecuteAsync();
 
     static NotFoundException<Node> NoPage() => new("onboarding", "There is no onboarding page");
 }

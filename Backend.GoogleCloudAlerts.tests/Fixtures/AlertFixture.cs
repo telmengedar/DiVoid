@@ -1,12 +1,14 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using Backend.Models;
 using Backend.Models.Auth;
 using Backend.Models.GoogleCloudAlerts;
 using Backend.Models.Messages;
 using Backend.Models.Users;
 using Backend.Modules;
 using Backend.Services.Auth;
+using Backend.Services.Settings;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -24,8 +26,11 @@ public sealed class AlertFixture : IDisposable {
     /// <summary>The path of the webhook.</summary>
     public const string Path = "api/alerts/google-cloud";
 
-    /// <summary>The configured tag.</summary>
+    /// <summary>The tag of the recipient setting.</summary>
     public const string Tag = "teams";
+
+    /// <summary>The name of the recipient setting.</summary>
+    public const string SettingName = "google-cloud-alerts.recipient";
 
     readonly IHost host;
     readonly EmbeddingPostgresDatabase? postgres;
@@ -62,8 +67,9 @@ public sealed class AlertFixture : IDisposable {
     /// <summary>Starts a host with a recipient, a sender and its alert key.</summary>
     /// <param name="postgres">Whether to run on PostgreSQL.</param>
     /// <param name="configureServices">Further replacements of application services.</param>
+    /// <param name="withRecipient">Whether the recipient setting names the recipient.</param>
     /// <returns>The running fixture.</returns>
-    public static async Task<AlertFixture> CreateAsync(bool postgres = false, Action<IServiceCollection>? configureServices = null) {
+    public static async Task<AlertFixture> CreateAsync(bool postgres = false, Action<IServiceCollection>? configureServices = null, bool withRecipient = true) {
         EmbeddingPostgresDatabase? pg = null;
         if (postgres) {
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("POSTGRES_CONNECTION")))
@@ -89,20 +95,58 @@ public sealed class AlertFixture : IDisposable {
         ApiKeyDetails key = await fixture.AddKeyAsync(fixture.SenderId, "alert");
         fixture.Key = key.PlaintextKey;
         fixture.KeyRowId = key.Id!.Value;
+        if (withRecipient)
+            await fixture.SetRecipientAsync(fixture.RecipientId);
         return fixture;
     }
 
-    /// <summary>The settings of an enabled receiver which delivers to the first user.</summary>
+    /// <summary>The configuration of a host with authentication on.</summary>
     /// <param name="database">The SQLite database file.</param>
     /// <returns>The settings.</returns>
     public static Dictionary<string, string?> Configuration(string database) => new() {
         ["Database:Source"] = database,
         ["Auth:Enabled"] = "true",
         ["Keycloak:Audience"] = "divoid-tests",
-        ["DIVOID_KEY_PEPPER"] = "alert-test-pepper-0000000000000000000000000",
-        ["GoogleCloudAlerts:RecipientId"] = "1",
-        ["GoogleCloudAlerts:Tag"] = Tag
+        ["DIVOID_KEY_PEPPER"] = "alert-test-pepper-0000000000000000000000000"
     };
+
+    /// <summary>Stores the recipient setting through the service which the endpoints use.</summary>
+    /// <param name="userId">The recipient.</param>
+    /// <param name="tag">The tag.</param>
+    /// <returns>Task to await.</returns>
+    public Task SetRecipientAsync(long userId, string tag = Tag) => Services.GetRequiredService<ISettingStore>()
+        .Set(SettingName, new Dictionary<string, object> { ["userId"] = userId, ["tag"] = tag }, null);
+
+    /// <summary>Stores text as the recipient setting without any check.</summary>
+    /// <param name="value">The text.</param>
+    /// <returns>Task to await.</returns>
+    public async Task StoreRawAsync(string value) {
+        await Database.Delete<Metadata>().Where(row => row.Name == SettingName).ExecuteAsync();
+        await Database.Insert<Metadata>().Columns(row => row.Name, row => row.Value).Values(SettingName, value).ExecuteAsync();
+    }
+
+    /// <summary>The stored text of a metadata row.</summary>
+    /// <param name="name">The name.</param>
+    /// <returns>The text, null without a row.</returns>
+    public async Task<string?> StoredAsync(string name = SettingName) =>
+        (await Database.Load<Metadata>().Where(row => row.Name == name).ExecuteEntityAsync())?.Value;
+
+    /// <summary>Calls the settings endpoints.</summary>
+    /// <param name="method">The verb.</param>
+    /// <param name="name">The setting, the list when null.</param>
+    /// <param name="key">The API key.</param>
+    /// <param name="body">The JSON body, none when absent.</param>
+    /// <returns>The status and the text of the answer.</returns>
+    public async Task<(HttpStatusCode Status, string Body)> SettingsAsync(HttpMethod method, string? name, string key, string? body = null) {
+        using HttpRequestMessage request = new(method, name == null
+            ? Rest.Path(TestSetup.BaseUrl, "api/settings")
+            : Rest.Path(TestSetup.BaseUrl, "api/settings", name));
+        request.Headers.Authorization = new("Bearer", key);
+        if (body != null)
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await http.Send<HttpResponseMessage>(request, null);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
 
     /// <summary>Adds an enabled user.</summary>
     /// <param name="name">The name.</param>

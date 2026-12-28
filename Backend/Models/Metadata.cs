@@ -3,7 +3,7 @@ using Pooshit.Ocelot.Entities.Attributes;
 namespace Backend.Models;
 
 /// <summary>
-/// fact about this database stored as a name/value pair, declared in <see cref="MetadataKeys"/>
+/// fact about this database stored as a name/value pair, declared in <see cref="MetadataKeys"/> or by a <see cref="Services.Settings.Setting"/>
 /// </summary>
 public class Metadata {
 
