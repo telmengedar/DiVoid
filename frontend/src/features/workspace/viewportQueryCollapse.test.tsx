@@ -174,10 +174,11 @@ describe('viewport query collapse — param assembly (DiVoid #1976)', () => {
   it('sends notype=true when UNTYPED_VALUE is selected alongside real types', async () => {
     renderWithTypes(['task', '__untyped__']);
 
-    await waitFor(() => expect(nodeRequestCount).toBeGreaterThanOrEqual(1), { timeout: 5000 });
+    await waitFor(() => expect(capturedQueries.some((q) => q.includes('type='))).toBe(true), {
+      timeout: 5000,
+    });
 
-    const viewportQuery = capturedQueries.find((q) => q.includes('bounds'));
-    expect(viewportQuery).toBeDefined();
+    const viewportQuery = capturedQueries.find((q) => q.includes('type='));
     expect(viewportQuery!.includes('type=task')).toBe(true);
     expect(viewportQuery!.includes('notype=true')).toBe(true);
   });
@@ -192,10 +193,11 @@ describe('viewport query collapse — param assembly (DiVoid #1976)', () => {
   it('does NOT send notype when only real types are selected', async () => {
     renderWithTypes(['task', 'bug']);
 
-    await waitFor(() => expect(nodeRequestCount).toBeGreaterThanOrEqual(1), { timeout: 5000 });
+    await waitFor(() => expect(capturedQueries.some((q) => q.includes('type='))).toBe(true), {
+      timeout: 5000,
+    });
 
-    const viewportQuery = capturedQueries.find((q) => q.includes('bounds'));
-    expect(viewportQuery).toBeDefined();
+    const viewportQuery = capturedQueries.find((q) => q.includes('type='));
     expect(viewportQuery!.includes('task')).toBe(true);
     expect(viewportQuery!.includes('bug')).toBe(true);
     expect(viewportQuery!.includes('notype')).toBe(false);
@@ -221,10 +223,10 @@ describe('viewport query collapse — truncation badge (DiVoid #1976)', () => {
     await waitFor(() => expect(nodeRequestCount).toBeGreaterThanOrEqual(1), { timeout: 5000 });
 
     await waitFor(() => {
-      expect(screen.getByRole('status')).toBeInTheDocument();
+      expect(screen.getByRole('status', { name: /^Showing/ })).toBeInTheDocument();
     }, { timeout: 5000 });
 
-    const badge = screen.getByRole('status');
+    const badge = screen.getByRole('status', { name: /^Showing/ });
     expect(badge.textContent).toContain('250');
     expect(badge.textContent).toContain('400');
   });
@@ -269,7 +271,9 @@ describe('viewport query collapse — single request (DiVoid #1976)', () => {
   it('every notype=true request also carries a type= param (no lone untyped-only fetch)', async () => {
     renderWithTypes(['task', '__untyped__']);
 
-    await waitFor(() => expect(nodeRequestCount).toBeGreaterThanOrEqual(1), { timeout: 5000 });
+    await waitFor(() => expect(capturedQueries.some((q) => q.includes('notype=true'))).toBe(true), {
+      timeout: 5000,
+    });
 
     await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
 

@@ -71,6 +71,21 @@ function wrapperFor(queryClient: QueryClient) {
 const wrapper = wrapperFor(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
 
 describe('useStatusVocabulary', () => {
+  it('useStatusVocabulary is not settled while the read is paused offline', async () => {
+    onlineManager.setOnline(false);
+    try {
+      const { result } = renderHook(() => useStatusVocabulary(), { wrapper: wrapperFor(new QueryClient()) });
+
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.isSettled).toBe(false);
+
+      act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(result.current.isSettled).toBe(true));
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
   it('useStatusVocabulary reads the status nodes with link details and the type documentation nodes', async () => {
     const { result } = renderHook(() => useStatusVocabulary(), { wrapper });
 

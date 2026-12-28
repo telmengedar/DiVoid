@@ -22,6 +22,8 @@ export interface TypeStatuses {
 export interface StatusVocabulary {
   /** Declared statuses of a type; empty when the graph declares none. */
   forType: (type: string) => TypeStatuses;
+  /** Declared statuses of all types in one lifecycle order, with every type's terminal statuses. */
+  acrossTypes: TypeStatuses;
   /** True when no type has a declared status. */
   isEmpty: boolean;
 }
@@ -31,6 +33,7 @@ const NO_STATUSES: TypeStatuses = { ordered: [], terminal: new Set() };
 /** Vocabulary of an instance that declares nothing, or whose read failed. */
 export const EMPTY_STATUS_VOCABULARY: StatusVocabulary = {
   forType: () => NO_STATUSES,
+  acrossTypes: NO_STATUSES,
   isEmpty: true,
 };
 
@@ -133,15 +136,29 @@ export function buildStatusVocabulary(
   }
 
   const byType = new Map<string, TypeStatuses>();
+  const allNames = new Set<string>();
+  const allEdges: [string, string][] = [];
+  const allTerminal = new Set<string>();
   for (const [type, ids] of declaredIds) {
     const edges: [string, string][] = [...followsEdges.values()]
       .filter(([source, target]) => ids.has(source) && ids.has(target))
       .map(([source, target]) => [nameById.get(source) as string, nameById.get(target) as string]);
     const names = new Set([...ids].map((id) => nameById.get(id) as string));
-    byType.set(type, deriveTypeStatuses(names, edges));
+    const statuses = deriveTypeStatuses(names, edges);
+    byType.set(type, statuses);
+    names.forEach((name) => allNames.add(name));
+    allEdges.push(...edges);
+    statuses.terminal.forEach((name) => allTerminal.add(name));
   }
 
-  return { forType: (type) => byType.get(type) ?? NO_STATUSES, isEmpty: byType.size === 0 };
+  return {
+    forType: (type) => byType.get(type) ?? NO_STATUSES,
+    acrossTypes: {
+      ordered: deriveTypeStatuses(allNames, allEdges).ordered,
+      terminal: allTerminal,
+    },
+    isEmpty: byType.size === 0,
+  };
 }
 
 /**

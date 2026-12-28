@@ -14,7 +14,7 @@ using Pooshit.AspNetCore.Services.Errors.Exceptions;
 namespace Backend.Auth;
 
 /// <summary>
-/// authentication handler that validates API keys supplied as Bearer tokens
+/// authentication handler that validates API keys, supplied as Bearer tokens unless a derived scheme reads them elsewhere
 /// </summary>
 public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationSchemeOptions> {
     readonly IApiKeyService apiKeyService;
@@ -36,32 +36,8 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationS
     }
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync() {
-        string authHeader = Request.Headers["Authorization"];
-        if (string.IsNullOrEmpty(authHeader))
-            return AuthenticateResult.NoResult();
-
-        if (!authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) {
-            logger.LogWarning("event=auth.failed reason=missing_header path={Path}", Request.Path);
-            return AuthenticateResult.NoResult();
-        }
-
-        string key = authHeader.Substring("Bearer ".Length).Trim();
-        if (string.IsNullOrEmpty(key)) {
-            logger.LogWarning("event=auth.failed reason=missing_header path={Path}", Request.Path);
-            return AuthenticateResult.NoResult();
-        }
-
-        // Symmetric guard: if the bearer value looks like a JWT (exactly 2 dots -
-        // compact serialization is header.payload.signature), abstain immediately.
-        // JwtBearer has already had its chance; falling through and failing a DB lookup
-        // would log a misleading "invalid api key" error when the real issue is on the
-        // JWT path (wrong audience, expired token, bad signature, JWKS unreachable, etc.).
-        // This mirrors the JwtBearerEvents.OnMessageReceived dot-count gate in Startup.cs.
-        int dotCount = 0;
-        foreach (char c in key) {
-            if (c == '.') dotCount++;
-        }
-        if (dotCount == 2)
+        string key = ReadKey();
+        if (key == null)
             return AuthenticateResult.NoResult();
 
         try {
@@ -96,6 +72,26 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationS
             logger.LogWarning(ex, "event=auth.failed reason=lookup_failed path={Path}", Request.Path);
             throw new AuthenticationUnavailableException("The API key could not be checked, try again later");
         }
+    }
+
+    /// <summary>
+    /// reads the API key the request presents to this scheme
+    /// </summary>
+    /// <returns>the presented key, null when the request presents none</returns>
+    protected virtual string ReadKey() {
+        string authHeader = Request.Headers["Authorization"];
+        if (string.IsNullOrEmpty(authHeader))
+            return null;
+
+        string key = authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? authHeader.Substring("Bearer ".Length).Trim()
+            : "";
+        if (string.IsNullOrEmpty(key)) {
+            logger.LogWarning("event=auth.failed reason=missing_header path={Path}", Request.Path);
+            return null;
+        }
+
+        return key.Count(c => c == '.') == 2 ? null : key;
     }
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties) {
@@ -138,7 +134,12 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationS
         return "Caller lacks required permission";
     }
 
-    static string MapApiKeyFailureToDetail(string reason) => reason switch {
+    /// <summary>
+    /// describes a refused key to the caller
+    /// </summary>
+    /// <param name="reason">reason the key was refused</param>
+    /// <returns>text of the error response</returns>
+    protected static string MapApiKeyFailureToDetail(string reason) => reason switch {
         "disabled_key"  => "API key is disabled",
         "expired"       => "API key has expired",
         "disabled_user" => "DiVoid account is disabled",

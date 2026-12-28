@@ -22,7 +22,7 @@ public class OrganizationController(IOrganizationService organizations) : Contro
     /// <param name="filter">The paging and field filter.</param>
     /// <returns>The organization page.</returns>
     [HttpGet, ProducesResponseType(200)]
-    public AsyncPageResponseWriter<Organization> List([FromQuery] ListFilter filter) => organizations.List(filter);
+    public AsyncPageResponseWriter<OrganizationDetails> List([FromQuery] ListFilter filter) => organizations.List(filter);
 
     /// <summary>Reads an organization.</summary>
     /// <param name="id">The organization identifier.</param>

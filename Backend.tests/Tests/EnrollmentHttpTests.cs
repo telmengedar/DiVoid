@@ -153,7 +153,7 @@ public class EnrollmentHttpTests {
             default:
                 ApiKeyDetails admin = await fixture.Feed.AddKeyAsync(userId, ["admin"]);
                 if (source == "disabled-key")
-                    AssertStatus(await fixture.Patch(KeyPath(admin.Id), "/enabled", false), HttpStatusCode.OK);
+                    AssertStatus(await fixture.Patch(KeyPath(admin.Id!.Value), "/enabled", false), HttpStatusCode.OK);
                 break;
         }
 

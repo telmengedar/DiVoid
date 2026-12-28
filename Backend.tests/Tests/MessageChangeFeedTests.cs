@@ -252,7 +252,7 @@ public class MessageChangeFeedTests {
         await barrier.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await messages.Create(fixture.OwnerId, new MessageDetails { RecipientId = fixture.OwnerId, Subject = "not blocked", Body = "private" }).WaitAsync(TimeSpan.FromSeconds(2));
         Assert.That(await Count(fixture), Is.EqualTo(2));
-        await fixture.Keys.DeleteApiKey(fixture.Key.Id);
+        await fixture.Keys.DeleteApiKey(fixture.Key.Id!.Value);
         Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
     }
 

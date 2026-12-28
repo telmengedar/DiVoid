@@ -98,8 +98,8 @@ export const viewportPageWithFilterFixtures: Page<PositionedNodeDetails> = {
 /**
  * Fixture: type catalog for workspace type-filter live-fetch tests (DiVoid task #486).
  *
- * Includes `task` (a standard type) and `product` (a newly-discovered type that was
- * absent from the hardcoded ALL_NODE_TYPES list). One entry has no `type` field —
+ * Includes `task` (a standard type) and `product` (a type no frontend list names).
+ * One entry has no `type` field —
  * a structural group node (UNTYPED_VALUE). Tests assert both `task` and `product`
  * appear in the type filter after live data loads.
  */

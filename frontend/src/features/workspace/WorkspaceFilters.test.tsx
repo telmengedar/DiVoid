@@ -1,64 +1,6 @@
 // @vitest-environment happy-dom
-/**
- * Load-bearing tests for workspace type + status filters (DiVoid #318, #486, #275).
- *
- * ## What is tested
- *
- * 1. Filter-wiring positive proof (type filter):
- *    - Mount WorkspacePage with seeded data (viewportPageWithFilterFixtures).
- *    - Verify "First task" (type=task) renders by default.
- *    - Deselect "task" in the type filter → assert no task node renders.
- *    - Re-select "task" → assert "First task" reappears.
- *
- * 2. Default status exclusion positive proof:
- *    - Mount WorkspacePage with seeded data.
- *    - Without any user interaction, "Closed task" (status=closed) must NOT render.
- *    - This asserts the default status filter correctly excludes closed/fixed.
- *
- * 3. Negative proof (filter wiring revert):
- *    - When the filter is NOT wired into the hook (all nodes returned regardless
- *      of type/status), the closed task DOES render.
- *    - This test uses a different MSW handler that ignores type/status params.
- *    - It must FAIL if the closed node appears when it shouldn't.
- *
- * 4. Live type-filter positive proof (DiVoid task #486):
- *    - MSW serves a /types response containing both `task` and `product`.
- *    - After data loads, the type filter popover shows checkboxes for BOTH.
- *    - NEGATIVE PROOF: replace the live fetch with the hardcoded ALL_NODE_TYPES
- *      list; `product` is absent from that list, so the `product` checkbox
- *      does NOT appear — the test fails, proving #4 is load-bearing.
- *
- * 5. Type-absent rows map to untyped (DiVoid task #486, rewritten per Jenny #512):
- *    - MSW serves a /types fixture with ONLY a structural-group entry (no task, no doc).
- *    - After data loads: "untyped" IS in the popover; "task" is NOT (not in the live response).
- *    - NEGATIVE PROOF: revert the `?? UNTYPED_VALUE` mapping — "untyped" label disappears,
- *      test fails. Proves the mapping is load-bearing, not just a tautology via FALLBACK_OPTIONS.
- *
- * 6. Loading state — optimistic-default (option c):
- *    - While /types is pending, the type filter still shows checkboxes from the
- *      hardcoded fallback list (not an empty dropdown).
- *
- * 7. Known-types set preserves user-deselected types across /types refresh (Jenny #512):
- *    - Seed sessionStorage with selectedTypes missing `task` (user deselected it).
- *    - Seed knownTypes containing `task`, `documentation`, `bug` (user has seen them).
- *    - Mount the hook with liveTypeValues = [task, documentation, bug, product, meeting].
- *    - Assert: selectedTypes contains `product` and `meeting` (newly-discovered).
- *    - Assert: selectedTypes does NOT contain `task` or `bug` (known-but-deselected, stay off).
- *    - NEGATIVE PROOF: revert merge logic to prevSet-based (old code) — `task` and `bug`
- *      re-appear in selectedTypes, test fails. Proves the knownTypes set is load-bearing.
- *
- * ## Filter wiring
- *
- * WorkspaceCanvas passes selectedTypes/selectedStatuses into useNodesInViewport
- * and useUntypedNodesInViewport. The MSW handler simulates backend filtering
- * by checking ?status and ?type params. The negative proof overrides the
- * handler to return all nodes unconditionally.
- *
- * DiVoid task #318 / #486, design doc #283.
- */
-
-import { describe, it, expect, vi, beforeAll, afterEach, afterAll } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from 'vitest';
+import { render, renderHook, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -68,23 +10,25 @@ import {
   viewportPageWithFilterFixtures,
   typeCatalogPage,
 } from '@/test/msw/handlers';
+import { LIFECYCLE_STATUS_NODES, LIFECYCLE_TYPE_DOCS, lifecycleVocabulary } from '@/features/vocabulary/lifecycleFixtures';
+import {
+  EMPTY_STATUS_VOCABULARY,
+  type StatusVocabulary,
+} from '@/features/vocabulary/statusVocabulary';
 import type { Page, PositionedNodeDetails } from '@/types/divoid';
+import { useWorkspaceFilters } from './useWorkspaceFilters';
 
-// The handler simulates backend type/status filtering:
-//  - If ?type is present, only nodes with matching types are returned.
-//  - If ?status is present, only nodes with matching statuses are returned.
-//  - If ?nostatus=true is present, null-status nodes are included too.
-//  - Without filters, all nodes are returned (unfiltered viewport fetch).
-//
-// This mirrors the real backend behaviour so the filter wiring tests are
-// testing actual API parameter passing, not just UI state.
+let viewportNodes: PositionedNodeDetails[] = viewportPageWithFilterFixtures.result;
+let declaresStatuses = true;
+let vocabularyGate: Promise<void> = Promise.resolve();
+const viewportQueries: URLSearchParams[] = [];
 
 function filterViewportPage(url: URL): Page<PositionedNodeDetails> {
-  const typeParam   = url.searchParams.get('type');
+  const typeParam = url.searchParams.get('type');
   const statusParam = url.searchParams.get('status');
-  const nostatus    = url.searchParams.get('nostatus') === 'true';
+  const nostatus = url.searchParams.get('nostatus') === 'true';
 
-  let results = [...viewportPageWithFilterFixtures.result];
+  let results = [...viewportNodes];
 
   if (typeParam) {
     const types = typeParam.split(',');
@@ -102,6 +46,28 @@ function filterViewportPage(url: URL): Page<PositionedNodeDetails> {
   return { result: results, total: results.length };
 }
 
+function holdVocabulary() {
+  let release = () => {};
+  vocabularyGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => release();
+}
+
+async function nodesResponse(request: Request) {
+  const url = new URL(request.url);
+  if (url.searchParams.get('bounds')) {
+    viewportQueries.push(url.searchParams);
+    return HttpResponse.json(filterViewportPage(url));
+  }
+  await vocabularyGate;
+  const type = url.searchParams.get('type');
+  const declared =
+    type === 'status' ? LIFECYCLE_STATUS_NODES : type === 'documentation' ? LIFECYCLE_TYPE_DOCS : [];
+  const result = declaresStatuses ? declared : [];
+  return HttpResponse.json({ result, total: result.length });
+}
+
 const server = setupServer(
   http.get(`${BASE_URL}/users/me`, () =>
     HttpResponse.json({
@@ -109,14 +75,7 @@ const server = setupServer(
       createdAt: '2026-01-01T00:00:00Z', permissions: ['read', 'write'],
     }),
   ),
-  http.get(`${BASE_URL}/nodes`, ({ request }) => {
-    const url = new URL(request.url);
-    if (url.searchParams.get('bounds')) {
-      return HttpResponse.json(filterViewportPage(url));
-    }
-    return HttpResponse.json({ result: [], total: 0 });
-  }),
-  // Type catalog — fixture includes `task` and `product` (DiVoid #486 load-bearing tests).
+  http.get(`${BASE_URL}/nodes`, ({ request }) => nodesResponse(request)),
   http.get(`${BASE_URL}/types`, () => HttpResponse.json(typeCatalogPage)),
   http.patch(`${BASE_URL}/nodes/:id`, () => new HttpResponse(null, { status: 204 })),
   http.post(`${BASE_URL}/nodes`, () =>
@@ -125,9 +84,14 @@ const server = setupServer(
 );
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }));
+beforeEach(() => {
+  viewportNodes = viewportPageWithFilterFixtures.result;
+  declaresStatuses = true;
+  vocabularyGate = Promise.resolve();
+  viewportQueries.length = 0;
+});
 afterEach(() => {
   server.resetHandlers();
-  // Clear sessionStorage between tests so filter state doesn't bleed across tests.
   sessionStorage.clear();
 });
 afterAll(() => server.close());
@@ -189,413 +153,364 @@ beforeAll(async () => {
 });
 
 function renderPage() {
-  const qc = makeQC();
   return render(
     <MemoryRouter initialEntries={['/workspace']}>
-      <QueryClientProvider client={qc}>
+      <QueryClientProvider client={makeQC()}>
         <WorkspacePage />
       </QueryClientProvider>
     </MemoryRouter>,
   );
 }
 
-describe('WorkspaceFilters — type filter wiring (load-bearing positive proof)', () => {
-  /**
-   * POSITIVE PROOF:
-   *
-   * Mount with all types selected (default). "First task" appears.
-   * Open type filter, deselect "task" → backend receives ?type without task →
-   * MSW returns only non-task nodes → "First task" disappears.
-   * Re-select "task" → "First task" reappears.
-   *
-   * This test FAILS if filter selections are not passed to useNodesInViewport.
-   */
+async function findNode(name: string) {
+  return screen.findByText(name, {}, { timeout: 5000 });
+}
+
+async function openFilter(label: 'Type' | 'Status') {
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`${label} filter`, 'i') }));
+  return screen.findByRole('dialog', { name: `${label} filter options` });
+}
+
+function checkbox(name: string) {
+  return screen.getByRole('checkbox', { name });
+}
+
+function offeredStatuses(dialog: HTMLElement) {
+  return [...dialog.querySelectorAll('[role="checkbox"]')].map((c) => c.getAttribute('aria-label'));
+}
+
+function renderFilters(liveTypeValues: string[], vocabulary: StatusVocabulary) {
+  return renderHook(() =>
+    useWorkspaceFilters({ liveTypeValues, vocabulary, vocabularySettled: true }),
+  );
+}
+
+describe('WorkspaceFilters type filter', () => {
   it('deselecting task type hides task nodes; re-selecting shows them again', async () => {
     renderPage();
+    await findNode('First task');
 
-    // Wait for canvas and first batch of nodes.
-    await waitFor(() => {
-      expect(screen.getByTestId('rf__wrapper')).toBeInTheDocument();
-    }, { timeout: 5000 });
+    await openFilter('Type');
+    await waitFor(() => expect(checkbox('task')).toBeChecked());
 
-    // Default state: task nodes visible.
-    await waitFor(() => {
-      expect(screen.getByText('First task')).toBeInTheDocument();
-    }, { timeout: 5000 });
-
-    // Find and click the "Type" filter trigger button.
-    const typeBtn = screen.getByRole('button', { name: /type filter/i });
-    fireEvent.click(typeBtn);
-
-    // Popover should open — find the "task" checkbox.
-    await waitFor(() => {
-      expect(screen.getByRole('dialog', { name: /type filter options/i })).toBeInTheDocument();
-    }, { timeout: 3000 });
-
-    const taskCheckbox = screen.getByRole('checkbox', { name: /^task$/i });
-    expect(taskCheckbox).toBeChecked();
-
-    // Deselect task.
-    fireEvent.click(taskCheckbox);
-    expect(taskCheckbox).not.toBeChecked();
-
-    // MSW now returns only non-task nodes → "First task" should not render.
-    await waitFor(() => {
-      expect(screen.queryByText('First task')).not.toBeInTheDocument();
-    }, { timeout: 5000 });
-
-    // Re-select task.
-    fireEvent.click(taskCheckbox);
-    expect(taskCheckbox).toBeChecked();
-
-    // "First task" should reappear.
-    await waitFor(() => {
-      expect(screen.getByText('First task')).toBeInTheDocument();
-    }, { timeout: 5000 });
-  });
-});
-
-describe('WorkspaceFilters — default status exclusion (load-bearing positive proof)', () => {
-  /**
-   * POSITIVE PROOF:
-   *
-   * Without any user interaction, "Closed task" (status=closed) must NOT appear
-   * on the canvas. The default status filter excludes closed/fixed.
-   *
-   * The MSW handler respects ?status params and will not return closed nodes
-   * when status=closed is absent from the query.
-   *
-   * This test FAILS if the default status filter is not wired correctly.
-   */
-  it('closed task is hidden without user interaction (default status filter)', async () => {
-    renderPage();
-
-    await waitFor(() => {
-      expect(screen.getByTestId('rf__wrapper')).toBeInTheDocument();
-    }, { timeout: 5000 });
-
-    // Wait long enough for data to load.
-    await waitFor(() => {
-      expect(screen.getByText('First task')).toBeInTheDocument();
-    }, { timeout: 5000 });
-
-    // "Closed task" must NOT be visible (excluded by default status filter).
-    expect(screen.queryByText('Closed task')).not.toBeInTheDocument();
-  });
-});
-
-describe('WorkspaceFilters — negative proof (filter not wired)', () => {
-  /**
-   * NEGATIVE PROOF:
-   *
-   * Override MSW to return ALL nodes unconditionally (ignores type/status params).
-   * This simulates what would happen if filter params were NOT passed to the hook.
-   *
-   * Expected: "Closed task" IS in the DOM — proving the default status filter
-   * is the only thing preventing it from appearing in the positive test.
-   *
-   * Observable: the closed node appears when the backend ignores the filter.
-   * If this test FAILS (closed task not in DOM), it means something else is
-   * filtering it — investigate.
-   */
-  it('closed task renders when backend ignores status filter (negative proof)', async () => {
-    // Override handler to return all nodes unconditionally.
-    server.use(
-      http.get(`${BASE_URL}/nodes`, ({ request }) => {
-        const url = new URL(request.url);
-        if (url.searchParams.get('bounds')) {
-          return HttpResponse.json(viewportPageWithFilterFixtures);
-        }
-        return HttpResponse.json({ result: [], total: 0 });
-      }),
-    );
-
-    renderPage();
-
-    await waitFor(() => {
-      expect(screen.getByTestId('rf__wrapper')).toBeInTheDocument();
-    }, { timeout: 5000 });
-
-    // With the unfiltered handler, the closed task IS returned by the backend.
-    // It will appear in the DOM because the frontend does not post-filter.
-    await waitFor(() => {
-      expect(screen.getByText('Closed task')).toBeInTheDocument();
-    }, { timeout: 5000 });
-  });
-});
-
-describe('WorkspaceFilters — sessionStorage persistence', () => {
-  /**
-   * Verify that filter selections survive a simulated remount (sessionStorage round-trip).
-   *
-   * This tests the loadSet/saveSet logic in useWorkspaceFilters without
-   * exercising the full canvas — simpler and faster.
-   */
-  it('persists type filter selection to sessionStorage and reloads it', async () => {
-    // Pre-seed sessionStorage with a partial selection (task deselected).
-    const partial = ['bug', 'documentation', 'session-log', 'project', 'organization',
-                     'agent', 'person', 'chat', 'feature', 'status', '__untyped__'];
-    sessionStorage.setItem('divoid.workspace.typeFilter', JSON.stringify(partial));
-
-    // Dynamically import the hook to get the sessionStorage-seeded value.
-    const { useWorkspaceFilters: hook } = await import('./useWorkspaceFilters');
-
-    // We test the hook in isolation via a tiny React component
-    let capturedTypes: string[] | null = null;
-
-    const { renderHook } = await import('@testing-library/react');
-    const { result } = renderHook(() => hook());
-
-    await act(async () => {
-      capturedTypes = result.current.selectedTypes;
+    fireEvent.click(checkbox('task'));
+    expect(checkbox('task')).not.toBeChecked();
+    await waitFor(() => expect(screen.queryByText('First task')).not.toBeInTheDocument(), {
+      timeout: 5000,
     });
+    expect(await findNode('Some doc')).toBeInTheDocument();
 
-    expect(capturedTypes).not.toBeNull();
-    expect(capturedTypes).not.toContain('task');
-    expect(capturedTypes).toContain('documentation');
-    // typeFilterActive: selection differs from default (all selected)
-    expect(result.current.typeFilterActive).toBe(true);
+    fireEvent.click(checkbox('task'));
+    expect(await findNode('First task')).toBeInTheDocument();
   });
-});
 
-describe('WorkspaceFilters — live type catalog from /api/types (DiVoid #486)', () => {
-  /**
-   * POSITIVE PROOF — load-bearing test for DiVoid task #486.
-   *
-   * The MSW handler serves typeCatalogPage which contains both `task` (a type
-   * already in ALL_NODE_TYPES) and `product` (a type NOT in ALL_NODE_TYPES).
-   *
-   * After the /types query resolves, BOTH must appear as checkboxes in the
-   * type filter popover. If this test fails, the live-fetch is not wired.
-   *
-   * NEGATIVE PROOF: revert useNodeTypes to return FALLBACK_OPTIONS (the
-   * hardcoded ALL_NODE_TYPES). `product` does NOT appear in ALL_NODE_TYPES,
-   * so `screen.getByRole('checkbox', { name: /^product$/i })` throws → test fails.
-   * Documented in PR body per §13.1 of the frontend code contracts (#420).
-   */
-  it('shows task AND product checkboxes after /types resolves (positive proof)', async () => {
+  it('checks every catalog type by default, including ones no frontend list names, and narrows nothing', async () => {
     renderPage();
+    await findNode('First task');
+    await openFilter('Type');
 
-    await waitFor(() => {
-      expect(screen.getByTestId('rf__wrapper')).toBeInTheDocument();
-    }, { timeout: 5000 });
-
-    // Open the Type filter popover.
-    const typeBtn = screen.getByRole('button', { name: /type filter/i });
-    fireEvent.click(typeBtn);
-
-    await waitFor(() => {
-      expect(screen.getByRole('dialog', { name: /type filter options/i })).toBeInTheDocument();
-    }, { timeout: 3000 });
-
-    // Both `task` (hardcoded) and `product` (live-only) must appear.
-    await waitFor(() => {
-      expect(screen.getByRole('checkbox', { name: /^task$/i })).toBeInTheDocument();
-      expect(screen.getByRole('checkbox', { name: /^product$/i })).toBeInTheDocument();
-    }, { timeout: 5000 });
+    await waitFor(() => expect(checkbox('product')).toBeChecked());
+    expect(checkbox('task')).toBeChecked();
+    expect(checkbox('untyped')).toBeChecked();
+    expect(screen.getByRole('button', { name: /type filter/i })).toHaveAccessibleName(
+      'Type filter — 6 of 6 selected',
+    );
+    expect(viewportQueries.every((q) => !q.has('type') && !q.has('notype'))).toBe(true);
   });
 
-  /**
-   * Type-absent rows map to "untyped" checkbox — load-bearing rewrite (DiVoid #486, Jenny #512).
-   *
-   * This test overrides /types with a fixture that contains ONLY a structural-group
-   * entry (no `type` field, no `task`, no `documentation`). After the live data
-   * resolves, the popover must show "untyped" AND must NOT show "task" — because
-   * `task` is not in the live response, only in the loading-state FALLBACK_OPTIONS.
-   *
-   * NEGATIVE PROOF: revert the `entry.type ?? UNTYPED_VALUE` mapping to just
-   * `entry.type`. The structural entry maps to undefined, which is not UNTYPED_VALUE,
-   * so typeSet contains undefined rather than '__untyped__'. The rendered label is not
-   * "untyped" (TYPE_LABELS[undefined] is undefined, label falls back to undefined which
-   * does not produce a "untyped" accessible name). The `getByRole('checkbox', {name:
-   * /^untyped$/i})` assertion throws — test fails, proving the ?? mapping is load-bearing.
-   */
-  it('type-absent /types entries map to the untyped checkbox (not task)', async () => {
-    // Override /types with a fixture containing ONLY the structural-group entry.
-    // No `task`, no `documentation` — only the type-absent entry.
+  it('type-absent /types entries map to the untyped checkbox', async () => {
     server.use(
       http.get(`${BASE_URL}/types`, () =>
         HttpResponse.json({ result: [{ id: 29, count: 1 }], total: 1 }),
       ),
     );
-
     renderPage();
+    await findNode('First task');
+    await openFilter('Type');
 
-    await waitFor(() => {
-      expect(screen.getByTestId('rf__wrapper')).toBeInTheDocument();
-    }, { timeout: 5000 });
-
-    const typeBtn = screen.getByRole('button', { name: /type filter/i });
-    fireEvent.click(typeBtn);
-
-    await waitFor(() => {
-      expect(screen.getByRole('dialog', { name: /type filter options/i })).toBeInTheDocument();
-    }, { timeout: 3000 });
-
-    // After live data arrives: "untyped" must appear (type-absent → UNTYPED_VALUE mapping).
-    await waitFor(() => {
-      expect(screen.getByRole('checkbox', { name: /^untyped$/i })).toBeInTheDocument();
-    }, { timeout: 5000 });
-
-    // "task" must NOT appear — it is not in the live response.
-    // If this assertion fails, FALLBACK_OPTIONS is leaking through after live data loaded.
-    expect(screen.queryByRole('checkbox', { name: /^task$/i })).not.toBeInTheDocument();
+    await waitFor(() => expect(checkbox('untyped')).toBeInTheDocument());
+    expect(screen.queryByRole('checkbox', { name: 'task' })).not.toBeInTheDocument();
   });
 
-  /**
-   * Loading state uses optimistic-default (option c, DiVoid task #486).
-   *
-   * While /types is pending, the type filter shows the hardcoded fallback list
-   * (ALL_NODE_TYPES) so the dropdown is never empty. The `task` checkbox must
-   * appear even before /types resolves.
-   *
-   * This is tested by overriding the /types handler with a never-resolving one,
-   * then opening the popover and asserting `task` is present.
-   */
-  it('shows fallback type options while /types is loading', async () => {
-    // Override /types with a handler that never resolves (simulates slow network).
-    server.use(
-      http.get(`${BASE_URL}/types`, () => new Promise(() => { /* never resolves */ })),
+  it('WorkspaceCanvas does not narrow by type while the type catalog loads', async () => {
+    sessionStorage.setItem('divoid.workspace.typeFilter', JSON.stringify(['task']));
+    server.use(http.get(`${BASE_URL}/types`, () => new Promise<never>(() => {})));
+
+    renderPage();
+    await findNode('Some doc');
+
+    expect(viewportQueries.length).toBeGreaterThan(0);
+    expect(viewportQueries.every((q) => !q.has('type') && !q.has('notype'))).toBe(true);
+    const dialog = await openFilter('Type');
+    expect(dialog).toHaveTextContent('Loading types…');
+    expect(dialog.querySelectorAll('[role="checkbox"]')).toHaveLength(0);
+  });
+
+  it('does not narrow by type and says so when the type catalog fails', async () => {
+    sessionStorage.setItem('divoid.workspace.typeFilter', JSON.stringify(['task']));
+    server.use(http.get(`${BASE_URL}/types`, () => new HttpResponse(null, { status: 500 })));
+
+    renderPage();
+    await findNode('Some doc');
+
+    const dialog = await openFilter('Type');
+    await waitFor(() => expect(dialog).toHaveTextContent('No types available'));
+    expect(viewportQueries.every((q) => !q.has('type'))).toBe(true);
+    expect(screen.getByRole('button', { name: /type filter/i })).toHaveAccessibleName(
+      'Type filter — 0 of 0 selected',
     );
-
-    renderPage();
-
-    await waitFor(() => {
-      expect(screen.getByTestId('rf__wrapper')).toBeInTheDocument();
-    }, { timeout: 5000 });
-
-    const typeBtn = screen.getByRole('button', { name: /type filter/i });
-    fireEvent.click(typeBtn);
-
-    await waitFor(() => {
-      expect(screen.getByRole('dialog', { name: /type filter options/i })).toBeInTheDocument();
-    }, { timeout: 3000 });
-
-    // Fallback list must be present before live data arrives.
-    // `task` is in ALL_NODE_TYPES (the fallback), so it must appear.
-    expect(screen.getByRole('checkbox', { name: /^task$/i })).toBeInTheDocument();
   });
-});
 
-describe('WorkspaceFilters — known-types set preserves user-deselected types (Jenny #512)', () => {
-  /**
-   * POSITIVE PROOF — load-bearing test for Jenny QA review at DiVoid #512, Finding 1.
-   *
-   * The bug: the old merge effect compared liveTypeValues against selectedTypes
-   * (prevSet). A type the user deselected was absent from selectedTypes, so it
-   * was classified as "new" and re-added — silently overriding the user's intent.
-   *
-   * The fix: persist divoid.workspace.typeFilter.known in sessionStorage. The merge
-   * computes newlyDiscovered = liveTypeValues \ knownTypes (set-minus against KNOWN,
-   * not selection). A type that is known-but-deselected stays deselected.
-   *
-   * Seed state (simulates a user who deselected `task` and `bug` in a prior session):
-   *   selectedTypes = ['documentation']      (task and bug were deselected)
-   *   knownTypes    = ['task', 'documentation', 'bug']   (user has seen all three)
-   *
-   * Live catalog: [task, documentation, bug, product, meeting]
-   *   — `product` and `meeting` are genuinely new (not in knownTypes)
-   *   — `task` and `bug` are known-and-deselected (must stay OFF)
-   *
-   * NEGATIVE PROOF: revert the merge to the old prevSet-based logic
-   * (`liveTypeValues.filter((t) => !prevSet.has(t))`). With prev = ['documentation'],
-   * prevSet = {documentation}. newTypes = [task, bug, product, meeting] — task and bug
-   * are included because they are absent from selectedTypes, not knownTypes.
-   * selectedTypes becomes ['documentation', 'task', 'bug', 'product', 'meeting'].
-   * The assertion `expect(selectedTypes).not.toContain('task')` fails.
-   */
-  it('previously-deselected types stay deselected after live catalog refresh', async () => {
-    // Seed sessionStorage: user deselected task and bug (only documentation selected).
+  it('narrows the query to a persisted type selection once the catalog is loaded', async () => {
+    sessionStorage.setItem('divoid.workspace.typeFilter', JSON.stringify(['task']));
     sessionStorage.setItem(
-      'divoid.workspace.typeFilter',
-      JSON.stringify(['documentation']),
+      'divoid.workspace.typeFilter.known',
+      JSON.stringify(['bug', 'documentation', 'product', 'session-log', 'task']),
     );
-    // User has already been offered task, documentation, and bug in prior sessions.
+
+    renderPage();
+
+    await waitFor(() => expect(viewportQueries[viewportQueries.length - 1]?.get('type')).toBe('task'), {
+      timeout: 5000,
+    });
+  });
+
+  it('restores a persisted type selection and reports it as active', () => {
+    sessionStorage.setItem('divoid.workspace.typeFilter', JSON.stringify(['documentation']));
+    sessionStorage.setItem('divoid.workspace.typeFilter.known', JSON.stringify(['documentation', 'task']));
+
+    const { result } = renderFilters(['documentation', 'task'], EMPTY_STATUS_VOCABULARY);
+
+    expect(result.current.selectedTypes).toEqual(['documentation']);
+    expect(result.current.queryTypes).toEqual(['documentation']);
+    expect(result.current.typeFilterActive).toBe(true);
+  });
+
+  it('previously-deselected types stay deselected after live catalog refresh', () => {
+    sessionStorage.setItem('divoid.workspace.typeFilter', JSON.stringify(['documentation']));
     sessionStorage.setItem(
       'divoid.workspace.typeFilter.known',
       JSON.stringify(['task', 'documentation', 'bug']),
     );
 
-    const { useWorkspaceFilters: hook } = await import('./useWorkspaceFilters');
-    const { renderHook, act: hookAct } = await import('@testing-library/react');
+    const { result } = renderFilters(
+      ['task', 'documentation', 'bug', 'product', 'meeting'],
+      EMPTY_STATUS_VOCABULARY,
+    );
 
-    // Mount the hook with a live catalog that includes the known types plus two new ones.
-    const liveTypeValues = ['task', 'documentation', 'bug', 'product', 'meeting'];
-    const { result } = renderHook(() => hook({ liveTypeValues }));
+    expect(result.current.selectedTypes).toEqual(['documentation', 'product', 'meeting']);
+  });
 
-    // Allow the merge effect to run.
-    await hookAct(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+  it('keeps one entry for a persisted type the known list has not recorded yet', () => {
+    sessionStorage.setItem('divoid.workspace.typeFilter', JSON.stringify(['task']));
 
-    const { selectedTypes } = result.current;
+    const { result } = renderFilters(['task', 'product'], EMPTY_STATUS_VOCABULARY);
 
-    // Newly-discovered types must be auto-selected.
-    expect(selectedTypes).toContain('product');
-    expect(selectedTypes).toContain('meeting');
+    expect(result.current.selectedTypes).toEqual(['task', 'product']);
+  });
 
-    // Previously-known-and-deselected types must NOT be re-added.
-    expect(selectedTypes).not.toContain('task');
-    expect(selectedTypes).not.toContain('bug');
+  it('keeps a type unchecked from the default state unchecked after a remount', () => {
+    const first = renderFilters(['task', 'bug'], EMPTY_STATUS_VOCABULARY);
 
-    // The user's surviving selection must be present.
-    expect(selectedTypes).toContain('documentation');
+    act(() => first.result.current.toggleType('bug'));
+    first.unmount();
+    const second = renderFilters(['task', 'bug'], EMPTY_STATUS_VOCABULARY);
+
+    expect(second.result.current.selectedTypes).toEqual(['task', '__untyped__']);
+    expect(second.result.current.typeFilterActive).toBe(true);
+  });
+
+  it('is not active while the catalog is unavailable, whatever was persisted', () => {
+    sessionStorage.setItem('divoid.workspace.typeFilter', JSON.stringify(['task']));
+
+    const { result } = renderFilters([], EMPTY_STATUS_VOCABULARY);
+
+    expect(result.current.selectedTypes).toEqual(['task']);
+    expect(result.current.typeFilterActive).toBe(false);
+  });
+
+  it('is not active while everything is checked', () => {
+    const { result } = renderFilters(['task'], EMPTY_STATUS_VOCABULARY);
+
+    expect(result.current.selectedTypes).toEqual(['task', '__untyped__']);
+    expect(result.current.queryTypes).toEqual([]);
+    expect(result.current.typeFilterActive).toBe(false);
   });
 });
 
-describe('WorkspaceFilters — no-duplicate invariant on first visit (Jenny #514)', () => {
-  /**
-   * POSITIVE PROOF — load-bearing test for Jenny re-review at DiVoid #514.
-   *
-   * Bug: on a fresh visit (knownTypes = [], sessionStorage empty), the merge effect
-   * prepends all live types to the DEFAULT_TYPE_SELECTION array, which already
-   * contains the overlapping types. Result: duplicate entries in selectedTypes —
-   * visible as duplicate ?type= params in the URL query string.
-   *
-   * Fix: wrap the merge with Set-based dedup:
-   *   const next = [...new Set([...prev, ...newlyDiscovered])];
-   *
-   * Seed state: sessionStorage empty (first visit, no knownTypes, no selectedTypes).
-   * Live catalog: [{type: 'task', count: 5}, {type: 'product', count: 1}].
-   *   — `task` is already in ALL_NODE_TYPES (the default)
-   *   — `product` is genuinely new
-   *
-   * Assert: after merge, `selectedTypes` has no duplicate entries.
-   *   selectedTypes.length === new Set(selectedTypes).size
-   *   selectedTypes.filter(t => t === 'task').length === 1
-   *
-   * NEGATIVE PROOF: revert the Set-wrap (`const next = [...prev, ...newlyDiscovered]`).
-   * With prev = ALL_NODE_TYPES (contains 'task') and newlyDiscovered = ['task'] (task is
-   * absent from empty knownTypes, so it is "newly discovered"), `task` appears twice.
-   * The assertion `filter(t => t === 'task').length === 1` fails — proving the Set-wrap
-   * is load-bearing, not cosmetic.
-   */
-  it('no duplicate entries in selectedTypes when live catalog overlaps ALL_NODE_TYPES (first visit)', async () => {
-    // Seed: first visit — sessionStorage is clear (done by afterEach, but be explicit).
-    sessionStorage.removeItem('divoid.workspace.typeFilter');
-    sessionStorage.removeItem('divoid.workspace.typeFilter.known');
+describe('WorkspaceFilters status filter', () => {
+  it('closed task is hidden without user interaction, and no request goes out unfiltered first', async () => {
+    renderPage();
+    await findNode('First task');
 
-    const { useWorkspaceFilters: hook } = await import('./useWorkspaceFilters');
-    const { renderHook, act: hookAct } = await import('@testing-library/react');
+    expect(screen.queryByText('Closed task')).not.toBeInTheDocument();
+    expect(viewportQueries.length).toBeGreaterThan(0);
+    expect(viewportQueries.map((q) => q.get('status'))).toEqual(
+      viewportQueries.map(() => 'new,open,in-progress'),
+    );
+    expect(viewportQueries.every((q) => q.get('nostatus') === 'true')).toBe(true);
+  });
 
-    // Live catalog overlaps with ALL_NODE_TYPES on `task`; `product` is new.
-    const liveTypeValues = ['task', 'product'];
-    const { result } = renderHook(() => hook({ liveTypeValues }));
+  it('offers the declared statuses in lifecycle order, then "no status"', async () => {
+    renderPage();
+    await findNode('First task');
 
-    // Allow the merge effect to run.
-    await hookAct(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    const dialog = await openFilter('Status');
 
-    const { selectedTypes } = result.current;
+    expect(offeredStatuses(dialog)).toEqual([
+      'new',
+      'open',
+      'in-progress',
+      'cancelled',
+      'closed',
+      'no status',
+    ]);
+    expect(checkbox('closed')).not.toBeChecked();
+    expect(checkbox('open')).toBeChecked();
+    fireEvent.click(checkbox('closed'));
+    expect(await findNode('Closed task')).toBeInTheDocument();
+  });
 
-    // Primary invariant: no duplicates in the persisted selection.
-    expect(selectedTypes.length).toBe(new Set(selectedTypes).size);
+  it('shows every node and checks nothing when the graph declares no statuses', async () => {
+    declaresStatuses = false;
+    viewportNodes = [
+      ...viewportPageWithFilterFixtures.result,
+      { id: 6, type: 'task', name: 'Stuck task', status: 'blocked', x: 0, y: 0, links: [] },
+    ];
 
-    // Spot-check: 'task' appears exactly once (it was in prev AND in newlyDiscovered).
-    expect(selectedTypes.filter((t) => t === 'task').length).toBe(1);
+    renderPage();
 
-    // 'product' is genuinely new and must be present.
-    expect(selectedTypes).toContain('product');
+    await findNode('Closed task');
+    expect(viewportQueries.every((q) => !q.has('status') && !q.has('nostatus'))).toBe(true);
+    const dialog = await openFilter('Status');
+    await waitFor(() =>
+      expect(offeredStatuses(dialog)).toEqual(['blocked', 'closed', 'open', 'no status']),
+    );
+    expect(dialog.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+  });
+
+  it('useWorkspaceFilters adds a status seen in the viewport to the options', () => {
+    const { result, unmount } = renderFilters(['task'], lifecycleVocabulary);
+
+    act(() => result.current.recordSeenStatuses(['blocked', 'open']));
+
+    expect(result.current.statusOptions).toEqual([
+      'new',
+      'open',
+      'in-progress',
+      'cancelled',
+      'closed',
+      'blocked',
+      '__nostatus__',
+    ]);
+    unmount();
+    expect(renderFilters(['task'], lifecycleVocabulary).result.current.statusOptions).toContain(
+      'blocked',
+    );
+  });
+
+  it('useWorkspaceFilters does not preselect a status first seen in the viewport', () => {
+    const { result } = renderFilters(['task'], lifecycleVocabulary);
+
+    act(() => result.current.recordSeenStatuses(['blocked']));
+
+    expect(result.current.statusOptions).toContain('blocked');
+    expect(result.current.selectedStatuses).toEqual(['new', 'open', 'in-progress', '__nostatus__']);
+    expect(result.current.statusFilterActive).toBe(false);
+  });
+
+  it('accepts and offers a persisted status outside the vocabulary', () => {
+    sessionStorage.setItem('divoid.workspace.statusFilter', JSON.stringify(['fixed']));
+
+    const { result } = renderFilters(['task'], lifecycleVocabulary);
+
+    expect(result.current.selectedStatuses).toEqual(['fixed']);
+    expect(result.current.statusOptions).toContain('fixed');
+    expect(result.current.statusFilterActive).toBe(true);
+  });
+
+  it('toggles from the default selection and persists the result', () => {
+    const { result } = renderFilters(['task'], lifecycleVocabulary);
+
+    act(() => result.current.toggleStatus('closed'));
+    act(() => result.current.toggleStatus('new'));
+
+    expect(result.current.selectedStatuses).toEqual(['open', 'in-progress', '__nostatus__', 'closed']);
+    expect(JSON.parse(sessionStorage.getItem('divoid.workspace.statusFilter') ?? 'null')).toEqual(
+      result.current.selectedStatuses,
+    );
+    expect(result.current.statusFilterActive).toBe(true);
+  });
+
+  it('takes no status click before the vocabulary settles, so the default survives it', async () => {
+    sessionStorage.setItem('divoid.workspace.statusFilter.known', JSON.stringify(['open', 'closed']));
+    const release = holdVocabulary();
+    renderPage();
+
+    const dialog = await openFilter('Status');
+    expect(dialog).toHaveTextContent('Loading statuses…');
+    expect(offeredStatuses(dialog)).toEqual([]);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading nodes…');
+    expect(viewportQueries).toHaveLength(0);
+
+    release();
+    await findNode('First task');
+    expect(screen.queryByText('Loading nodes…')).not.toBeInTheDocument();
+    fireEvent.click(checkbox('closed'));
+
+    expect(JSON.parse(sessionStorage.getItem('divoid.workspace.statusFilter') ?? 'null')).toEqual([
+      'new',
+      'open',
+      'in-progress',
+      '__nostatus__',
+      'closed',
+    ]);
+  });
+
+  it('queries and offers a persisted selection without waiting for the vocabulary', async () => {
+    sessionStorage.setItem('divoid.workspace.statusFilter', JSON.stringify(['closed']));
+    holdVocabulary();
+    renderPage();
+
+    await findNode('Closed task');
+
+    expect(viewportQueries.map((q) => q.get('status'))).toEqual(viewportQueries.map(() => 'closed'));
+    expect(screen.queryByText('Loading nodes…')).not.toBeInTheDocument();
+    expect(offeredStatuses(await openFilter('Status'))).toEqual(['closed', 'no status']);
+  });
+
+  it('is active once a status is added to the default selection', () => {
+    const { result } = renderFilters(['task'], lifecycleVocabulary);
+    expect(result.current.statusFilterActive).toBe(false);
+
+    act(() => result.current.toggleStatus('closed'));
+
+    expect(result.current.statusFilterActive).toBe(true);
+  });
+
+  it('preselects nothing when every declared status is terminal', () => {
+    const terminalOnly: StatusVocabulary = {
+      ...EMPTY_STATUS_VOCABULARY,
+      acrossTypes: { ordered: ['done'], terminal: new Set(['done']) },
+    };
+
+    const { result } = renderFilters(['task'], terminalOnly);
+
+    expect(result.current.selectedStatuses).toEqual([]);
+    expect(result.current.statusOptions).toEqual(['done', '__nostatus__']);
+  });
+
+  it('closed task renders when the backend ignores the status filter', async () => {
+    server.use(
+      http.get(`${BASE_URL}/nodes`, ({ request }) =>
+        new URL(request.url).searchParams.get('bounds')
+          ? HttpResponse.json(viewportPageWithFilterFixtures)
+          : HttpResponse.json({ result: [], total: 0 }),
+      ),
+    );
+
+    renderPage();
+
+    expect(await findNode('Closed task')).toBeInTheDocument();
   });
 });
