@@ -28,12 +28,12 @@ public static class DatabaseExtensions {
     }
 
     /// <summary>
-    /// connection string of the configured PostgreSQL database
+    /// connection string of the configured PostgreSQL database, with the session time zone fixed to UTC
     /// </summary>
     /// <param name="configuration">app configuration containing database connection info</param>
     /// <returns>connection string built from the <c>Database</c> settings</returns>
     public static string PostgresConnectionString(this IConfiguration configuration) {
         int commandTimeout = configuration.GetValue("Database:CommandTimeout", 300);
-        return $"Server={configuration["Database:Host"]};Port={configuration["Database:Port"]};Database={configuration["Database:Instance"]};User Id={configuration["Database:User"]};Password={configuration["Database:Password"]};Command Timeout={commandTimeout};";
+        return $"Server={configuration["Database:Host"]};Port={configuration["Database:Port"]};Database={configuration["Database:Instance"]};User Id={configuration["Database:User"]};Password={configuration["Database:Password"]};Command Timeout={commandTimeout};Timezone=UTC;";
     }
 }

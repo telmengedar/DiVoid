@@ -70,8 +70,9 @@ public sealed class NodeChangeFeedFixture : IDisposable {
     /// <param name="sharedCache">Whether SQLite uses its shared-cache provider mode.</param>
     /// <param name="authEnabled">Whether normal authentication is enabled.</param>
     /// <param name="configureServices">The optional real HTTP write instrumentation.</param>
+    /// <param name="timeZone">The time zone of a PostgreSQL database which the host then reaches the way the service does.</param>
     /// <returns>The initialized isolated fixture.</returns>
-    public static async Task<NodeChangeFeedFixture> CreateAsync(bool postgres = false, bool sharedCache = false, bool authEnabled = true, Action<IServiceCollection>? configureServices = null) {
+    public static async Task<NodeChangeFeedFixture> CreateAsync(bool postgres = false, bool sharedCache = false, bool authEnabled = true, Action<IServiceCollection>? configureServices = null, string? timeZone = null) {
         EmbeddingPostgresDatabase? pg = null;
         string? path = null;
         string? connection = null;
@@ -81,7 +82,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
                 Assert.Ignore("POSTGRES_CONNECTION is required for the private graph-feed PostgreSQL fixture.");
             pg = new EmbeddingPostgresDatabase();
             await pg.Start();
-            database = pg.Entities;
+            database = timeZone == null ? pg.Entities : pg.ServiceEntities(timeZone);
         } else {
             path = TestRunDirectory.DatabasePath("divoid_feed_" + Guid.NewGuid().ToString("N"));
             connection = new SqliteConnectionStringBuilder {

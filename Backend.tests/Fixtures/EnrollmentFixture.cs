@@ -39,10 +39,11 @@ public sealed class EnrollmentFixture : IDisposable {
     /// <summary>Starts a host on a disposable database.</summary>
     /// <param name="postgres">Whether PostgreSQL is selected.</param>
     /// <param name="authEnabled">Whether authentication is enabled.</param>
+    /// <param name="timeZone">The time zone of the PostgreSQL database, reached the way the service does.</param>
     /// <returns>The started host.</returns>
-    public static async Task<EnrollmentFixture> CreateAsync(bool postgres, bool authEnabled = true) {
+    public static async Task<EnrollmentFixture> CreateAsync(bool postgres, bool authEnabled = true, string? timeZone = null) {
         LogCapture log = new();
-        NodeChangeFeedFixture feed = await NodeChangeFeedFixture.CreateAsync(postgres, authEnabled: authEnabled, configureServices: services => services.AddSingleton<ILoggerProvider>(log));
+        NodeChangeFeedFixture feed = await NodeChangeFeedFixture.CreateAsync(postgres, authEnabled: authEnabled, configureServices: services => services.AddSingleton<ILoggerProvider>(log), timeZone: timeZone);
         EnrollmentFixture fixture = new(feed, log);
         fixture.AdminKey = await fixture.AddKeyAsync(await feed.AddUserAsync(), "admin", "read", "write");
         return fixture;
