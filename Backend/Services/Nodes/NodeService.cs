@@ -1026,18 +1026,6 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         );
     }
 
-    static bool TouchesName(PatchOperation[] patches)
-    {
-        foreach (PatchOperation op in patches)
-        {
-            if (string.Compare(op.Path, "/name", StringComparison.OrdinalIgnoreCase) != 0)
-                continue;
-            if (op.Op == "replace" || op.Op == "add" || op.Op == "remove")
-                return true;
-        }
-        return false;
-    }
-
     static bool TouchesPath(PatchOperation[] patches, string path)
     {
         foreach (PatchOperation op in patches)
@@ -1078,7 +1066,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         PatchOperation typeOp = Array.Find(patches, p => string.Equals(p.Path, "/type", StringComparison.OrdinalIgnoreCase));
         PatchOperation[] remainingPatches = typeOp == null ? patches : patches.Where(p => p != typeOp).ToArray();
 
-        bool embeddingTouched = embeddingCapability.IsEnabled && (TouchesName(patches) || TouchesPath(patches, "/skipEmbedding"));
+        bool embeddingTouched = embeddingCapability.IsEnabled && (TouchesPath(patches, "/name") || TouchesPath(patches, "/skipEmbedding"));
         await units.RunAsync(async work => {
             await LockNodes(work.Transaction, nodeId);
             Node before = await Snapshot(work.Transaction, nodeId);

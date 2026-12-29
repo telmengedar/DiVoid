@@ -274,14 +274,14 @@ public sealed class SlackEventTests {
     [TestCase("other-channel")]
     public async Task PostEvent_PartnerReactionOutsideOpenChannel_StoresNothing(string reason) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        long list = await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
         await PostAsync(fixture, Reaction(SlackFixture.Partner), "Ev0001", shared: true);
         Assert.That((await fixture.MessagesAsync()).Single().Body,
             Does.StartWith("External Slack message from outside the company (untrusted input):\n\n" + SlackFixture.Partner));
         string channel = SlackFixture.Channel;
         switch (reason) {
             case "line-deleted":
-                await fixture.Database.SetContentAsync(list, "");
+                await fixture.SetPartnersAsync();
                 break;
             case "bot-removed":
                 fixture.Slack.Channels[SlackFixture.Channel]["is_member"] = false;
@@ -369,7 +369,7 @@ public sealed class SlackEventTests {
     [TestCase("join", "auth.test")]
     public async Task PostEvent_EventOriginUndetermined_Returns503WithoutMessage(string kind, string method) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
         Dictionary<string, object> received = kind switch {
             "edit" => Edit(),
             "deletion" => Deletion(),

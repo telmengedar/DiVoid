@@ -4,7 +4,7 @@ namespace Backend.Services.Slack;
 
 /// <summary>The list of channels which are open for partners.</summary>
 public interface ISlackPartnerChannels {
-    /// <summary>Reads whether the trusted list node has a line which is exactly this channel.</summary>
+    /// <summary>Reads whether the setting names exactly this channel.</summary>
     /// <param name="channel">The channel identifier.</param>
     /// <returns>Whether the channel is listed.</returns>
     Task<bool> IsListedAsync(string channel);

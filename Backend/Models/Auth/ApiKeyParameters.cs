@@ -17,4 +17,9 @@ public class ApiKeyParameters {
 	/// permissions of api key
 	/// </summary>
 	public string[] Permissions { get; set; }
+
+	/// <summary>
+	/// moment the key ends, a time without offset is UTC — null means no expiry
+	/// </summary>
+	public DateTime? ExpiresAt { get; set; }
 }

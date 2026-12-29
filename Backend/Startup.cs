@@ -15,7 +15,6 @@ using Backend.Services.Embeddings;
 using Backend.Services.Messages;
 using Backend.Services.Nodes;
 using Backend.Services.Onboarding;
-using Backend.Services.OperatorLists;
 using Backend.Services.Settings;
 using Backend.Services.Users;
 using Backend.Services.Organizations;
@@ -119,7 +118,6 @@ public class Startup
         services.AddTransient<INodeChangeObserver, NodeHookNotifier>();
         services.AddTransient<UnitOfWorkRunner>();
         services.AddTransient<IChannelRecipientBinding, ChannelRecipientBinding>();
-        services.AddTransient<IOperatorListReader, OperatorListReader>();
         services.AddTransient<INodeService, NodeService>();
         services.AddTransient<IOnboardingService, OnboardingService>();
         services.AddTransient<ISettingStore, SettingStore>();

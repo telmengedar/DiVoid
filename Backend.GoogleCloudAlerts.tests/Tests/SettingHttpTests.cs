@@ -224,6 +224,18 @@ public sealed class SettingHttpTests {
     }
 
     [Test, Parallelizable]
+    public async Task List_DatabaseFailsToRead_Returns500() {
+        using AlertFixture fixture = await AlertFixture.CreateAsync();
+        string key = await AdminKeyAsync(fixture);
+        fixture.Database.DBClient.NonQuery("DROP TABLE metadata");
+
+        (HttpStatusCode status, _) = await fixture.SettingsAsync(HttpMethod.Get, null, key);
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.InternalServerError));
+        Assert.That(fixture.Logged("event=setting.unreadable"), Is.Empty);
+    }
+
+    [Test, Parallelizable]
     public async Task Set_AuthenticationDisabled_StoresTheValue() {
         Dictionary<string, string?> configuration = AlertFixture.Configuration(TestRunDirectory.DatabasePath("settings-open-" + Guid.NewGuid().ToString("N")));
         configuration["Auth:Enabled"] = "false";

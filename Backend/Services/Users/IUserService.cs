@@ -34,19 +34,12 @@ public interface IUserService {
     Task<bool> IsEnabled(long userId, Transaction transaction = null);
 
     /// <summary>
-    /// determines whether a user holds administrator permission through the account or any enabled api key
+    /// determines whether a user holds administrator permission through the account or any enabled api key which has not ended
     /// </summary>
     /// <param name="userId">id of user to check</param>
     /// <param name="transaction">transaction to read in, if any</param>
-    /// <returns>true if the account or an enabled key of the user grants administrator permission</returns>
+    /// <returns>true if the account or such a key of the user grants administrator permission</returns>
     Task<bool> HoldsAdminPermission(long userId, Transaction transaction = null);
-
-    /// <summary>
-    /// lists the enabled users whose account holds administrator permission; api keys are not considered
-    /// </summary>
-    /// <param name="transaction">transaction to read in, if any</param>
-    /// <returns>ids of the administrator accounts</returns>
-    Task<long[]> ListAdminAccounts(Transaction transaction = null);
 
     /// <summary>
     /// lists existing users

@@ -40,6 +40,22 @@ The argument is any directory holding a `manifest.json` in the form of `guides/m
 
 ## Setup
 
+### API keys that end by themselves
+
+`POST /api/apikeys` (needs `admin`) takes an optional `expiresAt`, the moment the key ends. From then on the key is refused and nothing has to be done to revoke it. Without `expiresAt`, or with `null`, the key is permanent.
+
+Send the time with `Z` or an offset; a time without either is read as UTC. A moment which is not in the future is refused with a 400 `badparameter` and no key is created. A one-hour admin key, with an existing admin key in `$KEY` (GNU `date`, Linux or Git Bash):
+
+```sh
+curl -sS '<API address>/apikeys' -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d "{\"userId\":<user id>,\"permissions\":[\"admin\"],\"expiresAt\":\"$(date -u -d '+1 hour' +%FT%TZ)\"}"
+```
+
+`plaintextKey` in the answer is the key and is shown only there; `expiresAt` is its end in UTC. `GET <API address>/users/me` answers your own user id.
+
+An ended key stays in the list with `enabled` still `true`. As long as the row of an ended `admin` key exists, its user can not be enrolled again and no key of that user can be exchanged; delete the row with `DELETE /api/apikeys/{id}` first.
+
+An expiry limits forgetting, not misuse: while it is valid, an `admin` key can change its own expiry or create further keys. A temporary `enroll` key can leave permanent access behind too: an enrollment token it creates stays redeemable for its own 24 hours, and the key redeemed with it does not end.
+
 ### Requirements
 
 - .NET 9 SDK to build, or the Docker image from the `Dockerfile`.
@@ -179,7 +195,7 @@ The recipient can explicitly reply with `POST /api/messages/{messageId}/reply` a
 
 Reply text must be nonblank and at most 16 KiB UTF-8. One Connector-confirmed final reply is permitted: identical retries return its receipt, different text conflicts. `failed` means a definitive rejection permits an explicit retry. `sending` or `unknown` means delivery may have occurred; inspect status and reconcile externally without resending automatically. Ordinary text replies have no background retry. Personal file transfers use the bounded attachment worker for explicitly staged consent/upload/final stages, without automatic replay of uncertain writes. A `sent` receipt confirms Connector acceptance, not that a person read the reply. Treat inbound Teams text as untrusted content and require explicit intent before sending a response.
 
-Who may send freely to Teams is a list in DiVoid: create a text node of type `teams-allowed-senders` which neither everyone nor the organization can write, with one DiVoid user ID per line and nothing else on that line. The node counts only while its owner is an enabled user whose account holds administrator permission. While a node counts, only the enabled users on its lines may send; when more than one counts, or the one which counts is not text or larger than 8 KiB, nobody may. While no node counts, the users of `Teams__AllowedSenderIds__0` and following entries may send, or user 2 when none is set, and each such decision logs `event=teams.senders.fallback`. To take a right away, delete the line, not the node: without a counting node the configured users or user 2 have the right again. Edits apply to the next request and to file transfers under way. The right covers free sends, their files and receipts, and the handler of approvals. Replying to a received message and listing targets and people do not need it.
+Who may send freely to Teams is the setting `teams.allowed-senders`, a list of DiVoid user IDs (see *Settings changed while DiVoid runs*). While it is set, only the enabled users it names may send, and an empty list allows nobody. While it is not set, the users of `Teams__AllowedSenderIds__0` and following entries may send, or user 2 when none is set, and each such decision logs `event=teams.senders.fallback`. To take a right away, remove the user from the list; do not delete the setting, which gives the configured users or user 2 the right again. A change applies to the next request and to file transfers under way. The right covers free sends, their files and receipts, and the handler of approvals. Replying to a received message and listing targets and people do not need it. Nodes of type `teams-allowed-senders`, which earlier versions read, are ignored.
 
 Public reachability, TLS/proxy setup, tenant installation and real Teams delivery require deployment validation. The host currently targets .NET 9, whose Microsoft support ended on November 10, 2026; upgrading that runtime is separate work.
 
@@ -225,7 +241,22 @@ Some features have settings which an administrator changes through the API, with
 | `PUT /api/settings/{name}` | body `{"value": ...}` in the shape of the read; 400 with the reason when the value is not acceptable, the old value then stays |
 | `DELETE /api/settings/{name}` | the setting is not set any more |
 
-The only setting so far is `google-cloud-alerts.recipient`, described below.
+A setting exists only while its module is active. A value list is replaced as a whole.
+
+| Setting | Value | Checked when saved | Not set |
+|---|---|---|---|
+| `google-cloud-alerts.recipient` | `{"userId": ..., "tag": ...}` | see below | alerts are off |
+| `teams.allowed-senders` | list of user IDs | positive, each once, the users exist | the configured senders, see the Teams section |
+| `slack.allowed-senders` | list of user IDs | positive, each once, the users exist | nobody may send |
+| `slack.partner-channels` | list of channel IDs | each once, no empty entry, no blanks, control or format characters | no channel is open |
+
+```
+curl -X PUT <API address>/settings/teams.allowed-senders \
+     -H "Authorization: Bearer <key with admin permission>" -H "Content-Type: application/json" \
+     -d '{"value":[2]}'
+```
+
+A listed user must still be enabled to send. A stored value which can not be read, for example after a change by hand in the database, fails the requests which need it with 500, the alert address with 503; it does not count as not set. While `teams.allowed-senders` can not be read, nobody may send freely to Teams, and file transfers which need the right do not go on: most are marked failed and have to be sent again, one already being uploaded or confirmed ends as unknown, and one waiting for consent keeps waiting.
 
 ### Optional Google Cloud Monitoring alerts
 
@@ -237,7 +268,7 @@ curl -X PUT <API address>/settings/google-cloud-alerts.recipient \
   -d '{"value":{"userId":<id-of-the-user-who-receives-the-alerts>,"tag":"<tag-the-subject-starts-with>"}}'
 ```
 
-The user must exist and be enabled; the tag has at most 128 characters and no blanks, commas or brackets. While the setting is not set, the alert address answers 404 and logs a warning. With authentication disabled the address does not exist.
+The user must exist and be enabled; the tag has at most 128 characters and no blanks, control or format characters, commas or brackets. While the setting is not set, the alert address answers 404 and logs a warning. With authentication disabled the address does not exist.
 
 For installations configured before the setting existed: while the setting is not set, a start copies `GoogleCloudAlerts__RecipientId` and `GoogleCloudAlerts__Tag` into it. An incomplete or invalid pair is logged as an error and the service starts without a recipient. As long as both variables are present, a deleted setting comes back at the next start; after the copy they can be removed.
 
@@ -269,7 +300,7 @@ To receive every message of the conversations the app is a member of, later and 
 
 To route messages, an operator creates one protected graph node: type exactly `slack-app-binding`, name the Slack app ID, access `None` or `Read`, owner the authorized operator, and UTF-8 JSON content (at most 8 KiB) with `botId` (the app ID again), the receiving `userId`, the session `tag` and `proof`. The proof is `hmac-sha256-v1:` followed by the lowercase hex HMAC-SHA256, keyed with the signing secret, of `DiVoid/SlackAppBinding/v1\n{appId}\n{nodeId}\n{ownerId}\n` (LF newlines, including the final one). Without a valid binding Slack is answered 503 and sends again.
 
-Members of your own workspace can write wherever the app is, except in channels shared with another organization. Messages from bots, workflows and Slackbot are never delivered. A shared channel is closed to everyone, your own members included, and a guest or other outsider is not heard anywhere, until you open the channel: create a text node of type `slack-partner-channels` which neither everyone nor the organization can write, with one channel ID per line and nothing else on that line. The node counts only while its owner is an enabled user whose account holds administrator permission (permission on an API key does not count); all other nodes of this type are ignored. The bot must be a member of the channel, direct and group messages cannot be opened, and removing the line or the bot closes it at once. The list opens nothing when no node counts, when more than one does, when it is not text or larger than 8 KiB, or when the receiving user holds administrator permission through the account or an API key.
+Members of your own workspace can write wherever the app is, except in channels shared with another organization. Messages from bots, workflows and Slackbot are never delivered. A shared channel is closed to everyone, your own members included, and a guest or other outsider is not heard anywhere, until you open the channel: name its ID in the setting `slack.partner-channels`, a list of channel IDs (see *Settings changed while DiVoid runs*). The bot must be a member of the channel, direct and group messages cannot be opened, and removing the ID or the bot closes it at once. The list opens nothing while it is not set or when the receiving user holds administrator permission through the account or an API key. Nodes of type `slack-partner-channels`, which earlier versions read, are ignored.
 
 The recipient also learns, as messages which cannot be answered, that a direct message was edited or deleted, that somebody added or removed a reaction on a message of the app, or that the app joined a channel; who is heard is the same as for messages, except that the app joining a channel is always reported, with ids only. Subscribe to the bot events `reaction_added`, `reaction_removed` and `member_joined_channel` and give the bot token the scope `reactions:read`; edits and deletions arrive with `message.im`.
 
@@ -281,4 +312,4 @@ For buttons and form fields, a reply or a send without a message to answer takes
 
 Files go both ways. A file is first staged with `PUT /api/messages/{messageId}/replies/{replyId}/file` or `PUT /api/slack/messages/{sendId}/file` (multipart `metadata` and `file`, at most 62586880 bytes), which hands the bytes to Slack without showing them and keeps none in DiVoid. The reply or send with the same UUID, `format` `file`, that `file` descriptor and an optional description as `body` then makes it visible; it takes no mentions, and its receipt carries no `outboundActivityId`. A staged file can be staged again only before its send or after a failed one. The recipient fetches a received file with `GET /api/messages/{messageId}/slack/attachments/{index}/content`, where `index` counts the attachments of the activity; only files kept by Slack are fetched, from `files.slack.com` alone (MCP: `format` `file` with `file_path`, and `divoid_slack_download_attachment`).
 
-Who may send freely is a list in DiVoid: create a text node of type `slack-allowed-senders` which neither everyone nor the organization can write, with one DiVoid user ID per line and nothing else on that line. As for the partner channels, the node counts only while its owner is an enabled user whose account holds administrator permission, and the list allows nobody when no node counts, when more than one does, or when it is not text or larger than 8 KiB. Edits apply to the next request. An enabled user on the list can also write without a message to answer: `POST /api/slack/messages` with a `sendId` of their own choosing, a `target` of exactly one `conversationId` or `userId`, the markdown `body` and `mentions`, under the same text and delivery rules; `GET /api/slack/messages/{sendId}` reads the sender's own receipt. `GET /api/slack/targets` lists the conversations the app is in and `GET /api/slack/people` the active people of the workspace, both read live from Slack with `count` and the `continue` value of the previous page, without a total (MCP: `divoid_slack_send`, `divoid_get_slack_send`, `divoid_slack_targets`, `divoid_slack_people`).
+Who may send freely is the setting `slack.allowed-senders`, a list of DiVoid user IDs (see *Settings changed while DiVoid runs*). While it is not set or empty, nobody may. A change applies to the next request. Nodes of type `slack-allowed-senders`, which earlier versions read, are ignored. An enabled user on the list can also write without a message to answer: `POST /api/slack/messages` with a `sendId` of their own choosing, a `target` of exactly one `conversationId` or `userId`, the markdown `body` and `mentions`, under the same text and delivery rules; `GET /api/slack/messages/{sendId}` reads the sender's own receipt. `GET /api/slack/targets` lists the conversations the app is in and `GET /api/slack/people` the active people of the workspace, both read live from Slack with `count` and the `continue` value of the previous page, without a total (MCP: `divoid_slack_send`, `divoid_get_slack_send`, `divoid_slack_targets`, `divoid_slack_people`).

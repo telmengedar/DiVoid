@@ -417,6 +417,21 @@ public class ApiKeyServiceTests
         Assert.That(result, Is.False);
     }
 
+    [Test, Parallelizable]
+    public async Task AnyAdminKeyExists_OnlyEndedAdminKey_ReturnsFalse()
+    {
+        using DatabaseFixture fixture = new();
+        ApiKeyService svc = MakeService(fixture);
+        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["admin"], ExpiresAt = DateTime.UtcNow.AddHours(1) });
+        Assert.That(await svc.AnyAdminKeyExists(), Is.True);
+        DateTime? past = DateTime.UtcNow.AddSeconds(-1);
+        long id = created.Id!.Value;
+        Assert.That(await fixture.EntityManager.Update<ApiKey>().Set(k => k.ExpiresAt == past).Where(k => k.Id == id).ExecuteAsync(), Is.EqualTo(1));
+
+        bool result = await svc.AnyAdminKeyExists();
+        Assert.That(result, Is.False);
+    }
+
     // -----------------------------------------------------------------------
     // ListApiKeys
     // -----------------------------------------------------------------------

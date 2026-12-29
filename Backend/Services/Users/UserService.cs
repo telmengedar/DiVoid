@@ -58,19 +58,11 @@ public class UserService : IUserService {
         User user = await database.Load<User>(u => u.Permissions).Where(u => u.Id == userId).ExecuteEntityAsync(transaction);
         if (GrantsAdmin(user?.Permissions))
             return true;
-        await foreach (ApiKey key in database.Load<ApiKey>(k => k.Permissions).Where(k => k.UserId == userId && k.Enabled).ExecuteEntitiesAsync(transaction))
+        DateTime now = DateTime.UtcNow;
+        await foreach (ApiKey key in database.Load<ApiKey>(k => k.Permissions).Where(k => k.UserId == userId && k.Enabled && (k.ExpiresAt == null || k.ExpiresAt > now)).ExecuteEntitiesAsync(transaction))
             if (GrantsAdmin(key.Permissions))
                 return true;
         return false;
-    }
-
-    /// <inheritdoc />
-    public async Task<long[]> ListAdminAccounts(Transaction transaction = null) {
-        List<long> administrators = new();
-        await foreach (User user in database.Load<User>(u => u.Id, u => u.Permissions).Where(u => u.Enabled).ExecuteEntitiesAsync(transaction))
-            if (GrantsAdmin(user.Permissions))
-                administrators.Add(user.Id);
-        return administrators.ToArray();
     }
 
     internal static bool GrantsAdmin(string permissions) =>

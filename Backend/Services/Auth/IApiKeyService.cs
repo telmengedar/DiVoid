@@ -114,6 +114,6 @@ public interface IApiKeyService {
     /// <summary>
     /// determines whether any admin api key exists
     /// </summary>
-    /// <returns>true if at least one enabled admin api key exists</returns>
+    /// <returns>true if at least one enabled admin api key exists which has not ended</returns>
     Task<bool> AnyAdminKeyExists();
 }

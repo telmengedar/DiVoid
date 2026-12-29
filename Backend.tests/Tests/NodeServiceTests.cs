@@ -1016,15 +1016,6 @@ public class NodeServiceTests
         Assert.That(result.Status, Is.EqualTo("in-progress"));
     }
 
-    // TODO: Patch_AddStatus_IsNotMeaningfulForString — the patch infrastructure does not
-    // validate ops against property type, so "add" on a string field currently behaves
-    // as a replace rather than throwing. Fixing this is out of scope (affects all string
-    // fields); track as a separate concern per task 26.
-
-    // TODO: Patch_RemoveStatus_IsNotMeaningfulForString — same infrastructure gap as above.
-
-    // TODO: Patch_FlagStatus_IsNotMeaningfulForString — same.
-
     // -----------------------------------------------------------------------
     // ListPaged — status filter
     // -----------------------------------------------------------------------
