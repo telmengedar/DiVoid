@@ -64,7 +64,7 @@ public class NodePathValueHttpTests {
         string body = await response.Content.ReadAsStringAsync();
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
-        List<long> ids = Json.Read<Page<NodeDetails>>(body).Result.Select(n => n.Id).ToList();
+        List<long> ids = Json.Read<Page<NodeDetails>>(body).Result.Select(n => n.Id!.Value).ToList();
         Assert.That(ids, Is.EqualTo(new[] { node.Id }));
     }
 }

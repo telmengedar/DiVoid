@@ -92,7 +92,7 @@ public class NodePathQueryHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = type, Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     Task SetStatusAsync(long id, string status)
@@ -112,7 +112,7 @@ public class NodePathQueryHttpTests
         resp.EnsureSuccessStatusCode();
         string json = await resp.Content.ReadAsStringAsync();
         Page<NodeDetails> page = Json.Read<Page<NodeDetails>>(json);
-        List<long> ids = page.Result?.Select(n => n.Id).ToList() ?? [];
+        List<long> ids = page.Result?.Select(n => n.Id!.Value).ToList() ?? [];
         long? total = page.Total >= 0 ? page.Total : null;
         return (ids, total);
     }
@@ -307,7 +307,7 @@ public class NodePathQueryHttpTests
             => (await client.Post<NodeDetails, NodeDetails>(
                 Rest.Path(TestSetup.BaseUrl, "api", "nodes"),
                 new NodeDetails { Type = type, Name = name },
-                new HttpOptions())).Id;
+                new HttpOptions())).Id!.Value;
 
         Task ConnectAsync(long source, long target)
             => client.Post<long>(Rest.Path(TestSetup.BaseUrl, "api", "nodes", source, "links"), target);
@@ -680,7 +680,7 @@ public class PathQueryComposesFiltersTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = type, Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     Task SetStatusAsync(long id, string status)
@@ -700,7 +700,7 @@ public class PathQueryComposesFiltersTests
         resp.EnsureSuccessStatusCode();
         string json = await resp.Content.ReadAsStringAsync();
         Page<NodeDetails> page = Json.Read<Page<NodeDetails>>(json);
-        List<long> ids = page.Result?.Select(n => n.Id).ToList() ?? [];
+        List<long> ids = page.Result?.Select(n => n.Id!.Value).ToList() ?? [];
         long? total = page.Total >= 0 ? page.Total : null;
         return (ids, total);
     }

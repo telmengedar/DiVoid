@@ -34,7 +34,7 @@ public class PathQueryPostgresManualTests
         using MemoryStream stream = new();
         await writer.Write(stream);
         string json = Encoding.UTF8.GetString(stream.ToArray());
-        return Json.Read<Page<NodeDetails>>(json).Result.Select(n => n.Id).ToList();
+        return Json.Read<Page<NodeDetails>>(json).Result.Select(n => n.Id!.Value).ToList();
     }
 
     [Test]
@@ -51,7 +51,7 @@ public class PathQueryPostgresManualTests
         long[] chain = new long[12];
         for (int i = 0; i < chain.Length; i++)
         {
-            chain[i] = (await service.CreateNode(new NodeDetails { Type = "task", Name = $"Chain{i}", Access = NodeAccess.Read }, callerId: 1)).Id;
+            chain[i] = (await service.CreateNode(new NodeDetails { Type = "task", Name = $"Chain{i}", Access = NodeAccess.Read }, callerId: 1)).Id!.Value;
             if (i > 0)
                 await service.LinkNodes(chain[i - 1], chain[i], callerId: 1, isAdmin: true);
         }

@@ -49,7 +49,7 @@ public class NodeContentHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = type, Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     Task<HttpResponseMessage> GetContentAsync(long nodeId)

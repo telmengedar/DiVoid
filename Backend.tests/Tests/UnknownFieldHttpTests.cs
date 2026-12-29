@@ -75,7 +75,7 @@ public class UnknownFieldHttpTests {
     static string Node(long id) => Rest.Path(TestSetup.BaseUrl, "api", "nodes", id.ToString());
 
     static async Task<long> CreateNode(WebApplicationFactory<Program> factory, ApiKeyDetails key, string body = "{\"type\":\"task\",\"name\":\"subject\"}") =>
-        Json.Read<NodeDetails>(await Accepted(factory, key, HttpMethod.Post, Nodes(), body)).Id;
+        Json.Read<NodeDetails>(await Accepted(factory, key, HttpMethod.Post, Nodes(), body)).Id!.Value;
 
     static async Task<long> CountNamed(WebApplicationFactory<Program> factory, ApiKeyDetails key, string name) {
         string wire = await Accepted(factory, key, HttpMethod.Get, Rest.PathQuery(new QueryParameters("name", name), TestSetup.BaseUrl, "api", "nodes"));

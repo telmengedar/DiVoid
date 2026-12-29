@@ -56,7 +56,7 @@ public class UnstorableTextPostgresTests {
 
     static async Task<long> CreateNode(IHttpService http) {
         using HttpResponseMessage response = await Send(http, HttpMethod.Post, Rest.Path(TestSetup.BaseUrl, "api", "nodes"), JsonBody("{\"type\":\"task\",\"name\":\"seed\"}"));
-        return Json.Read<NodeDetails>(await response.Content.ReadAsStringAsync()).Id;
+        return Json.Read<NodeDetails>(await response.Content.ReadAsStringAsync()).Id!.Value;
     }
 
     static async Task AssertRefused(HttpResponseMessage response, string expected) {
@@ -122,7 +122,7 @@ public class UnstorableTextPostgresTests {
 
         using HttpResponseMessage created = await Send(http, HttpMethod.Post, Rest.Path(TestSetup.BaseUrl, "api", "nodes"), JsonBody(Json.WriteString(node)));
         Assert.That(created.StatusCode, Is.EqualTo(HttpStatusCode.OK), await created.Content.ReadAsStringAsync());
-        long id = Json.Read<NodeDetails>(await created.Content.ReadAsStringAsync()).Id;
+        long id = Json.Read<NodeDetails>(await created.Content.ReadAsStringAsync()).Id!.Value;
         if (content != null) {
             using HttpResponseMessage uploaded = await Send(http, HttpMethod.Post, Rest.Path(TestSetup.BaseUrl, "api", "nodes", id, "content"), Body(Encoding.UTF8.GetBytes(content), "text/plain"));
             Assert.That(uploaded.StatusCode, Is.EqualTo(HttpStatusCode.OK), await uploaded.Content.ReadAsStringAsync());

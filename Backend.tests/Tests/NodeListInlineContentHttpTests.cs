@@ -53,7 +53,7 @@ public class NodeListInlineContentHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = type, Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     async Task UploadBytesAsync(long nodeId, string contentType, byte[] bytes)

@@ -33,7 +33,7 @@ public class CliBackfillModuleProducerPostgresManualTests {
     static async Task<long> SeedNode(EmbeddingPostgresDatabase database) {
         await database.Start();
         NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
-        return (await service.CreateNode(new NodeDetails { Type = "documentation", Name = "backfilled node" }, callerId: 0)).Id;
+        return (await service.CreateNode(new NodeDetails { Type = "documentation", Name = "backfilled node" }, callerId: 0)).Id!.Value;
     }
 
     [Test]

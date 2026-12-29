@@ -38,15 +38,15 @@ public class EmbeddingWindowsPostgresManualTests
         byte[] body = "short body"u8.ToArray();
 
         NodeDetails node = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "short node" }, callerId: 0);
-        bool afterCreate = EqualsProducerEmbedding(database, node.Id, "short node");
-        await service.UploadContent(node.Id, "text/markdown", new MemoryStream(body), callerId: 0, isAdmin: true);
-        bool afterUpload = EqualsProducerEmbedding(database, node.Id, EmbeddingInputComposer.Compose("short node", body, "text/markdown"));
-        await service.PatchContent(node.Id, [new ContentEdit { Unit = ContentEditUnit.Char, Start = 0, Length = 5, Value = "tiny" }], callerId: 0, isAdmin: true, CancellationToken.None);
-        bool afterContentPatch = EqualsProducerEmbedding(database, node.Id, "short node\n\ntiny body");
-        await service.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/name", Value = "renamed node" }], callerId: 0, isAdmin: true, CancellationToken.None);
-        bool afterNamePatch = EqualsProducerEmbedding(database, node.Id, "renamed node\n\ntiny body");
+        bool afterCreate = EqualsProducerEmbedding(database, node.Id!.Value, "short node");
+        await service.UploadContent(node.Id!.Value, "text/markdown", new MemoryStream(body), callerId: 0, isAdmin: true);
+        bool afterUpload = EqualsProducerEmbedding(database, node.Id!.Value, EmbeddingInputComposer.Compose("short node", body, "text/markdown"));
+        await service.PatchContent(node.Id!.Value, [new ContentEdit { Unit = ContentEditUnit.Char, Start = 0, Length = 5, Value = "tiny" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        bool afterContentPatch = EqualsProducerEmbedding(database, node.Id!.Value, "short node\n\ntiny body");
+        await service.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/name", Value = "renamed node" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        bool afterNamePatch = EqualsProducerEmbedding(database, node.Id!.Value, "renamed node\n\ntiny body");
         await backfill.RunAsync();
-        bool afterBackfill = EqualsProducerEmbedding(database, node.Id, "renamed node\n\ntiny body");
+        bool afterBackfill = EqualsProducerEmbedding(database, node.Id!.Value, "renamed node\n\ntiny body");
 
         Assert.Multiple(() => {
             Assert.That(afterCreate, Is.True, "create");
@@ -70,7 +70,7 @@ public class EmbeddingWindowsPostgresManualTests
         string[] windows = EmbeddingInputComposer.ComposeWindows("long node", body, "text/markdown");
 
         NodeDetails node = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "long node" }, callerId: 0);
-        await service.UploadContent(node.Id, "text/markdown", new MemoryStream(body), callerId: 0, isAdmin: true);
+        await service.UploadContent(node.Id!.Value, "text/markdown", new MemoryStream(body), callerId: 0, isAdmin: true);
 
         double norm = database.Scalar<double>("SELECT vector_norm(embedding) FROM node WHERE id = @id", ("id", node.Id));
         double cosine = database.Scalar<double>("SELECT 1 - (n.embedding <=> (SELECT avg(l2_normalize(subvector(embedding(@model, w)::vector, 1, 768))) FROM unnest(@windows) w)) FROM node n WHERE n.id = @id",

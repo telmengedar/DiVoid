@@ -31,10 +31,10 @@ public class OrganizationReferenceConcurrencyTests {
         UserService heldUsers = new(heldDatabase, new UnitOfWorkRunner(heldDatabase, environment.Graph.Hub, []));
         NodeService heldNodes = new(heldDatabase, new EmbeddingCapability(false), new UnitOfWorkRunner(heldDatabase, environment.Graph.Hub, []));
         Func<Task> heldAssign = nodeAssignment
-            ? () => heldNodes.Patch(node.Id, [Patch("/organizationId", organization)], user, true, default)
+            ? () => heldNodes.Patch(node.Id!.Value, [Patch("/organizationId", organization)], user, true, default)
             : () => heldUsers.UpdateUser(user, Patch("/organizationId", organization));
         Func<Task> ordinaryAssign = nodeAssignment
-            ? () => environment.Graph.Nodes.Patch(node.Id, [Patch("/organizationId", organization)], user, true, default)
+            ? () => environment.Graph.Nodes.Patch(node.Id!.Value, [Patch("/organizationId", organization)], user, true, default)
             : () => environment.Assign(user, organization);
         Task<Exception?> first = Capture(deleteFirst ? () => heldOrganizations.Delete(organization) : heldAssign);
         await barrier.Locked.WaitAsync(TimeSpan.FromSeconds(5));

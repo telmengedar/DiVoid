@@ -55,7 +55,7 @@ public class OnboardingHttpTests {
             JsonBody(new NodeDetails { Type = "documentation", Name = name, Access = access }));
         string body = await created.Content.ReadAsStringAsync();
         Assert.That(created.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
-        long nodeId = Json.Read<NodeDetails>(body).Id;
+        long nodeId = Json.Read<NodeDetails>(body).Id!.Value;
         if (text != null)
             await WriteContent(fixture, token, nodeId, text, contentType);
         return nodeId;

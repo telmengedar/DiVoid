@@ -47,7 +47,7 @@ public class NodeLinkPatchHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = type, Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     Task<HttpResponseMessage> LinkAsync(long sourceId, long targetId, string query = "")

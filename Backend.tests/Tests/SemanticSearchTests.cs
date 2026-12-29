@@ -90,7 +90,7 @@ public class SemanticSearchTests
         Pooshit.AspNetCore.Services.Formatters.DataStream.AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> items = await CollectPage(writer);
 
-        long[] ids = items.Select(n => n.Id).ToArray();
+        long[] ids = items.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(n1.Id));
             Assert.That(ids, Does.Contain(n2.Id));

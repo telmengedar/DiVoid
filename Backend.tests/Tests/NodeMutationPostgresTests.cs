@@ -46,12 +46,12 @@ public class NodeMutationPostgresTests {
 
         await Task.WhenAll(nodes.Select((node, index) => Task.Run(async () => {
             using MemoryStream content = new(bodies[index]);
-            await service.UploadContent(node.Id, "text/plain", content, 0, true);
+            await service.UploadContent(node.Id!.Value, "text/plain", content, 0, true);
         })));
 
         Assert.That(producer.Calls, Is.GreaterThanOrEqualTo(3));
         for (int index = 0; index < nodes.Count; index++) {
-            (string contentType, Stream content) = await service.GetNodeData(nodes[index].Id, 0, true);
+            (string contentType, Stream content) = await service.GetNodeData(nodes[index].Id!.Value, 0, true);
             using (content) {
                 using MemoryStream actual = new();
                 await content.CopyToAsync(actual);
@@ -82,7 +82,7 @@ public class NodeMutationPostgresTests {
     public async Task UploadContent_DatabaseFailure_RetriesOnlySerializationAbort(string sqlState, int failures, long expectedAttempts, bool succeeds, bool atCommit) {
         using EmbeddingPostgresDatabase database = await CreateDatabase();
         NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
-        long nodeId = (await service.CreateNode(new NodeDetails { Name = "failure guard" }, 0)).Id;
+        long nodeId = (await service.CreateNode(new NodeDetails { Name = "failure guard" }, 0)).Id!.Value;
         using MemoryStream initial = new("original"u8.ToArray());
         await service.UploadContent(nodeId, "text/plain", initial, 0, true);
         await database.Entities.DBClient.NonQueryAsync("CREATE SEQUENCE mutation_attempts");
@@ -123,7 +123,7 @@ public class NodeMutationPostgresTests {
         INodeService service = host.Services.GetRequiredService<INodeService>();
         long userId = await database.Entities.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.CreatedAt)
             .Values("subscriber", true, DateTime.UtcNow).ReturnID().ExecuteAsync();
-        long nodeId = (await service.CreateNode(new NodeDetails { Name = "shared body" }, userId)).Id;
+        long nodeId = (await service.CreateNode(new NodeDetails { Name = "shared body" }, userId)).Id!.Value;
         using MemoryStream initial = new("seed"u8.ToArray());
         await service.UploadContent(nodeId, "text/plain", initial, userId, false);
         await service.RegisterHook(new NodeHook { NodeId = nodeId, UserId = userId, Tag = "content", Events = NodeHookEvents.Content }, userId, false);
@@ -147,7 +147,7 @@ public class NodeMutationPostgresTests {
         INodeService service = host.Services.GetRequiredService<INodeService>();
         long userId = await database.Entities.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.CreatedAt)
             .Values("subscriber", true, DateTime.UtcNow).ReturnID().ExecuteAsync();
-        long nodeId = (await service.CreateNode(new NodeDetails { Name = "notification guard" }, userId)).Id;
+        long nodeId = (await service.CreateNode(new NodeDetails { Name = "notification guard" }, userId)).Id!.Value;
         foreach (string tag in new[] { "first", "second" })
             await service.RegisterHook(new NodeHook { NodeId = nodeId, UserId = userId, Tag = tag }, userId, false);
         await database.Entities.DBClient.NonQueryAsync("CREATE SEQUENCE notice_attempts");
@@ -173,7 +173,7 @@ public class NodeMutationPostgresTests {
     public async Task UploadContent_CancelledToken_LeavesContentUnchanged() {
         using EmbeddingPostgresDatabase database = await CreateDatabase();
         NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
-        long nodeId = (await service.CreateNode(new NodeDetails { Name = "cancel guard" }, 0)).Id;
+        long nodeId = (await service.CreateNode(new NodeDetails { Name = "cancel guard" }, 0)).Id!.Value;
         using MemoryStream data = new("cancelled"u8.ToArray());
         using CancellationTokenSource cancellation = new();
         cancellation.Cancel();
@@ -191,7 +191,7 @@ public class NodeMutationPostgresTests {
     public async Task UploadContent_CompletedTransactionFailure_ClosesConnectionAndPreservesPrimary(bool committed) {
         using EmbeddingPostgresDatabase database = await CreateDatabase();
         NodeService setup = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
-        long nodeId = (await setup.CreateNode(new NodeDetails { Name = "cleanup guard" }, 0)).Id;
+        long nodeId = (await setup.CreateNode(new NodeDetails { Name = "cleanup guard" }, 0)).Id!.Value;
         Transaction? transaction = null;
         NpgsqlConnection? connection = null;
         Mock<IEntityManager> entities = new();

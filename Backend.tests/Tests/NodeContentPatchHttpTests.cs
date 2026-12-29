@@ -42,7 +42,7 @@ public class NodeContentPatchHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = "task", Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     async Task UploadAsync(long nodeId, string content, string contentType = "text/plain")

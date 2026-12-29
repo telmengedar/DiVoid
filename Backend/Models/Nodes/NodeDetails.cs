@@ -8,9 +8,9 @@ namespace Backend.Models.Nodes;
 public class NodeDetails
 {
     /// <summary>
-    /// id of node
+    /// id of node; null when not requested via <c>?fields=</c>.
     /// </summary>
-    public long Id { get; set; }
+    public long? Id { get; set; }
 
     /// <summary>
     /// id of type
@@ -115,9 +115,9 @@ public class NodeDetails
     public NodeLink[] LinkDetails { get; set; }
 
     /// <summary>
-    /// DiVoid user-id of the node's creator. 0 for rows that pre-date the access layer.
+    /// DiVoid user-id of the node's creator, 0 for rows that pre-date the access layer; null when not requested via <c>?fields=</c>.
     /// </summary>
-    public long OwnerId { get; set; }
+    public long? OwnerId { get; set; }
 
     /// <summary>
     /// access flags controlling what non-owner non-admin callers may do with this node.

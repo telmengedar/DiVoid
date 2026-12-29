@@ -36,11 +36,11 @@ public class ValueProducerPostgresManualTests {
 
         NodeDetails created = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "kubernetes ingress controller" }, callerId: 0);
         NodeDetails uploaded = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "placeholder" }, callerId: 0);
-        await service.UploadContent(uploaded.Id, "text/markdown", new MemoryStream("sourdough starter hydration ratio"u8.ToArray()), callerId: 0, isAdmin: true);
+        await service.UploadContent(uploaded.Id!.Value, "text/markdown", new MemoryStream("sourdough starter hydration ratio"u8.ToArray()), callerId: 0, isAdmin: true);
         NodeDetails renamed = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "draft" }, callerId: 0);
-        await service.Patch(renamed.Id, [new PatchOperation { Op = "replace", Path = "/name", Value = "baroque harpsichord tuning" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        await service.Patch(renamed.Id!.Value, [new PatchOperation { Op = "replace", Path = "/name", Value = "baroque harpsichord tuning" }], callerId: 0, isAdmin: true, CancellationToken.None);
         NodeDetails windowed = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "long note" }, callerId: 0);
-        await service.UploadContent(windowed.Id, "text/markdown", new MemoryStream(longBody), callerId: 0, isAdmin: true);
+        await service.UploadContent(windowed.Id!.Value, "text/markdown", new MemoryStream(longBody), callerId: 0, isAdmin: true);
 
         long[] byName = await NodeSearch.RankedIds(service, new NodeFilter { Query = "kubernetes ingress", Count = 10 });
         long[] byContent = await NodeSearch.RankedIds(service, new NodeFilter { Query = "sourdough hydration", Count = 10 });
@@ -70,7 +70,7 @@ public class ValueProducerPostgresManualTests {
         string name = "stored exactly check";
         NodeDetails short1 = await service.CreateNode(new NodeDetails { Type = "documentation", Name = name }, callerId: 0);
         NodeDetails windowed = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "long" }, callerId: 0);
-        await service.UploadContent(windowed.Id, "text/markdown", new MemoryStream(Encoding.UTF8.GetBytes(Filler("w", 4000))), callerId: 0, isAdmin: true);
+        await service.UploadContent(windowed.Id!.Value, "text/markdown", new MemoryStream(Encoding.UTF8.GetBytes(Filler("w", 4000))), callerId: 0, isAdmin: true);
 
         string stored = database.Scalar<string>($"SELECT embedding::text FROM node WHERE id = {short1.Id}");
         float[] actual = stored.Trim('[', ']').Split(',').Select(component => float.Parse(component, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
