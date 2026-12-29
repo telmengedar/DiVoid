@@ -31,6 +31,10 @@ public class NodePatchValueTypeHttpTests
         yield return new TestCaseData("/access", "").SetName("Patch_EmptyTextAsAccess_Returns400NamingField");
         yield return new TestCaseData("/x", "NaN").SetName("Patch_NotANumberAsX_Returns400NamingField");
         yield return new TestCaseData("/y", "-Infinity").SetName("Patch_InfinityAsY_Returns400NamingField");
+        yield return new TestCaseData("/type", 5).SetName("Patch_NumberAsType_Returns400NamingField");
+        yield return new TestCaseData("/type", true).SetName("Patch_BooleanAsType_Returns400NamingField");
+        yield return new TestCaseData("/type", new Dictionary<string, object> { ["a"] = 1 }).SetName("Patch_ObjectAsType_Returns400NamingField");
+        yield return new TestCaseData("/type", new object[] { "bug" }).SetName("Patch_ArrayAsType_Returns400NamingField");
     }
 
     static async Task<long> CreateNode(IHttpService http)
@@ -77,6 +81,52 @@ public class NodePatchValueTypeHttpTests
             Assert.That(error.Code, Is.EqualTo("badparameter"));
             Assert.That(error.Text, Is.EqualTo($"Invalid value for '{path}'."));
             Assert.That(after, Is.EqualTo(before));
+        });
+    }
+
+    [TestCase("add", "bug", "'/type' takes 'replace' only."), Parallelizable]
+    [TestCase("remove", "bug", "'/type' takes 'replace' only.")]
+    [TestCase("flag", "bug", "'/type' takes 'replace' only.")]
+    [TestCase("unflag", "bug", "'/type' takes 'replace' only.")]
+    [TestCase("copy", "bug", "'/type' takes 'replace' only.")]
+    [TestCase("Replace", "bug", "'/type' takes 'replace' only.")]
+    [TestCase(null, "bug", "'/type' takes 'replace' only.")]
+    [TestCase("replace", 5, "Invalid value for '/type'.")]
+    public async Task Patch_RefusedTypeOperationAfterNameReplace_Returns400AndKeepsNode(string? op, object value, string text)
+    {
+        using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory();
+        IHttpService http = TestSetup.HttpServiceFor(factory);
+        long id = await CreateNode(http);
+        string before = await Read(http, id);
+
+        using HttpResponseMessage response = await http.Patch<PatchOperation[], HttpResponseMessage>(
+            Rest.Path(TestSetup.BaseUrl, "api", "nodes", id.ToString()),
+            [new PatchOperation { Op = "replace", Path = "/name", Value = "renamed" }, new PatchOperation { Op = op, Path = "/type", Value = value }]);
+        ErrorResponse error = Json.Read<ErrorResponse>(await response.Content.ReadAsStringAsync());
+        string after = await Read(http, id);
+
+        Assert.Multiple(() => {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(error.Code, Is.EqualTo("badparameter"));
+            Assert.That(error.Text, Is.EqualTo(text));
+            Assert.That(after, Is.EqualTo(before));
+        });
+    }
+
+    [TestCase(null), Parallelizable]
+    [TestCase("")]
+    public async Task Patch_ReplaceTypeWithNoName_ClearsType(string? value)
+    {
+        using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory();
+        IHttpService http = TestSetup.HttpServiceFor(factory);
+        long id = await CreateNode(http);
+
+        using HttpResponseMessage response = await Patch(http, id, "/type", value);
+        NodeDetails after = Json.Read<NodeDetails>(await Read(http, id))!;
+
+        Assert.Multiple(() => {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(after.Type, Is.Null);
         });
     }
 

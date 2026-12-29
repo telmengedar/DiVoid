@@ -1065,6 +1065,13 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
         PatchOperation typeOp = Array.Find(patches, p => string.Equals(p.Path, "/type", StringComparison.OrdinalIgnoreCase));
         PatchOperation[] remainingPatches = typeOp == null ? patches : patches.Where(p => p != typeOp).ToArray();
+        if (typeOp != null)
+        {
+            if (typeOp.Op != Pooshit.AspNetCore.Services.Patches.Patch.Op_Replace)
+                throw new ArgumentException($"'{typeOp.Path}' takes 'replace' only.");
+            if (typeOp.Value is not (null or string))
+                throw new ArgumentException($"Invalid value for '{typeOp.Path}'.");
+        }
 
         bool embeddingTouched = embeddingCapability.IsEnabled && (TouchesPath(patches, "/name") || TouchesPath(patches, "/skipEmbedding"));
         await units.RunAsync(async work => {
