@@ -40,6 +40,22 @@ The argument is any directory holding a `manifest.json` in the form of `guides/m
 
 ## Setup
 
+### API keys that end by themselves
+
+`POST /api/apikeys` (needs `admin`) takes an optional `expiresAt`, the moment the key ends. From then on the key is refused and nothing has to be done to revoke it. Without `expiresAt`, or with `null`, the key is permanent.
+
+Send the time with `Z` or an offset; a time without either is read as UTC. A moment which is not in the future is refused with a 400 `badparameter` and no key is created. A one-hour admin key, with an existing admin key in `$KEY` (GNU `date`, Linux or Git Bash):
+
+```sh
+curl -sS '<API address>/apikeys' -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d "{\"userId\":<user id>,\"permissions\":[\"admin\"],\"expiresAt\":\"$(date -u -d '+1 hour' +%FT%TZ)\"}"
+```
+
+`plaintextKey` in the answer is the key and is shown only there; `expiresAt` is its end in UTC. `GET <API address>/users/me` answers your own user id.
+
+An ended key stays in the list with `enabled` still `true`. As long as the row of an ended `admin` key exists, its user can not be enrolled again and no key of that user can be exchanged; delete the row with `DELETE /api/apikeys/{id}` first.
+
+An expiry limits forgetting, not misuse: while it is valid, an `admin` key can change its own expiry or create further keys.
+
 ### Requirements
 
 - .NET 9 SDK to build, or the Docker image from the `Dockerfile`.
