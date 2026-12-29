@@ -57,6 +57,8 @@ public sealed class EmbeddingPostgresDatabase : IDisposable
     /// <summary>
     /// sets the time zone of the created database and returns an entity manager built the way the service builds it
     /// </summary>
+    /// <param name="timeZone">zone the database is set to</param>
+    /// <returns>entity manager connected to the database</returns>
     public IEntityManager ServiceEntities(string timeZone)
     {
         Execute(ConnectionString, $"ALTER DATABASE {name} SET timezone TO '{timeZone}'");
