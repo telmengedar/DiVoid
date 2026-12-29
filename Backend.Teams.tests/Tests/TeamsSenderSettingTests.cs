@@ -18,14 +18,12 @@ using Pooshit.Ocelot.Tokens;
 
 namespace Backend.tests.Tests;
 
-/// <summary>Who may send freely to Teams by the setting and, while it is not set, by the configured senders.</summary>
+/// <summary>Who may send freely to Teams by the sender setting.</summary>
 [TestFixture, Parallelizable]
 public class TeamsSenderSettingTests {
     const long Nobody = 999999;
 
     static readonly byte[] FileBytes = Encoding.UTF8.GetBytes("%PDF sender list");
-
-    static Dictionary<string, string?> Configured(long userId) => new() { ["Teams:AllowedSenderIds:0"] = userId.ToString() };
 
     static MessageFileDescriptor Descriptor() => new() {
         Name = "report.pdf", ContentType = "application/pdf", Size = FileBytes.Length,
@@ -79,7 +77,7 @@ public class TeamsSenderSettingTests {
         await Status(await Receipt(fixture, Guid.NewGuid(), userId), allowed ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden,
             allowed ? "send-not-found" : "send-forbidden");
 
-    /// <summary>Each state of the setting decides for a listed user and for the built-in user 2.</summary>
+    /// <summary>Each state of the setting decides for a listed user and for user 2, listed or not.</summary>
     /// <param name="scenario">The setting as it stands.</param>
     /// <param name="listedMay">Whether the user the setting is about may send.</param>
     /// <param name="userTwoMay">Whether user 2 may send.</param>
@@ -87,8 +85,8 @@ public class TeamsSenderSettingTests {
     [TestCase("without-user-two", true, false)]
     [TestCase("with-user-two", true, true)]
     [TestCase("empty", false, false)]
-    [TestCase("not-set", false, true)]
-    [TestCase("former-node-only", false, true), Parallelizable]
+    [TestCase("not-set", false, false)]
+    [TestCase("former-node-only", false, false), Parallelizable]
     public async Task AuthorizeSendAsync_SettingState_DecidesWhoMaySend(string scenario, bool listedMay, bool userTwoMay) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
@@ -109,12 +107,12 @@ public class TeamsSenderSettingTests {
         await MaySend(fixture, database.BridgeId, userTwoMay);
     }
 
-    /// <summary>A sender setting stored over the settings endpoint decides, and deleting it brings the configured senders back.</summary>
+    /// <summary>A sender setting stored over the settings endpoint gives the right, and deleting it takes the right away.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task AuthorizeSendAsync_SendersSetOverTheEndpoint_ReplacesConfiguredSendersWhileSet() {
+    public async Task AuthorizeSendAsync_SendersSetOverTheEndpoint_AllowsOnlyWhileSet() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = new(database, Configured(database.RecipientId));
+        using TeamsRoutingFixture fixture = new(database);
         string address = Rest.Path("api/settings", TeamsRoutingDatabase.SenderSetting);
         string administrator = fixture.UserToken(database.OtherId);
 
@@ -123,16 +121,15 @@ public class TeamsSenderSettingTests {
         await MaySend(fixture, database.OtherId, true);
         await MaySend(fixture, database.RecipientId, false);
         await Status(await fixture.Host.Send(HttpMethod.Delete, address, administrator), HttpStatusCode.OK);
-        await MaySend(fixture, database.RecipientId, true);
         await MaySend(fixture, database.OtherId, false);
     }
 
-    /// <summary>A stored value which can not be read is an error and never falls back to the configured senders.</summary>
+    /// <summary>A stored value which can not be read is an error and not a refusal.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task MaySendAsync_StoredSendersUnreadable_Returns500() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = new(database, Configured(database.RecipientId));
+        using TeamsRoutingFixture fixture = new(database);
         await database.Entities.ReplaceMetadata(TeamsRoutingDatabase.SenderSetting, "garbage");
 
         await Status(await Receipt(fixture, Guid.NewGuid()), HttpStatusCode.InternalServerError);
@@ -171,17 +168,25 @@ public class TeamsSenderSettingTests {
         Assert.That(capture.Entries.Count(entry => entry.Level == LogLevel.Error && entry.Fields.ContainsKey("Operation")), Is.EqualTo(1));
     }
 
-    /// <summary>A configured sender loses the right as soon as the setting is set without the user.</summary>
+    /// <summary>A leftover sender entry of any form neither stops the start nor gives anybody the right.</summary>
+    /// <param name="key">The former configuration key.</param>
+    /// <param name="value">The leftover value.</param>
     /// <returns>The asynchronous check.</returns>
-    [Test, Parallelizable]
-    public async Task MaySendAsync_ConfiguredSender_CountsOnlyWhileNotSet() {
+    [TestCase("Teams:AllowedSenderIds:0", "1")]
+    [TestCase("Teams:AllowedSenderIds:0", "2")]
+    [TestCase("Teams:AllowedSenderIds:0", "0")]
+    [TestCase("Teams:AllowedSenderIds:0", "nobody")]
+    [TestCase("Teams:AllowedSenderIds", "1"), Parallelizable]
+    public async Task AuthorizeSendAsync_FormerEnvironmentValues_AreIgnored(string key, string value) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = new(database, Configured(database.RecipientId));
-        await MaySend(fixture, database.RecipientId, true);
-
-        await database.SetSendersAsync(Nobody);
+        using TeamsRoutingFixture fixture = new(database, new() { [key] = value });
+        Assert.That(database.RecipientId, Is.EqualTo(1));
+        Assert.That(database.BridgeId, Is.EqualTo(2));
+        await database.Entities.Update<User>().Set(user => user.Enabled == true, user => user.Permissions == "[\"read\",\"write\"]")
+            .Where(user => user.Id == database.BridgeId).ExecuteAsync();
 
         await MaySend(fixture, database.RecipientId, false);
+        await MaySend(fixture, database.BridgeId, false);
     }
 
     /// <summary>A user added to or removed from the setting counts from the next send, receipt and file staging on.</summary>
@@ -314,27 +319,6 @@ public class TeamsSenderSettingTests {
         string body = await response.Content.ReadAsStringAsync();
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
         return Json.Read<TeamsApprovalView>(body);
-    }
-
-    /// <summary>A send the configured senders allow is logged and one the setting allows is not.</summary>
-    /// <returns>The asynchronous check.</returns>
-    [Test, Parallelizable]
-    public async Task MaySendAsync_FallbackDecides_IsLogged() {
-        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using LogCapture capture = new();
-        using TeamsRoutingFixture fixture = new(database, Configured(database.RecipientId),
-            services => services.AddLogging(logging => logging.AddProvider(capture)));
-        string expected = $"event=teams.senders.fallback userId={database.RecipientId}";
-
-        await MaySend(fixture, database.OtherId, false);
-        Assert.That(capture.Messages.Count(message => message.StartsWith("event=teams.senders.", StringComparison.Ordinal)), Is.Zero);
-        await MaySend(fixture, database.RecipientId, true);
-        Assert.That(capture.Messages.Count(message => message == expected), Is.EqualTo(1));
-        Assert.That(capture.Entries.Count(entry => entry.Level == LogLevel.Warning && entry.Fields.ContainsKey("UserId")), Is.EqualTo(1));
-
-        await database.SetSendersAsync(database.RecipientId);
-        await MaySend(fixture, database.RecipientId, true);
-        Assert.That(capture.Messages.Count(message => message == expected), Is.EqualTo(1));
     }
 
     /// <summary>A user who may not send still lists their own targets and people.</summary>

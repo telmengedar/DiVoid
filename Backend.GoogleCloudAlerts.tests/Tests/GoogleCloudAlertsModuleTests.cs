@@ -29,8 +29,6 @@ public sealed class GoogleCloudAlertsModuleTests {
     public async Task MapEndpoints_Authentication_DecidesWhetherTheAlertAddressExists(bool authEnabled, bool mapped) {
         Dictionary<string, string?> settings = AlertFixture.Configuration(TestRunDirectory.DatabasePath("alerts-route-" + Guid.NewGuid().ToString("N")));
         settings["Auth:Enabled"] = authEnabled ? "true" : "false";
-        settings["GoogleCloudAlerts:RecipientId"] = "1";
-        settings["GoogleCloudAlerts:Tag"] = AlertFixture.Tag;
         using IHost host = TestSetup.CreateTestHost([new GoogleCloudAlertsModule()], _ => { }, settings);
         await host.StartAsync();
 

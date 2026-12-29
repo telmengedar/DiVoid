@@ -19,13 +19,6 @@ public interface ISettingStore {
     Task<T> Read<T>(Setting<T> setting, Transaction transaction = null) where T : class;
 
     /// <summary>
-    /// whether a value is stored, readable or not
-    /// </summary>
-    /// <param name="name">name of the setting</param>
-    /// <returns>true when a value is stored</returns>
-    Task<bool> IsSet(string name);
-
-    /// <summary>
     /// lists every declared setting with its value
     /// </summary>
     /// <returns>settings ordered by name</returns>

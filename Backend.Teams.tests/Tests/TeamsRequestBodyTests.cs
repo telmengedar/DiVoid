@@ -11,8 +11,10 @@ namespace Backend.tests.Tests;
 /// <summary>Qualifies how the Teams message endpoints answer request bodies of the wrong shape.</summary>
 [TestFixture, Parallelizable]
 public class TeamsRequestBodyTests {
-    static TeamsRoutingFixture Fixture(TeamsRoutingDatabase database) => new(database,
-        new() { ["Teams:AllowedSenderIds:0"] = database.RecipientId.ToString() });
+    static async Task<TeamsRoutingFixture> Fixture(TeamsRoutingDatabase database) {
+        await database.SetSendersAsync(database.RecipientId);
+        return new(database);
+    }
 
     static Task<HttpResponseMessage> Post(TeamsRoutingFixture fixture, string path, byte[] body, string? token) {
         ByteArrayContent content = new(body);
@@ -48,7 +50,7 @@ public class TeamsRequestBodyTests {
     [TestCase(""), TestCase("null"), Parallelizable]
     public async Task Reply_BodyWithoutPayload_ReturnsBadRequest(string body) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         long id = await Receive(fixture);
 
         HttpResponseMessage response = await Post(fixture, Rest.Path("api/messages", id, "reply"), Encoding.UTF8.GetBytes(body),
@@ -64,7 +66,7 @@ public class TeamsRequestBodyTests {
     [TestCase("{"), TestCase("[]"), TestCase("\"file\""), Parallelizable]
     public async Task Reply_UnreadableBody_ReturnsBadRequest(string body) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         long id = await Receive(fixture);
 
         HttpResponseMessage response = await Post(fixture, Rest.Path("api/messages", id, "reply"), Encoding.UTF8.GetBytes(body),
@@ -79,7 +81,7 @@ public class TeamsRequestBodyTests {
     [Test, Parallelizable]
     public async Task Reply_NullBodyFromNonRecipient_ReturnsBadRequest() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         long id = await Receive(fixture);
 
         HttpResponseMessage response = await Post(fixture, Rest.Path("api/messages", id, "reply"), "null"u8.ToArray(),
@@ -93,7 +95,7 @@ public class TeamsRequestBodyTests {
     [Test, Parallelizable]
     public async Task ReadRequestBodyAsync_UnknownNestedFieldInReply_RefusesWithItsPath() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         long id = await Receive(fixture);
 
         HttpResponseMessage response = await Post(fixture, Rest.Path("api/messages", id, "reply"),
@@ -115,7 +117,7 @@ public class TeamsRequestBodyTests {
      TestCase("{\"file\":{\"size\":99999999999999999999}}"), Parallelizable]
     public async Task DispatchAsync_UnreadableSendBody_ReturnsInvalidBody(string body) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
 
         HttpResponseMessage response = await Send(fixture, Encoding.UTF8.GetBytes(body));
 
@@ -128,7 +130,7 @@ public class TeamsRequestBodyTests {
     [Test, Parallelizable]
     public async Task DispatchAsync_SendBodyNotUtf8_ReturnsInvalidBody() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Receive(fixture);
         TeamsSendRequest request = new() {
             SendId = Guid.NewGuid().ToString("D"), Target = new() { ConversationId = "opaque;old-thread" }, Format = "markdown", Text = "#"
@@ -147,7 +149,7 @@ public class TeamsRequestBodyTests {
     [Test, Parallelizable]
     public async Task DispatchAsync_SendBodyAboveLimit_ReturnsInvalidBody() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
 
         HttpResponseMessage response = await Send(fixture, Encoding.UTF8.GetBytes("{}" + new string(' ', 256 * 1024)));
 
@@ -159,7 +161,7 @@ public class TeamsRequestBodyTests {
     [Test, Parallelizable]
     public async Task DispatchAsync_FaultAfterBodyRead_ReturnsServerError() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Receive(fixture);
         TeamsSendRequest request = new() {
             SendId = Guid.NewGuid().ToString("D"), Target = new() { ConversationId = "opaque;old-thread" }, Format = "markdown", Text = "x"
@@ -181,7 +183,7 @@ public class TeamsRequestBodyTests {
     [TestCase(false, HttpStatusCode.Unauthorized), TestCase(true, HttpStatusCode.Forbidden), Parallelizable]
     public async Task DispatchAsync_UnreadableBodyWithoutAuthority_ReturnsAuthorityStatus(bool authenticated, HttpStatusCode expected) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
 
         using HttpResponseMessage response = await Post(fixture, Rest.Path("api/teams/messages"), "\"file\""u8.ToArray(),
             authenticated ? fixture.UserToken(database.OtherId) : null);

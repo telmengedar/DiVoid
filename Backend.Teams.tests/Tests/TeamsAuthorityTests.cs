@@ -121,7 +121,8 @@ public sealed class TeamsAuthorityTests {
     [Test, Parallelizable]
     public async Task SendAsync_TargetTenantNoLongerAllowed_RejectsWithoutSending() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        Dictionary<string, string?> allowed = new() { ["Teams:AllowedSenderIds:0"] = database.RecipientId.ToString() };
+        await database.SetSendersAsync(database.RecipientId);
+        Dictionary<string, string?> allowed = new();
         using (TeamsRoutingFixture ingress = new(database, allowed)) {
             Dictionary<string, object?> activity = TeamsWebhookFixture.Activity();
             activity["conversation"] = new Dictionary<string, object> { ["id"] = "conversation-1", ["conversationType"] = "personal" };

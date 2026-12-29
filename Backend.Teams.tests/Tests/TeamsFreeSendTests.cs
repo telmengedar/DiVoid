@@ -25,8 +25,10 @@ namespace Backend.tests.Tests;
 /// <summary>Exercises native proactive send authority, routes, payloads and durable outcomes.</summary>
 [TestFixture, Parallelizable]
 public class TeamsFreeSendTests {
-    static TeamsRoutingFixture Fixture(TeamsRoutingDatabase database) => new(database,
-        new() { ["Teams:AllowedSenderIds:0"] = database.RecipientId.ToString() });
+    static async Task<TeamsRoutingFixture> Fixture(TeamsRoutingDatabase database) {
+        await database.SetSendersAsync(database.RecipientId);
+        return new(database);
+    }
 
     static async Task Seed(TeamsRoutingFixture fixture, string type = "channel") {
         Dictionary<string, object?> activity = TeamsWebhookFixture.Activity();
@@ -72,7 +74,7 @@ public class TeamsFreeSendTests {
     [Test, Parallelizable]
     public async Task TeamsFreeSend_SharedPostKeepsAuthenticationDomainsSeparate() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest request = Request();
         await Sent(await Post(fixture, request));
@@ -93,7 +95,7 @@ public class TeamsFreeSendTests {
     [Test, Parallelizable]
     public async Task DispatchAsync_KeyLookupFails_ReturnsServiceUnavailable() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         ApiKeyDetails key = await fixture.Host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new() { UserId = database.RecipientId, Permissions = ["write"] });
         database.Entities.DBClient.NonQuery("DROP TABLE apikey");
 
@@ -105,7 +107,7 @@ public class TeamsFreeSendTests {
     [Test, Parallelizable]
     public async Task TeamsFreeSend_ChannelTopLevelAndExplicitThreadUseNativeRoutes() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest top = Request();
         TeamsSendReceipt first = await Sent(await Post(fixture, top));
@@ -128,7 +130,7 @@ public class TeamsFreeSendTests {
     [TestCase("unknown"), TestCase("removed"), TestCase("unknown-install"), TestCase("missing-channel"), TestCase("body"), TestCase("mention"), TestCase("uuid"), Parallelizable]
     public async Task TeamsFreeSend_PreflightHasNoNativeCalls(string scenario) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest request = Request();
         HttpStatusCode status = HttpStatusCode.BadRequest;
@@ -202,7 +204,8 @@ public class TeamsFreeSendTests {
     public async Task TeamsFreeSend_IdempotencyConcurrencyAndReceiptOwnership() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         LogCapture capture = new();
-        using TeamsRoutingFixture fixture = new(database, new() { ["Teams:AllowedSenderIds:0"] = database.RecipientId.ToString() },
+        await database.SetSendersAsync(database.RecipientId);
+        using TeamsRoutingFixture fixture = new(database,
             configureServices: services => services.AddLogging(logging => logging.AddProvider(capture)));
         await Seed(fixture);
         TeamsSendRequest request = Request();
@@ -272,7 +275,7 @@ public class TeamsFreeSendTests {
     [TestCase("403"), TestCase("413"), TestCase("500"), TestCase("timeout"), TestCase("missing-id"), Parallelizable]
     public async Task TeamsFreeSend_UpstreamCodesAndAmbiguousReceipt(string scenario) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest request = Request();
         bool responseFailure = int.TryParse(scenario, out int upstream);
@@ -312,7 +315,7 @@ public class TeamsFreeSendTests {
     [TestCase(false), TestCase(true), Parallelizable]
     public async Task TeamsFreeSend_PersonalReuseOrNativeCreateOnce(bool existing) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture, existing ? "personal" : "channel");
         TeamsSendRequest request = Request();
         request.Target = new() { UserId = "sender-1" };
@@ -336,7 +339,7 @@ public class TeamsFreeSendTests {
     [TestCase(false), TestCase(true), Parallelizable]
     public async Task TeamsFreeSend_MarkdownCardAndMentionWire(bool card) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest request = Request(); request.Text = "Hello <at>Toni</at> <at>Toni</at>";
         request.Mentions = [new() { Id = "29:toni", Name = "Toni" }];
@@ -361,7 +364,7 @@ public class TeamsFreeSendTests {
     [Test, Parallelizable]
     public async Task TeamsFreeSend_FinalSerializedSizeIncludesTransportFields() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest initial = Request(); initial.Text = "x";
         await Sent(await Post(fixture, initial));
@@ -379,7 +382,7 @@ public class TeamsFreeSendTests {
     [Test, Parallelizable]
     public async Task TeamsFreeSend_NullBody_ReturnsInvalidBody() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
 
         HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/teams/messages"), fixture.UserToken(database.RecipientId),
             new StringContent("null", Encoding.UTF8, "application/json"));
@@ -387,15 +390,16 @@ public class TeamsFreeSendTests {
         await Error(response, HttpStatusCode.BadRequest, "invalid-body");
     }
 
-    /// <summary>Checks the default user2 allow-list, API key identity and current read/write authority.</summary>
+    /// <summary>Checks that a listed sender with an API key identity needs current read/write authority.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task TeamsFreeSend_DefaultUserTwoAndApiKeyRequireCurrentAuthority() {
+    public async Task SendAsync_ListedSenderWithApiKey_RequiresCurrentAuthority() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         Assert.That(database.BridgeId, Is.EqualTo(2));
         await database.Entities.Update<User>().Set(row => row.Enabled == true, row => row.Permissions == "[\"read\",\"write\"]")
             .Where(row => row.Id == database.BridgeId).ExecuteAsync();
         await database.SetBindingAsync(database.BindingId, database.RecipientId, database.BridgeId, "teams");
+        await database.SetSendersAsync(database.BridgeId);
         using TeamsRoutingFixture fixture = new(database);
         await Seed(fixture);
         ApiKeyDetails key = await fixture.Host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters {
@@ -422,7 +426,7 @@ public class TeamsFreeSendTests {
     [TestCase("card-version"), TestCase("card-type"), TestCase("unused-mention"), TestCase("malformed-mention"), Parallelizable]
     public async Task TeamsFreeSend_InvalidCardAndMentionShapesRejectBeforeNativeCall(string scenario) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest request = Request();
         if (scenario.StartsWith("card", StringComparison.Ordinal)) {
@@ -441,7 +445,7 @@ public class TeamsFreeSendTests {
     [Test, Parallelizable]
     public async Task TeamsFreeSend_CanonicalCardAndSchemaPreserveSingleAudit() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest request = Request(); request.Format = "adaptiveCard"; request.Text = null!;
         request.Card = new() { ["type"] = "AdaptiveCard", ["version"] = "1.6" };
@@ -499,7 +503,7 @@ public class TeamsFreeSendTests {
     static async Task ForcedClaimCollision(bool retryFailed) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         TeamsSendRequest payload = Request();
-        using (TeamsRoutingFixture setup = Fixture(database)) {
+        using (TeamsRoutingFixture setup = await Fixture(database)) {
             await Seed(setup);
             if (retryFailed) {
                 setup.Host.Connector.Status = HttpStatusCode.Forbidden;
@@ -511,8 +515,9 @@ public class TeamsFreeSendTests {
         }
         HttpContextAccessor contexts = new();
         IEntityManager manager = TeamsClaimRendezvous.Wrap(database.Entities, contexts, out TeamsClaimRendezvous gate);
+        await database.SetSendersAsync(database.RecipientId);
         using (gate)
-        using (TeamsRoutingFixture fixture = new(database, new() { ["Teams:AllowedSenderIds:0"] = database.RecipientId.ToString() },
+        using (TeamsRoutingFixture fixture = new(database,
             configureServices: services => {
                 services.RemoveAll<IEntityManager>();
                 services.AddSingleton(manager);
@@ -574,7 +579,7 @@ public class TeamsFreeSendTests {
     [Test, Parallelizable]
     public async Task TeamsFreeSend_SentUuidChangedTarget_ConflictsWithoutNativeCall() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest request = Request();
         TeamsSendReceipt original = await Sent(await Post(fixture, request));
@@ -595,7 +600,7 @@ public class TeamsFreeSendTests {
     [TestCase(true), TestCase(false), Parallelizable]
     public async Task TeamsFreeSend_FailedRetryRequiresQualifiedTarget_NoAdditionalNativeCall(bool removed) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest request = Request();
         fixture.Host.Connector.Status = HttpStatusCode.Forbidden;
@@ -625,7 +630,7 @@ public class TeamsFreeSendTests {
     [Test, Parallelizable]
     public async Task TeamsFreeSend_SameUuidUppercaseReplay_ReusesReceiptWithoutNativeCall() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(database);
+        using TeamsRoutingFixture fixture = await Fixture(database);
         await Seed(fixture);
         TeamsSendRequest request = Request("a0b1c2d3-e4f5-4678-9012-a0b1c2d3e4f5");
         TeamsSendReceipt first = await Sent(await Post(fixture, request));

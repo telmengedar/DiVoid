@@ -12,20 +12,18 @@ using Pooshit.Ocelot.Entities;
 
 namespace Backend.tests.Tests;
 
-/// <summary>Who receives the alerts: the setting at work, and the copy from the configuration at start.</summary>
+/// <summary>Who receives the alerts: the setting at work, and nothing taken from the configuration.</summary>
 [TestFixture, Parallelizable]
 public sealed class GoogleCloudAlertRecipientTests {
     static string Open(string id = "incident-1") => AlertFixture.Body(AlertFixture.Incident(id: id));
 
-    static async Task<string> DatabaseWithOneUserAsync(string? stored = null) {
-        string database = TestRunDirectory.DatabasePath("alerts-copy-" + Guid.NewGuid().ToString("N"));
+    static async Task<string> DatabaseWithOneUserAsync() {
+        string database = TestRunDirectory.DatabasePath("alerts-former-" + Guid.NewGuid().ToString("N"));
         using IHost host = await StartAsync(database, new LogCapture(), null, null);
         IEntityManager entities = host.Services.GetRequiredService<IEntityManager>();
         await entities.Insert<User>()
             .Columns(user => user.Name, user => user.Enabled, user => user.Permissions, user => user.CreatedAt)
             .Values("recipient", true, "[]", DateTime.UtcNow).ExecuteAsync();
-        if (stored != null)
-            await entities.Insert<Metadata>().Columns(row => row.Name, row => row.Value).Values(AlertFixture.SettingName, stored).ExecuteAsync();
         await host.StopAsync();
         return database;
     }
@@ -41,10 +39,6 @@ public sealed class GoogleCloudAlertRecipientTests {
 
     static async Task<string?> StoredAsync(IHost host) => (await host.Services.GetRequiredService<IEntityManager>()
         .Load<Metadata>().Where(row => row.Name == AlertFixture.SettingName).ExecuteEntityAsync())?.Value;
-
-    static LogLevel[] CopyLogs(LogCapture logs) => logs.Entries
-        .Where(entry => entry.Fields.TryGetValue("{OriginalFormat}", out object? format) && format is string text && text.StartsWith("event=alert.google-cloud.recipient."))
-        .Select(entry => entry.Level).ToArray();
 
     [Test, Parallelizable]
     public async Task ReceiveAsync_RecipientChanged_NextAlertUsesIt() {
@@ -92,54 +86,20 @@ public sealed class GoogleCloudAlertRecipientTests {
         Assert.That(fixture.Logged("event=alert.google-cloud.failed").Select(entry => entry.Level), Is.EqualTo(new[] { LogLevel.Error }));
     }
 
-    [Test, Parallelizable]
-    public async Task StartAsync_EnvironmentValuesAndNoSetting_CopiesThem() {
-        string database = await DatabaseWithOneUserAsync();
-        LogCapture logs = new();
-
-        using IHost host = await StartAsync(database, logs, "1", "teams");
-
-        Assert.That(await StoredAsync(host), Is.EqualTo("{\"userId\":1,\"tag\":\"teams\"}"));
-        Assert.That(CopyLogs(logs), Is.EqualTo(new[] { LogLevel.Information }));
-    }
-
-    [TestCase("{\"userId\":1,\"tag\":\"kept\"}"), Parallelizable]
-    [TestCase("garbage")]
-    public async Task StartAsync_SettingExists_EnvironmentIsIgnored(string stored) {
-        string database = await DatabaseWithOneUserAsync(stored);
-        LogCapture logs = new();
-
-        using IHost host = await StartAsync(database, logs, "1", "teams");
-
-        Assert.That(await StoredAsync(host), Is.EqualTo(stored));
-        Assert.That(CopyLogs(logs), Is.Empty);
-    }
-
-    [TestCase("1", null), Parallelizable]
+    [TestCase("1", "teams"), Parallelizable]
+    [TestCase("1", null)]
     [TestCase(null, "teams")]
     [TestCase("selene", "teams")]
     [TestCase("0", "teams")]
     [TestCase("9", "teams")]
-    [TestCase(" 1", "teams")]
     [TestCase("1", "two words")]
-    public async Task StartAsync_IncompleteEnvironmentValues_StartsWithAlertsOff(string? recipient, string? tag) {
+    public async Task StartAsync_FormerEnvironmentValues_AreIgnored(string? recipient, string? tag) {
         string database = await DatabaseWithOneUserAsync();
         LogCapture logs = new();
 
         using IHost host = await StartAsync(database, logs, recipient, tag);
 
         Assert.That(await StoredAsync(host), Is.Null);
-        Assert.That(CopyLogs(logs), Is.EqualTo(new[] { LogLevel.Error }));
-    }
-
-    [Test, Parallelizable]
-    public async Task StartAsync_NoEnvironmentValues_CopiesAndLogsNothing() {
-        string database = await DatabaseWithOneUserAsync();
-        LogCapture logs = new();
-
-        using IHost host = await StartAsync(database, logs, null, null);
-
-        Assert.That(await StoredAsync(host), Is.Null);
-        Assert.That(CopyLogs(logs), Is.Empty);
+        Assert.That(logs.Entries.Where(entry => entry.Level >= LogLevel.Error), Is.Empty);
     }
 }

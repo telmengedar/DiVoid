@@ -63,8 +63,9 @@ public sealed class TeamsApprovalFixture : IDisposable {
                 result.Handler = await keys.CreateApiKey(new() { UserId = result.Database.RecipientId, Permissions = ["read", "write"] });
                 result.WrongKey = await keys.CreateApiKey(new() { UserId = registrar, Permissions = ["read", "write"] });
             }
+            await result.Database.SetSendersAsync(result.Handler.UserId!.Value);
             result.Configuration = new() {
-                ["Teams:Approval:Enabled"] = "true", ["Teams:AllowedSenderIds:0"] = result.Handler.UserId.ToString(),
+                ["Teams:Approval:Enabled"] = "true",
                 ["Teams:Approval:RealmId"] = "processor-fixture", ["Teams:Approval:IssuerBindingId"] = "divoid-fixture",
                 ["Teams:Approval:IssuerBindingRevision"] = "v1", ["Teams:Approval:ApproverBindingId"] = "toni-fixture",
                 ["Teams:Approval:ApproverBindingRevision"] = "v1", ["Teams:Approval:TenantId"] = TeamsWebhookFixture.TenantId,

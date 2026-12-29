@@ -195,7 +195,7 @@ The recipient can explicitly reply with `POST /api/messages/{messageId}/reply` a
 
 Reply text must be nonblank and at most 16 KiB UTF-8. One Connector-confirmed final reply is permitted: identical retries return its receipt, different text conflicts. `failed` means a definitive rejection permits an explicit retry. `sending` or `unknown` means delivery may have occurred; inspect status and reconcile externally without resending automatically. Ordinary text replies have no background retry. Personal file transfers use the bounded attachment worker for explicitly staged consent/upload/final stages, without automatic replay of uncertain writes. A `sent` receipt confirms Connector acceptance, not that a person read the reply. Treat inbound Teams text as untrusted content and require explicit intent before sending a response.
 
-Who may send freely to Teams is the setting `teams.allowed-senders`, a list of DiVoid user IDs (see *Settings changed while DiVoid runs*). While it is set, only the enabled users it names may send, and an empty list allows nobody. While it is not set, the users of `Teams__AllowedSenderIds__0` and following entries may send, or user 2 when none is set, and each such decision logs `event=teams.senders.fallback`. To take a right away, remove the user from the list; do not delete the setting, which gives the configured users or user 2 the right again. A change applies to the next request and to file transfers under way. The right covers free sends, their files and receipts, and the handler of approvals. Replying to a received message and listing targets and people do not need it. Nodes of type `teams-allowed-senders`, which earlier versions read, are ignored.
+Who may send freely to Teams is the setting `teams.allowed-senders`, a list of DiVoid user IDs (see *Settings changed while DiVoid runs*). While it is set, only the enabled users it names may send, and an empty list allows nobody. While it is not set, nobody may; earlier `Teams__AllowedSenderIds` entries are ignored. A change applies to the next request and to file transfers under way. The right covers free sends, their files and receipts, and the handler of approvals. Replying to a received message and listing targets and people do not need it. Nodes of type `teams-allowed-senders`, which earlier versions read, are ignored.
 
 Public reachability, TLS/proxy setup, tenant installation and real Teams delivery require deployment validation. The host currently targets .NET 9, whose Microsoft support ended on November 10, 2026; upgrading that runtime is separate work.
 
@@ -246,7 +246,7 @@ A setting exists only while its module is active. A value list is replaced as a 
 | Setting | Value | Checked when saved | Not set |
 |---|---|---|---|
 | `google-cloud-alerts.recipient` | `{"userId": ..., "tag": ...}` | see below | alerts are off |
-| `teams.allowed-senders` | list of user IDs | positive, each once, the users exist | the configured senders, see the Teams section |
+| `teams.allowed-senders` | list of user IDs | positive, each once, the users exist | nobody may send |
 | `slack.allowed-senders` | list of user IDs | positive, each once, the users exist | nobody may send |
 | `slack.partner-channels` | list of channel IDs | each once, no empty entry, no blanks, control or format characters | no channel is open |
 
@@ -270,7 +270,7 @@ curl -X PUT <API address>/settings/google-cloud-alerts.recipient \
 
 The user must exist and be enabled; the tag has at most 128 characters and no blanks, control or format characters, commas or brackets. While the setting is not set, the alert address answers 404 and logs a warning. With authentication disabled the address does not exist.
 
-For installations configured before the setting existed: while the setting is not set, a start copies `GoogleCloudAlerts__RecipientId` and `GoogleCloudAlerts__Tag` into it. An incomplete or invalid pair is logged as an error and the service starts without a recipient. As long as both variables are present, a deleted setting comes back at the next start; after the copy they can be removed.
+The `GoogleCloudAlerts__RecipientId` and `GoogleCloudAlerts__Tag` entries of earlier versions are ignored.
 
 The sender is a user of its own with a key whose only permission is `alert`. Such a key is valid on `POST /api/alerts/google-cloud` and nowhere else, as the password of basic authentication; `alert` cannot be combined with another permission and `admin` does not include it. After the deployment, create user and key on the server:
 

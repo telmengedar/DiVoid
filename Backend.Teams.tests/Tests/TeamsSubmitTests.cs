@@ -200,7 +200,8 @@ public class TeamsSubmitTests {
     [TestCase(false), TestCase(true), Parallelizable]
     public async Task SendAsync_SubmitCard_PreservesActionSemantics(bool freeSend) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = new(database, new() { ["Teams:AllowedSenderIds:0"] = database.RecipientId.ToString() });
+        await database.SetSendersAsync(database.RecipientId);
+        using TeamsRoutingFixture fixture = new(database);
         Dictionary<string, object?> observed = TeamsWebhookFixture.Activity();
         observed["conversation"] = new Dictionary<string, object> { ["id"] = "conversation-1", ["conversationType"] = "personal" };
         await Post(fixture, observed);

@@ -1,5 +1,4 @@
 using Backend.Extensions.Startup;
-using Backend.Init;
 using Backend.Models.GoogleCloudAlerts;
 using Backend.Services.GoogleCloudAlerts;
 using Backend.Services.Settings;
@@ -16,7 +15,6 @@ public sealed class GoogleCloudAlertsModule : IServerModule {
         services.AddTransient<GoogleCloudAlertRecipientSetting>();
         services.AddTransient<Setting>(provider => provider.GetRequiredService<GoogleCloudAlertRecipientSetting>());
         services.AddTransient<IGoogleCloudAlertService, GoogleCloudAlertService>();
-        services.AddHostedService<GoogleCloudAlertRecipientCopyService>();
     }
 
     /// <inheritdoc />
