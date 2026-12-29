@@ -59,7 +59,7 @@ public class NodeListInlineLinkDetailsHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = type, Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     Task<HttpResponseMessage> LinkAsync(long sourceId, long targetId, string query = "")
@@ -284,7 +284,7 @@ public class NodeListInlineLinkDetailsHttpTests
                      .ExecuteAsync();
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(
-            new NodeFilter { Id = [self.Id], Fields = ["id", "linkDetails"], Count = 10 },
+            new NodeFilter { Id = [self.Id!.Value], Fields = ["id", "linkDetails"], Count = 10 },
             callerId: 0, isAdmin: true, CancellationToken.None);
         List<NodeDetails> items = await CollectPage(writer);
 

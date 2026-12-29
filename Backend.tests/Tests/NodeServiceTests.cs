@@ -34,13 +34,13 @@ public class NodeServiceTests
     static async Task<NodeDetails> CreateWithStatus(NodeService svc, string status, string type = "task", string name = "Test node")
     {
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = type, Name = name }, callerId: 0);
-        return await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/status", Value = status }], callerId: 0, isAdmin: true, CancellationToken.None);
+        return await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/status", Value = status }], callerId: 0, isAdmin: true, CancellationToken.None);
     }
 
     static async Task<NodeDetails> CreateWithRefinement(NodeService svc, string refinement, string type = "task", string? status = null, string name = "Test node")
     {
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = type, Name = name, Status = status }, callerId: 0);
-        return await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/refinement", Value = refinement }], callerId: 0, isAdmin: true, CancellationToken.None);
+        return await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/refinement", Value = refinement }], callerId: 0, isAdmin: true, CancellationToken.None);
     }
 
     // -----------------------------------------------------------------------
@@ -101,7 +101,7 @@ public class NodeServiceTests
         Assert.That(emptyStringTypeCount, Is.EqualTo(0),
             "an empty-string type must normalize to untyped (null), never create an empty-string NodeType row");
 
-        NodeDetails fetched = await svc.GetNodeById(created.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetched = await svc.GetNodeById(created.Id!.Value, callerId: 0, isAdmin: true);
         Assert.That(fetched.Type, Is.Null.Or.Empty, "node created with empty type must read back as untyped");
     }
 
@@ -119,7 +119,7 @@ public class NodeServiceTests
         Assert.That(whitespaceTypeCount, Is.EqualTo(0),
             "a whitespace-only type must normalize to untyped (null), never create a whitespace NodeType row");
 
-        NodeDetails fetched = await svc.GetNodeById(created.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetched = await svc.GetNodeById(created.Id!.Value, callerId: 0, isAdmin: true);
         Assert.That(fetched.Type, Is.Null.Or.Empty, "node created with whitespace type must read back as untyped");
     }
 
@@ -151,7 +151,7 @@ public class NodeServiceTests
             await svc.ListPaged(new NodeFilter { NoType = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(page);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.That(ids, Does.Contain(created.Id),
             "a node created with empty type must be returned by the notype=true filter (untyped == NodeType.Type IS NULL)");
     }
@@ -167,9 +167,9 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc);
-        await svc.Delete(node.Id, callerId: 0, isAdmin: true);
+        await svc.Delete(node.Id!.Value, callerId: 0, isAdmin: true);
 
-        Assert.ThrowsAsync<NotFoundException<Node>>(() => svc.GetNodeById(node.Id, callerId: 0, isAdmin: true));
+        Assert.ThrowsAsync<NotFoundException<Node>>(() => svc.GetNodeById(node.Id!.Value, callerId: 0, isAdmin: true));
     }
 
     [Test]
@@ -189,9 +189,9 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
-        await svc.Delete(a.Id, callerId: 0, isAdmin: true);
+        await svc.Delete(a.Id!.Value, callerId: 0, isAdmin: true);
 
         long linkCount = await fixture.EntityManager.Load<NodeLink>(Pooshit.Ocelot.Tokens.DB.Count())
                                       .Where(l => l.SourceId == a.Id || l.TargetId == a.Id)
@@ -207,9 +207,9 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true); // stored as SourceId=a, TargetId=b
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
-        await svc.Delete(b.Id, callerId: 0, isAdmin: true); // exercises the TargetId == nodeId branch of the OR predicate
+        await svc.Delete(b.Id!.Value, callerId: 0, isAdmin: true);
 
         long linkCount = await fixture.EntityManager.Load<NodeLink>(Pooshit.Ocelot.Tokens.DB.Count())
                                       .Where(l => l.SourceId == b.Id || l.TargetId == b.Id)
@@ -229,9 +229,9 @@ public class NodeServiceTests
 
         NodeDetails node = await Create(svc);
         byte[] content = "hello world"u8.ToArray();
-        await svc.UploadContent(node.Id, "text/plain", new MemoryStream(content), callerId: 0, isAdmin: true);
+        await svc.UploadContent(node.Id!.Value, "text/plain", new MemoryStream(content), callerId: 0, isAdmin: true);
 
-        (string contentType, Stream stream) = await svc.GetNodeData(node.Id, callerId: 0, isAdmin: true);
+        (string contentType, Stream stream) = await svc.GetNodeData(node.Id!.Value, callerId: 0, isAdmin: true);
         byte[] bytes = new byte[content.Length];
         await stream.ReadExactlyAsync(bytes);
 
@@ -262,7 +262,7 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
         long count = await fixture.EntityManager.Load<NodeLink>(Pooshit.Ocelot.Tokens.DB.Count())
                                   .Where(l => l.SourceId == a.Id && l.TargetId == b.Id)
@@ -287,7 +287,7 @@ public class NodeServiceTests
 
         NodeDetails b = await Create(svc, name: "B");
 
-        Assert.ThrowsAsync<NotFoundException<Node>>(() => svc.LinkNodes(99999, b.Id, callerId: 0, isAdmin: true));
+        Assert.ThrowsAsync<NotFoundException<Node>>(() => svc.LinkNodes(99999, b.Id!.Value, callerId: 0, isAdmin: true));
     }
 
     [Test]
@@ -298,7 +298,7 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
 
-        Assert.ThrowsAsync<NotFoundException<Node>>(() => svc.LinkNodes(a.Id, 99999, callerId: 0, isAdmin: true));
+        Assert.ThrowsAsync<NotFoundException<Node>>(() => svc.LinkNodes(a.Id!.Value, 99999, callerId: 0, isAdmin: true));
     }
 
     [Test]
@@ -309,10 +309,10 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
         // Second call in same direction must succeed silently (bug #702 regression)
-        Assert.DoesNotThrowAsync(() => svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true));
+        Assert.DoesNotThrowAsync(() => svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true));
 
         // Exactly one link row must exist — not zero, not two
         long count = await fixture.EntityManager.Load<NodeLink>(Pooshit.Ocelot.Tokens.DB.Count())
@@ -329,10 +329,10 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
         // Reverse direction is still a duplicate on an undirected graph — must succeed silently
-        Assert.DoesNotThrowAsync(() => svc.LinkNodes(b.Id, a.Id, callerId: 0, isAdmin: true));
+        Assert.DoesNotThrowAsync(() => svc.LinkNodes(b.Id!.Value, a.Id!.Value, callerId: 0, isAdmin: true));
 
         long count = await fixture.EntityManager.Load<NodeLink>(Pooshit.Ocelot.Tokens.DB.Count())
                                   .Where(l => (l.SourceId == a.Id && l.TargetId == b.Id) || (l.SourceId == b.Id && l.TargetId == a.Id))
@@ -352,9 +352,9 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
-        await svc.UnlinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.UnlinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
         long count = await fixture.EntityManager.Load<NodeLink>(Pooshit.Ocelot.Tokens.DB.Count())
                                   .Where(l => l.SourceId == a.Id && l.TargetId == b.Id)
@@ -370,10 +370,10 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true); // stored as (a, b)
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
         // Unlink from the b→a direction should still work
-        await svc.UnlinkNodes(b.Id, a.Id, callerId: 0, isAdmin: true);
+        await svc.UnlinkNodes(b.Id!.Value, a.Id!.Value, callerId: 0, isAdmin: true);
 
         long count = await fixture.EntityManager.Load<NodeLink>(Pooshit.Ocelot.Tokens.DB.Count())
                                   .Where(l => l.SourceId == a.Id && l.TargetId == b.Id)
@@ -391,7 +391,7 @@ public class NodeServiceTests
         NodeDetails b = await Create(svc, name: "B");
 
         // DELETE of a non-existent link must succeed silently (bug #702 sibling check)
-        Assert.DoesNotThrowAsync(() => svc.UnlinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true));
+        Assert.DoesNotThrowAsync(() => svc.UnlinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true));
     }
 
     [Test]
@@ -402,9 +402,9 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
-        NodeLink result = await svc.PatchLink(a.Id, b.Id,
+        NodeLink result = await svc.PatchLink(a.Id!.Value, b.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/linkType", Value = (int) LinkType.Unidirectional }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -419,9 +419,9 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
-        NodeLink result = await svc.PatchLink(a.Id, b.Id,
+        NodeLink result = await svc.PatchLink(a.Id!.Value, b.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/context", Value = "subtask" }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -436,9 +436,9 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
-        NodeLink result = await svc.PatchLink(a.Id, b.Id,
+        NodeLink result = await svc.PatchLink(a.Id!.Value, b.Id!.Value,
             [
                 new PatchOperation { Op = "replace", Path = "/linkType", Value = (int) LinkType.Bidirectional },
                 new PatchOperation { Op = "replace", Path = "/context", Value = "blocks" }
@@ -459,9 +459,9 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
-        NodeLink result = await svc.PatchLink(b.Id, a.Id,
+        NodeLink result = await svc.PatchLink(b.Id!.Value, a.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/context", Value = "reverse-addressed" }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -481,7 +481,7 @@ public class NodeServiceTests
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
 
-        Assert.ThrowsAsync<NotFoundException<NodeLink>>(() => svc.PatchLink(a.Id, b.Id,
+        Assert.ThrowsAsync<NotFoundException<NodeLink>>(() => svc.PatchLink(a.Id!.Value, b.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/context", Value = "no-edge" }],
             callerId: 0, isAdmin: true, CancellationToken.None));
     }
@@ -494,7 +494,7 @@ public class NodeServiceTests
 
         NodeDetails b = await Create(svc, name: "B");
 
-        Assert.ThrowsAsync<NotFoundException<Node>>(() => svc.PatchLink(99999, b.Id,
+        Assert.ThrowsAsync<NotFoundException<Node>>(() => svc.PatchLink(99999, b.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/context", Value = "no-source" }],
             callerId: 0, isAdmin: true, CancellationToken.None));
     }
@@ -507,9 +507,9 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
-        Assert.ThrowsAsync<NotSupportedException>(() => svc.PatchLink(a.Id, b.Id,
+        Assert.ThrowsAsync<NotSupportedException>(() => svc.PatchLink(a.Id!.Value, b.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/sourceId", Value = 99999L }],
             callerId: 0, isAdmin: true, CancellationToken.None));
     }
@@ -522,11 +522,11 @@ public class NodeServiceTests
 
         NodeDetails a = await Create(svc, name: "A");
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
         PatchOperation[] ops = [new PatchOperation { Op = "replace", Path = "/context", Value = "repeatable" }];
-        await svc.PatchLink(a.Id, b.Id, ops, callerId: 0, isAdmin: true, CancellationToken.None);
-        NodeLink result = await svc.PatchLink(a.Id, b.Id, ops, callerId: 0, isAdmin: true, CancellationToken.None);
+        await svc.PatchLink(a.Id!.Value, b.Id!.Value, ops, callerId: 0, isAdmin: true, CancellationToken.None);
+        NodeLink result = await svc.PatchLink(a.Id!.Value, b.Id!.Value, ops, callerId: 0, isAdmin: true, CancellationToken.None);
 
         Assert.That(result.Context, Is.EqualTo("repeatable"), "re-patching with identical values must succeed and remain stable");
     }
@@ -539,9 +539,9 @@ public class NodeServiceTests
 
         NodeDetails a = await svc.CreateNode(new NodeDetails { Type = "task", Name = "A", Access = NodeAccess.None }, callerId: 1);
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 1, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 1, isAdmin: true);
 
-        Assert.ThrowsAsync<NotFoundException<Node>>(() => svc.PatchLink(a.Id, b.Id,
+        Assert.ThrowsAsync<NotFoundException<Node>>(() => svc.PatchLink(a.Id!.Value, b.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/context", Value = "denied" }],
             callerId: 2, isAdmin: false, CancellationToken.None),
             "a stranger without write access to the private source node must be denied, mirroring UnlinkNodes' gate");
@@ -555,9 +555,9 @@ public class NodeServiceTests
 
         NodeDetails a = await svc.CreateNode(new NodeDetails { Type = "task", Name = "A", Access = NodeAccess.None }, callerId: 1);
         NodeDetails b = await Create(svc, name: "B");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 1, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 1, isAdmin: true);
 
-        NodeLink result = await svc.PatchLink(a.Id, b.Id,
+        NodeLink result = await svc.PatchLink(a.Id!.Value, b.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/context", Value = "owner-edit" }],
             callerId: 1, isAdmin: false, CancellationToken.None);
 
@@ -591,7 +591,7 @@ public class NodeServiceTests
         NodeDetails n = await Create(svc, name: "Unique");
         await Create(svc, name: "Other");
 
-        long count = await GetPageCount(svc, new NodeFilter { Id = [n.Id], Count = 100 });
+        long count = await GetPageCount(svc, new NodeFilter { Id = [n.Id!.Value], Count = 100 });
         Assert.That(count, Is.EqualTo(1));
     }
 
@@ -664,14 +664,14 @@ public class NodeServiceTests
         NodeDetails unrelated = await Create(svc, name: "Unrelated");
 
         // left → hub, hub → right
-        await svc.LinkNodes(left.Id, hub.Id, callerId: 0, isAdmin: true);
-        await svc.LinkNodes(hub.Id, right.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(left.Id!.Value, hub.Id!.Value, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(hub.Id!.Value, right.Id!.Value, callerId: 0, isAdmin: true);
 
         // Query for nodes linked to hub — should return left and right, not hub itself
-        AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { LinkedTo = [hub.Id], Count = 100 }, callerId: 0, isAdmin: true);
+        AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { LinkedTo = [hub.Id!.Value], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(left.Id));
             Assert.That(ids, Does.Contain(right.Id));
@@ -695,17 +695,17 @@ public class NodeServiceTests
         NodeDetails shared = await Create(svc, name: "Shared");
         NodeDetails unrelated = await Create(svc, name: "Unrelated");
 
-        await svc.LinkNodes(seedA.Id, neighbourA.Id, callerId: 0, isAdmin: true);
-        await svc.LinkNodes(seedB.Id, neighbourB.Id, callerId: 0, isAdmin: true);
-        await svc.LinkNodes(seedC.Id, neighbourC.Id, callerId: 0, isAdmin: true);
-        await svc.LinkNodes(seedA.Id, shared.Id, callerId: 0, isAdmin: true);
-        await svc.LinkNodes(seedB.Id, shared.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(seedA.Id!.Value, neighbourA.Id!.Value, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(seedB.Id!.Value, neighbourB.Id!.Value, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(seedC.Id!.Value, neighbourC.Id!.Value, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(seedA.Id!.Value, shared.Id!.Value, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(seedB.Id!.Value, shared.Id!.Value, callerId: 0, isAdmin: true);
 
-        long[] seeds = [seedA.Id, seedB.Id, seedC.Id];
+        long[] seeds = [seedA.Id!.Value, seedB.Id!.Value, seedC.Id!.Value];
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { LinkedTo = seeds, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Is.SupersetOf(new[] { neighbourA.Id, neighbourB.Id, neighbourC.Id, shared.Id }));
             Assert.That(ids.Intersect(seeds), Is.Empty);
@@ -864,7 +864,7 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc);
-        NodeDetails result = await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        NodeDetails result = await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Assert.That(result.Status, Is.EqualTo("open"));
     }
@@ -876,8 +876,8 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc);
-        await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
-        NodeDetails result = await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/status", Value = "closed" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        NodeDetails result = await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/status", Value = "closed" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Assert.That(result.Status, Is.EqualTo("closed"));
     }
@@ -889,7 +889,7 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc);
-        NodeDetails result = await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/refinement", Value = "alpha" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        NodeDetails result = await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/refinement", Value = "alpha" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Assert.That(result.Refinement, Is.EqualTo("alpha"));
     }
@@ -905,7 +905,7 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc, name: "OriginalName");
-        NodeDetails result = await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/name", Value = "UpdatedName" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        NodeDetails result = await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/name", Value = "UpdatedName" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Assert.That(result.Name, Is.EqualTo("UpdatedName"));
     }
@@ -917,10 +917,10 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc, name: "BeforePatch");
-        await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/name", Value = "AfterPatch" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/name", Value = "AfterPatch" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         // Reload via list to confirm DB was written
-        AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Id = [node.Id], Count = 1 }, callerId: 0, isAdmin: true);
+        AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Id = [node.Id!.Value], Count = 1 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
         Assert.That(results.Single().Name, Is.EqualTo("AfterPatch"));
     }
@@ -932,7 +932,7 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc, type: "task");
-        NodeDetails result = await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/type", Value = "bug" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        NodeDetails result = await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/type", Value = "bug" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Assert.That(result.Type, Is.EqualTo("bug"),
             "PATCH /type typed→typed must repoint the node to the target type");
@@ -945,7 +945,7 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc, type: "task");
-        NodeDetails result = await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/type", Value = null }], callerId: 0, isAdmin: true, CancellationToken.None);
+        NodeDetails result = await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/type", Value = null }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Assert.That(result.Type, Is.Null.Or.Empty,
             "PATCH /type to null must make the node untyped");
@@ -966,7 +966,7 @@ public class NodeServiceTests
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = null, Name = "WasUntyped" }, callerId: 0);
         Assert.That(node.Type, Is.Null.Or.Empty, "precondition: node must start untyped");
 
-        NodeDetails result = await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/type", Value = "documentation" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        NodeDetails result = await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/type", Value = "documentation" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Assert.That(result.Type, Is.EqualTo("documentation"),
             "PATCH /type from untyped to a named type must assign that type");
@@ -979,7 +979,7 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc, type: "task");
-        NodeDetails result = await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/type", Value = "brandnewtype-xyz" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        NodeDetails result = await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/type", Value = "brandnewtype-xyz" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Assert.That(result.Type, Is.EqualTo("brandnewtype-xyz"),
             "PATCH /type to an unseen type name must create the NodeType row and assign it");
@@ -1000,7 +1000,7 @@ public class NodeServiceTests
         NodeDetails node = await Create(svc);
 
         Assert.ThrowsAsync<NotSupportedException>(
-            () => svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/typeid", Value = 99L }], callerId: 0, isAdmin: true, CancellationToken.None));
+            () => svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/typeid", Value = 99L }], callerId: 0, isAdmin: true, CancellationToken.None));
     }
 
     [Test]
@@ -1011,7 +1011,7 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc);
-        NodeDetails result = await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/status", Value = "in-progress" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        NodeDetails result = await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/status", Value = "in-progress" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Assert.That(result.Status, Is.EqualTo("in-progress"));
     }
@@ -1099,13 +1099,13 @@ public class NodeServiceTests
         NodeDetails closedTask = await CreateWithStatus(svc, "closed", type: "task", name: "ClosedTask");
         NodeDetails unlinked = await CreateWithStatus(svc, "open", type: "task", name: "UnlinkedOpen");
 
-        await svc.LinkNodes(project.Id, openTask.Id, callerId: 0, isAdmin: true);
-        await svc.LinkNodes(project.Id, closedTask.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(project.Id!.Value, openTask.Id!.Value, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(project.Id!.Value, closedTask.Id!.Value, callerId: 0, isAdmin: true);
 
-        AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { LinkedTo = [project.Id], Status = ["open"], Count = 100 }, callerId: 0, isAdmin: true);
+        AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { LinkedTo = [project.Id!.Value], Status = ["open"], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(openTask.Id));
             Assert.That(ids, Does.Not.Contain(closedTask.Id));
@@ -1126,7 +1126,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { NoStatus = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(noStatus.Id));
             // nodes with a non-empty status must not appear
@@ -1179,7 +1179,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Status = ["open", "in-progress"], NoStatus = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(openNode.Id),   "open-status node must be included (matches Status list)");
             Assert.That(ids, Does.Contain(nullNode.Id),   "null-status node must be included (matches NoStatus)");
@@ -1203,7 +1203,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Status = ["open"], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(openNode.Id),       "open-status node must be included");
             Assert.That(ids, Does.Not.Contain(nullNode.Id),   "null-status node must be excluded when only status filter is set");
@@ -1226,7 +1226,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { NoStatus = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(nullNode.Id),       "null-status node must be included");
             Assert.That(ids, Does.Not.Contain(openNode.Id),   "open-status node must be excluded when only nostatus filter is set");
@@ -1240,9 +1240,9 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc, name: "CheckFields");
-        await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
-        AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Id = [node.Id], Count = 100 }, callerId: 0, isAdmin: true);
+        AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Id = [node.Id!.Value], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
         Assert.That(results.Single().Status, Is.EqualTo("open"));
@@ -1272,7 +1272,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { NoType = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(nullType.Id), "null-type node must be included");
             Assert.That(results.All(n => n.Type == null), Is.True, "every returned node must have a null type");
@@ -1304,7 +1304,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Type = ["task"], NoType = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(taskNode.Id), "task node must be included (matches Type list)");
             Assert.That(ids, Does.Contain(nullType.Id), "null-type node must be included (matches NoType)");
@@ -1329,7 +1329,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Type = ["task"], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(taskNode.Id),       "task node must be included");
             Assert.That(ids, Does.Not.Contain(nullType.Id),   "null-type node must be excluded when only type filter is set");
@@ -1343,7 +1343,7 @@ public class NodeServiceTests
     static async Task<NodeDetails> CreateWithSeverity(NodeService svc, int severity, string type = "task", string name = "Test node")
     {
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = type, Name = name }, callerId: 0);
-        return await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/severity", Value = severity }], callerId: 0, isAdmin: true, CancellationToken.None);
+        return await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/severity", Value = severity }], callerId: 0, isAdmin: true, CancellationToken.None);
     }
 
     [Test]
@@ -1359,7 +1359,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Severity = [3], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(sev3.Id));
             Assert.That(ids, Does.Not.Contain(sev5.Id));
@@ -1394,7 +1394,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { SeverityMin = 3, SeverityMax = 5, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Not.Contain(sev1.Id));
             Assert.That(ids, Does.Contain(sev3.Id));
@@ -1415,7 +1415,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { NoSeverity = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(noSeverity.Id));
             Assert.That(ids, Does.Not.Contain(hasSeverity.Id));
@@ -1435,7 +1435,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Severity = [3], NoSeverity = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(sev3.Id),      "severity=3 node must be included (matches Severity list)");
             Assert.That(ids, Does.Contain(noSeverity.Id), "null-severity node must be included (matches NoSeverity)");
@@ -1469,7 +1469,7 @@ public class NodeServiceTests
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter
         {
-            Id = [sev1.Id, sev3.Id, sev5.Id],
+            Id = [sev1.Id!.Value, sev3.Id!.Value, sev5.Id!.Value],
             Count = 100,
             Sort = "severity",
             Descending = false
@@ -1492,7 +1492,7 @@ public class NodeServiceTests
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter
         {
-            Id = [sev1.Id, sev3.Id, sev5.Id],
+            Id = [sev1.Id!.Value, sev3.Id!.Value, sev5.Id!.Value],
             Count = 100,
             Sort = "severity",
             Descending = true
@@ -1512,15 +1512,15 @@ public class NodeServiceTests
         NodeDetails hub = await Create(svc, type: "project", name: "Hub");
         NodeDetails sev5 = await CreateWithSeverity(svc, 5, type: "task", name: "HopSev5");
         NodeDetails sev3 = await CreateWithSeverity(svc, 3, type: "task", name: "HopSev3");
-        await svc.LinkNodes(hub.Id, sev5.Id, callerId: 0, isAdmin: true);
-        await svc.LinkNodes(hub.Id, sev3.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(hub.Id!.Value, sev5.Id!.Value, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(hub.Id!.Value, sev3.Id!.Value, callerId: 0, isAdmin: true);
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPagedByPath(
             new NodePathFilter { Path = $"[type:project,name:Hub]/[type:task,severity:5]", Count = 100 },
             callerId: 0, isAdmin: true, CancellationToken.None);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(sev5.Id));
             Assert.That(ids, Does.Not.Contain(sev3.Id));
@@ -1599,7 +1599,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Refinement = ["alpha"], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(classified.Id), "classified node must be included");
             Assert.That(ids, Does.Not.Contain(nullRefinement.Id), "null-refinement node must be excluded when only refinement filter is set");
@@ -1618,7 +1618,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { NoRefinement = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(nullRefinement.Id), "unclassified node must be included");
             Assert.That(ids, Does.Not.Contain(classified.Id), "classified node must be excluded when only norefinement filter is set");
@@ -1638,7 +1638,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { NoRefinement = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(emptyRefinement.Id), "empty-string refinement must be treated as unclassified");
             Assert.That(ids, Does.Not.Contain(classified.Id), "classified node must be excluded");
@@ -1658,7 +1658,7 @@ public class NodeServiceTests
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Refinement = ["alpha"], NoRefinement = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(alpha.Id), "alpha node must be included (matches Refinement list)");
             Assert.That(ids, Does.Contain(nullRefinement.Id), "null-refinement node must be included (matches NoRefinement)");
@@ -1673,9 +1673,9 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc, name: "CheckRefinementFields");
-        await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/refinement", Value = "alpha" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/refinement", Value = "alpha" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
-        AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Id = [node.Id], Count = 100 }, callerId: 0, isAdmin: true);
+        AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(new NodeFilter { Id = [node.Id!.Value], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
         Assert.That(results.Single().Refinement, Is.EqualTo("alpha"));
@@ -1690,15 +1690,15 @@ public class NodeServiceTests
         NodeDetails hub = await Create(svc, type: "project", name: "RefinementHub");
         NodeDetails alpha = await CreateWithRefinement(svc, "alpha", type: "task", name: "HopAlpha");
         NodeDetails beta = await CreateWithRefinement(svc, "beta", type: "task", name: "HopBeta");
-        await svc.LinkNodes(hub.Id, alpha.Id, callerId: 0, isAdmin: true);
-        await svc.LinkNodes(hub.Id, beta.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(hub.Id!.Value, alpha.Id!.Value, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(hub.Id!.Value, beta.Id!.Value, callerId: 0, isAdmin: true);
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPagedByPath(
             new NodePathFilter { Path = $"[type:project,name:RefinementHub]/[type:task,refinement:alpha]", Count = 100 },
             callerId: 0, isAdmin: true, CancellationToken.None);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(alpha.Id));
             Assert.That(ids, Does.Not.Contain(beta.Id));
@@ -1714,15 +1714,15 @@ public class NodeServiceTests
         NodeDetails hub = await Create(svc, type: "project", name: "RefinementWildcardHub");
         NodeDetails alphaOne = await CreateWithRefinement(svc, "alpha-one", type: "task", name: "HopAlphaOne");
         NodeDetails beta = await CreateWithRefinement(svc, "beta", type: "task", name: "HopBeta");
-        await svc.LinkNodes(hub.Id, alphaOne.Id, callerId: 0, isAdmin: true);
-        await svc.LinkNodes(hub.Id, beta.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(hub.Id!.Value, alphaOne.Id!.Value, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(hub.Id!.Value, beta.Id!.Value, callerId: 0, isAdmin: true);
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPagedByPath(
             new NodePathFilter { Path = $"[type:project,name:RefinementWildcardHub]/[type:task,refinement:alpha-%]", Count = 100 },
             callerId: 0, isAdmin: true, CancellationToken.None);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(alphaOne.Id));
             Assert.That(ids, Does.Not.Contain(beta.Id));
@@ -1742,9 +1742,9 @@ public class NodeServiceTests
         NodeDetails node = await Create(svc);
         byte[] data = "test content"u8.ToArray();
 
-        await svc.UploadContent(node.Id, "text/markdown", new MemoryStream(data), callerId: 0, isAdmin: true);
+        await svc.UploadContent(node.Id!.Value, "text/markdown", new MemoryStream(data), callerId: 0, isAdmin: true);
 
-        (string ct, Stream stream) = await svc.GetNodeData(node.Id, callerId: 0, isAdmin: true);
+        (string ct, Stream stream) = await svc.GetNodeData(node.Id!.Value, callerId: 0, isAdmin: true);
         byte[] stored = new byte[data.Length];
         await stream.ReadExactlyAsync(stored);
 
@@ -1770,16 +1770,16 @@ public class NodeServiceTests
         using DatabaseFixture fixture = new();
         NodeService svc = MakeService(fixture);
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "doc", Name = "stored before" }, callerId: 0);
-        await svc.UploadContent(node.Id, "text/plain", new MemoryStream("hello"u8.ToArray()), callerId: 0, isAdmin: true);
+        await svc.UploadContent(node.Id!.Value, "text/plain", new MemoryStream("hello"u8.ToArray()), callerId: 0, isAdmin: true);
         await fixture.EntityManager.Update<Node>()
                      .Set(n => n.ContentType == "text/plain, text/plain")
                      .Where(n => n.Id == node.Id)
                      .ExecuteAsync();
 
         ArgumentException refusal = Assert.ThrowsAsync<ArgumentException>(
-            () => svc.PatchContent(node.Id, [new ContentEdit { Unit = ContentEditUnit.Char, Start = 0, Length = 1, Value = "J" }], callerId: 0, isAdmin: true, CancellationToken.None))!;
+            () => svc.PatchContent(node.Id!.Value, [new ContentEdit { Unit = ContentEditUnit.Char, Start = 0, Length = 1, Value = "J" }], callerId: 0, isAdmin: true, CancellationToken.None))!;
 
-        (string _, Stream data) = await svc.GetNodeData(node.Id, callerId: 0, isAdmin: true);
+        (string _, Stream data) = await svc.GetNodeData(node.Id!.Value, callerId: 0, isAdmin: true);
         using StreamReader reader = new(data);
         Assert.Multiple(() => {
             Assert.That(refusal.Message, Is.EqualTo("The stored Content-Type cannot be served; upload the content again with a valid one"));
@@ -1827,7 +1827,7 @@ public class NodeServiceTests
                                    .Where(n => n.Id == node.Id)
                                    .ExecuteEntityAsync();
 
-        await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Node after = await fixture.EntityManager.Load<Node>()
                                   .Where(n => n.Id == node.Id)
@@ -1854,7 +1854,7 @@ public class NodeServiceTests
                                    .Where(n => n.Id == node.Id)
                                    .ExecuteEntityAsync();
 
-        await svc.UploadContent(node.Id, "text/plain", new MemoryStream("hello"u8.ToArray()), callerId: 0, isAdmin: true);
+        await svc.UploadContent(node.Id!.Value, "text/plain", new MemoryStream("hello"u8.ToArray()), callerId: 0, isAdmin: true);
 
         Node after = await fixture.EntityManager.Load<Node>()
                                   .Where(n => n.Id == node.Id)
@@ -1881,7 +1881,7 @@ public class NodeServiceTests
                                 .Where(n => n.Id == node.Id)
                                 .ExecuteEntityAsync();
 
-        long count = await GetPageCount(svc, new NodeFilter { Id = [node.Id], CreatedFrom = raw.Created, Count = 100 });
+        long count = await GetPageCount(svc, new NodeFilter { Id = [node.Id!.Value], CreatedFrom = raw.Created, Count = 100 });
 
         Assert.That(count, Is.EqualTo(1), "node at exact CreatedFrom boundary must be included (inclusive)");
     }
@@ -1897,7 +1897,7 @@ public class NodeServiceTests
                                 .Where(n => n.Id == node.Id)
                                 .ExecuteEntityAsync();
 
-        long count = await GetPageCount(svc, new NodeFilter { Id = [node.Id], CreatedTo = raw.Created, Count = 100 });
+        long count = await GetPageCount(svc, new NodeFilter { Id = [node.Id!.Value], CreatedTo = raw.Created, Count = 100 });
 
         Assert.That(count, Is.EqualTo(0), "node at exact CreatedTo boundary must be excluded (exclusive)");
     }
@@ -1913,13 +1913,13 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc, name: "UpdatedTarget");
-        await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Node raw = await fixture.EntityManager.Load<Node>()
                                 .Where(n => n.Id == node.Id)
                                 .ExecuteEntityAsync();
 
-        long count = await GetPageCount(svc, new NodeFilter { Id = [node.Id], UpdatedFrom = raw.LastUpdate, Count = 100 });
+        long count = await GetPageCount(svc, new NodeFilter { Id = [node.Id!.Value], UpdatedFrom = raw.LastUpdate, Count = 100 });
 
         Assert.That(count, Is.EqualTo(1), "node at exact UpdatedFrom boundary must be included (inclusive)");
     }
@@ -1931,13 +1931,13 @@ public class NodeServiceTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc, name: "UpdatedTarget");
-        await svc.Patch(node.Id, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        await svc.Patch(node.Id!.Value, [new PatchOperation { Op = "replace", Path = "/status", Value = "open" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         Node raw = await fixture.EntityManager.Load<Node>()
                                 .Where(n => n.Id == node.Id)
                                 .ExecuteEntityAsync();
 
-        long count = await GetPageCount(svc, new NodeFilter { Id = [node.Id], UpdatedTo = raw.LastUpdate, Count = 100 });
+        long count = await GetPageCount(svc, new NodeFilter { Id = [node.Id!.Value], UpdatedTo = raw.LastUpdate, Count = 100 });
 
         Assert.That(count, Is.EqualTo(0), "node at exact UpdatedTo boundary must be excluded (exclusive)");
     }
@@ -1964,7 +1964,7 @@ public class NodeServiceTests
             Count = 100
         }, callerId: 0, isAdmin: true));
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
 
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(task1.Id), "task+open node must appear");
@@ -2040,7 +2040,7 @@ public class NodeServiceTests
         // Create two linked nodes so ListLinks has real rows to return.
         NodeDetails a = await Create(svc, name: "LinkA");
         NodeDetails b = await Create(svc, name: "LinkB");
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
         // Wrap the real IDBClient in a spy that rejects CancellationToken SQL parameters.
         IDBClient spyClient = CancellationTokenRejectingDbClientSpy.Wrap(fixture.EntityManager.DBClient);
@@ -2050,7 +2050,7 @@ public class NodeServiceTests
         using CancellationTokenSource cts = new();
 
         AsyncPageResponseWriter<NodeLink> writer = await spySvc.ListLinks(
-            [a.Id, b.Id], new Pooshit.AspNetCore.Services.Data.ListFilter { Count = 100 }, 0, true, cts.Token);
+            [a.Id!.Value, b.Id!.Value], new Pooshit.AspNetCore.Services.Data.ListFilter { Count = 100 }, 0, true, cts.Token);
 
         // Consuming the writer triggers the actual ExecuteEntitiesAsync call.
         // The spy throws if it sees a CancellationToken as a SQL parameter.

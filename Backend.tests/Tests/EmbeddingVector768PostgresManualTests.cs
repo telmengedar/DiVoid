@@ -94,8 +94,8 @@ public class EmbeddingVector768PostgresManualTests
 
         NodeDetails created = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "alpha topic" }, callerId: 0);
         NodeDetails other = await service.CreateNode(new NodeDetails { Type = "documentation", Name = "beta topic" }, callerId: 0);
-        await service.UploadContent(created.Id, "text/markdown", new MemoryStream("alpha body"u8.ToArray()), callerId: 0, isAdmin: true);
-        await service.Patch(other.Id, [new PatchOperation { Op = "replace", Path = "/name", Value = "gamma topic" }], callerId: 0, isAdmin: true, CancellationToken.None);
+        await service.UploadContent(created.Id!.Value, "text/markdown", new MemoryStream("alpha body"u8.ToArray()), callerId: 0, isAdmin: true);
+        await service.Patch(other.Id!.Value, [new PatchOperation { Op = "replace", Path = "/name", Value = "gamma topic" }], callerId: 0, isAdmin: true, CancellationToken.None);
 
         string single = await Render(await service.ListPaged(new NodeFilter { Query = "alpha topic", Count = 10 }, callerId: 0, isAdmin: true));
         string multi = await Render(await service.ListPaged(new NodeFilter { Queries = ["alpha topic", "gamma topic"], Count = 10 }, callerId: 0, isAdmin: true));

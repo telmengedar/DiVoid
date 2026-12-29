@@ -35,7 +35,7 @@ public class NodeChangeFeedTests {
         long ownerId = await fixture.EntityManager.Insert<User>().Columns(user => user.Name, user => user.Enabled, user => user.CreatedAt)
             .Values("feed-owner", true, DateTime.UtcNow).ReturnID().ExecuteAsync();
         INodeService nodes = fixture.Services.GetRequiredService<INodeService>();
-        long root = (await nodes.CreateNode(new NodeDetails { Name = "private-root", Access = NodeAccess.None }, ownerId)).Id;
+        long root = (await nodes.CreateNode(new NodeDetails { Name = "private-root", Access = NodeAccess.None }, ownerId)).Id!.Value;
         ApiKeyDetails key = await fixture.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters {
             UserId = ownerId, Permissions = ["read", "write"]
         });
@@ -82,7 +82,7 @@ public class NodeChangeFeedTests {
         await Clean(fixture, sub);
         await fixture.Nodes.Patch(id, [Patch("/status", "private-status")], fixture.OwnerId, false, default);
         await Dirty(fixture, sub);
-        long other = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "other-root" }, fixture.OwnerId)).Id;
+        long other = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "other-root" }, fixture.OwnerId)).Id!.Value;
         await fixture.Nodes.Patch(id, [Patch("/rootNodeId", other)], fixture.OwnerId, false, default);
         await Dirty(fixture, sub);
         await fixture.Nodes.Patch(id, [Patch("/status", "outside")], fixture.OwnerId, false, default);
@@ -101,7 +101,7 @@ public class NodeChangeFeedTests {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
         long group = await fixture.MemberAsync("group");
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
-        long id = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "member", RootNodeId = fixture.RootId, Links = [group] }, fixture.OwnerId)).Id;
+        long id = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "member", RootNodeId = fixture.RootId, Links = [group] }, fixture.OwnerId)).Id!.Value;
         await Dirty(fixture, sub);
         await Clean(fixture, sub);
         await fixture.Nodes.LinkNodes(id, group, fixture.OwnerId, false);
@@ -239,7 +239,7 @@ public class NodeChangeFeedTests {
         await Clean(fixture, sub);
         await fixture.MemberAsync("dynamic");
         await Dirty(fixture, sub);
-        long indirect = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "indirect", Type = "dynamic", Links = [fixture.RootId] }, fixture.OwnerId)).Id;
+        long indirect = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "indirect", Type = "dynamic", Links = [fixture.RootId] }, fixture.OwnerId)).Id!.Value;
         await Clean(fixture, sub);
         Assert.ThrowsAsync<Pooshit.AspNetCore.Services.Errors.Exceptions.NotFoundException<Node>>(async () => {
             await using NodeChangeSubscription invalid = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId, Id = [indirect] });
@@ -688,7 +688,7 @@ public class NodeChangeFeedTests {
         await using NodeChangeFeedConnection stream = await Connect(fixture);
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
         NodeService externalWriter = new(fixture.Database, new EmbeddingCapability(false), new UnitOfWorkRunner(fixture.Database, new ChangeHub(), []));
-        long member = (await externalWriter.CreateNode(new NodeDetails { Name = "external", RootNodeId = fixture.RootId }, fixture.OwnerId)).Id;
+        long member = (await externalWriter.CreateNode(new NodeDetails { Name = "external", RootNodeId = fixture.RootId }, fixture.OwnerId)).Id!.Value;
         Assert.That(member, Is.GreaterThan(0));
         if (postgres)
             await Dirty(fixture, sub);

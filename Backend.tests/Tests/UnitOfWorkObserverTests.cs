@@ -34,7 +34,7 @@ public class UnitOfWorkObserverTests {
         int observed = observer.Changes.Length;
         long markers = await Markers(fixture);
 
-        long created = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "linked", Links = [first, second] }, fixture.OwnerId)).Id;
+        long created = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "linked", Links = [first, second] }, fixture.OwnerId)).Id!.Value;
 
         Assert.That(Shape(observer.Changes[observed..]), Is.EqualTo(new (long?, long?, string)[] {
             (null, created, null), (first, first, "Link added"), (second, second, "Link added")
@@ -49,7 +49,7 @@ public class UnitOfWorkObserverTests {
     public async Task CreateNode_ObserverFails_RollsBackMutationAndObserverWrite(bool postgres) {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres, configureServices: Observe);
         RecordingNodeChangeObserver observer = fixture.Host.Services.GetRequiredService<RecordingNodeChangeObserver>();
-        long rejecting = (await fixture.Nodes.CreateNode(new NodeDetails { Name = RecordingNodeChangeObserver.RejectedName }, fixture.OwnerId)).Id;
+        long rejecting = (await fixture.Nodes.CreateNode(new NodeDetails { Name = RecordingNodeChangeObserver.RejectedName }, fixture.OwnerId)).Id!.Value;
         int observed = observer.Changes.Length;
         long markers = await Markers(fixture);
 

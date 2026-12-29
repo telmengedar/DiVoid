@@ -239,26 +239,11 @@ async def test_default_fields_keep_severity_and_root_node_id(server: FastMCP) ->
 
 
 @pytest.mark.asyncio
-async def test_default_fields_keep_owner_id_value_not_fabricated_zero(server: FastMCP) -> None:
-    """A default call still requests ownerId. The outgoing fields param is
-    what this test discriminates on: under a mocked backend the row simply
-    echoes back whatever the payload says, so a mutation that drops
-    ownerId from _DEFAULT_FIELDS changes only the request, not the mocked
-    response -- the value assertion below cannot see that mutation and is
-    not the guard here.
+async def test_default_fields_request_owner_id(server: FastMCP) -> None:
+    """A default call requests ownerId and passes the returned value through.
 
-    That value assertion still earns its place, as a live-verification
-    claim rather than a discriminator: it records the real shape this
-    guard protects -- a non-nullable backend column that fabricates 0
-    instead of omitting itself when unrequested (same CLR-default class as
-    severity/rootNodeId, but unlike them a plain key-presence check on the
-    row can never catch it, since the backend emits the key either way).
-    Confirmed against production separately; not reproducible against a
-    mock.
-
-    Substitution probe: dropping ownerId from _DEFAULT_FIELDS leaves
-    'ownerId' absent from the outgoing fields param, which is what the
-    assertion on sent_fields below catches.
+    Under a mocked backend only the outgoing fields param can show that
+    _DEFAULT_FIELDS still carries ownerId.
     """
     payload = {"result": [{"id": 1, "ownerId": 2}], "total": 1, "continue": None}
 

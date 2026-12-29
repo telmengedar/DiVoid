@@ -28,7 +28,7 @@ public class NodeWriteWithoutProducerPostgresManualTests {
     static async Task<long> EmbeddedNode(PgvectorBareDatabase database, string content = "stored text") {
         await PgvectorBareDatabase.Start(database.AdminEntities);
         NodeService service = WithProducer(database);
-        long id = (await service.CreateNode(new NodeDetails { Type = "documentation", Name = "embedded node" }, callerId: 0)).Id;
+        long id = (await service.CreateNode(new NodeDetails { Type = "documentation", Name = "embedded node" }, callerId: 0)).Id!.Value;
         await service.UploadContent(id, "text/markdown", new MemoryStream(Encoding.UTF8.GetBytes(content)), callerId: 0, isAdmin: true);
         Assert.That(HasVector(database, id), Is.True, "the node must start with a vector, otherwise clearing it proves nothing");
         return id;
@@ -89,7 +89,7 @@ public class NodeWriteWithoutProducerPostgresManualTests {
 
         Assert.Multiple(() => {
             Assert.That(database.Scalar<long>($"SELECT count(*) FROM node WHERE id = {created.Id}"), Is.EqualTo(1), "the node must exist");
-            Assert.That(HasVector(database, created.Id), Is.False);
+            Assert.That(HasVector(database, created.Id!.Value), Is.False);
         });
     }
 }

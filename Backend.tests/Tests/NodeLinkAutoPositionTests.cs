@@ -52,13 +52,13 @@ public class NodeLinkAutoPositionTests
     static async Task<NodeDetails> CreatePositionedNode(NodeService svc, string name, double x, double y)
     {
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "doc", Name = name }, callerId: 0);
-        await svc.Patch(node.Id,
+        await svc.Patch(node.Id!.Value,
             [
                 new PatchOperation { Op = "replace", Path = "/X", Value = x },
                 new PatchOperation { Op = "replace", Path = "/Y", Value = y }
             ],
             callerId: 0, isAdmin: true, CancellationToken.None);
-        return await svc.GetNodeById(node.Id, callerId: 0, isAdmin: true);
+        return await svc.GetNodeById(node.Id!.Value, callerId: 0, isAdmin: true);
     }
 
     /// <summary>
@@ -78,12 +78,12 @@ public class NodeLinkAutoPositionTests
         NodeDetails source = await svc.CreateNode(new NodeDetails { Type = "doc", Name = "Source" }, callerId: 0);
         NodeDetails target = await CreatePositionedNode(svc, "Target", 100.0, 200.0);
 
-        await svc.LinkNodes(source.Id, target.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(source.Id!.Value, target.Id!.Value, callerId: 0, isAdmin: true);
 
-        NodeDetails fetchedSource = await svc.GetNodeById(source.Id, callerId: 0, isAdmin: true);
-        NodeDetails fetchedTarget = await svc.GetNodeById(target.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetchedSource = await svc.GetNodeById(source.Id!.Value, callerId: 0, isAdmin: true);
+        NodeDetails fetchedTarget = await svc.GetNodeById(target.Id!.Value, callerId: 0, isAdmin: true);
 
-        (double expectedX, double expectedY) = Expected(source.Id, 100.0, 200.0);
+        (double expectedX, double expectedY) = Expected(source.Id!.Value, 100.0, 200.0);
 
         Assert.That(fetchedSource.X, Is.Not.Null, "source X must be present after linking");
         Assert.That(fetchedSource.Y, Is.Not.Null, "source Y must be present after linking");
@@ -118,12 +118,12 @@ public class NodeLinkAutoPositionTests
         NodeDetails source = await CreatePositionedNode(svc, "Source", 100.0, 200.0);
         NodeDetails target = await svc.CreateNode(new NodeDetails { Type = "doc", Name = "Target" }, callerId: 0);
 
-        await svc.LinkNodes(source.Id, target.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(source.Id!.Value, target.Id!.Value, callerId: 0, isAdmin: true);
 
-        NodeDetails fetchedSource = await svc.GetNodeById(source.Id, callerId: 0, isAdmin: true);
-        NodeDetails fetchedTarget = await svc.GetNodeById(target.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetchedSource = await svc.GetNodeById(source.Id!.Value, callerId: 0, isAdmin: true);
+        NodeDetails fetchedTarget = await svc.GetNodeById(target.Id!.Value, callerId: 0, isAdmin: true);
 
-        (double expectedX, double expectedY) = Expected(target.Id, 100.0, 200.0);
+        (double expectedX, double expectedY) = Expected(target.Id!.Value, 100.0, 200.0);
 
         Assert.That(fetchedTarget.X, Is.Not.Null, "target X must be present after linking");
         Assert.That(fetchedTarget.Y, Is.Not.Null, "target Y must be present after linking");
@@ -153,10 +153,10 @@ public class NodeLinkAutoPositionTests
         NodeDetails source = await CreatePositionedNode(svc, "Source", 10.0, 20.0);
         NodeDetails target = await CreatePositionedNode(svc, "Target", 100.0, 200.0);
 
-        await svc.LinkNodes(source.Id, target.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(source.Id!.Value, target.Id!.Value, callerId: 0, isAdmin: true);
 
-        NodeDetails fetchedSource = await svc.GetNodeById(source.Id, callerId: 0, isAdmin: true);
-        NodeDetails fetchedTarget = await svc.GetNodeById(target.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetchedSource = await svc.GetNodeById(source.Id!.Value, callerId: 0, isAdmin: true);
+        NodeDetails fetchedTarget = await svc.GetNodeById(target.Id!.Value, callerId: 0, isAdmin: true);
 
         Assert.That(fetchedSource.X, Is.Not.Null, "source X must be present");
         Assert.That(fetchedSource.Y, Is.Not.Null, "source Y must be present");
@@ -185,10 +185,10 @@ public class NodeLinkAutoPositionTests
         NodeDetails source = await svc.CreateNode(new NodeDetails { Type = "doc", Name = "Source" }, callerId: 0);
         NodeDetails target = await svc.CreateNode(new NodeDetails { Type = "doc", Name = "Target" }, callerId: 0);
 
-        await svc.LinkNodes(source.Id, target.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(source.Id!.Value, target.Id!.Value, callerId: 0, isAdmin: true);
 
-        NodeDetails fetchedSource = await svc.GetNodeById(source.Id, callerId: 0, isAdmin: true);
-        NodeDetails fetchedTarget = await svc.GetNodeById(target.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetchedSource = await svc.GetNodeById(source.Id!.Value, callerId: 0, isAdmin: true);
+        NodeDetails fetchedTarget = await svc.GetNodeById(target.Id!.Value, callerId: 0, isAdmin: true);
 
         double sourceX = fetchedSource.X ?? 0.0;
         double sourceY = fetchedSource.Y ?? 0.0;
@@ -221,9 +221,9 @@ public class NodeLinkAutoPositionTests
         NodeDetails source = await svc.CreateNode(new NodeDetails { Type = "doc", Name = "Source" }, callerId: 0);
         NodeDetails target = await CreatePositionedNode(svc, "Target", 300.0, 400.0);
 
-        await svc.LinkNodes(source.Id, target.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(source.Id!.Value, target.Id!.Value, callerId: 0, isAdmin: true);
 
-        NodeDetails fetchedSource = await svc.GetNodeById(source.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetchedSource = await svc.GetNodeById(source.Id!.Value, callerId: 0, isAdmin: true);
 
         Assert.That(fetchedSource.X, Is.Not.Null, "source X must be set after linking to positioned target");
         Assert.That(fetchedSource.Y, Is.Not.Null, "source Y must be set after linking to positioned target");

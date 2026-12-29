@@ -86,13 +86,13 @@ public class LinkedToPostgresManualTests
         NodeDetails b = await Create(svc, "NodeB");
         NodeDetails c = await Create(svc, "NodeC");
 
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(
-            new NodeFilter { LinkedTo = [a.Id], Count = 100 }, callerId: 0, isAdmin: true);
+            new NodeFilter { LinkedTo = [a.Id!.Value], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(b.Id),
                 "B is linked to A — must appear when LinkedTo=A");
@@ -119,12 +119,12 @@ public class LinkedToPostgresManualTests
 
         NodeDetails seed = await svc.CreateNode(new NodeDetails { Type = "task", Name = "PrivateSeed", Access = NodeAccess.None }, callerId: 1);
         NodeDetails neighbour = await svc.CreateNode(new NodeDetails { Type = "task", Name = "Neighbour", Access = NodeAccess.Read }, callerId: 1);
-        await svc.LinkNodes(seed.Id, neighbour.Id, callerId: 1, isAdmin: false);
+        await svc.LinkNodes(seed.Id!.Value, neighbour.Id!.Value, callerId: 1, isAdmin: false);
 
         List<NodeDetails> ownerResults = await CollectPage(await svc.ListPaged(
-            new NodeFilter { LinkedTo = [seed.Id], Count = 100 }, callerId: 1, isAdmin: false));
+            new NodeFilter { LinkedTo = [seed.Id!.Value], Count = 100 }, callerId: 1, isAdmin: false));
         List<NodeDetails> strangerResults = await CollectPage(await svc.ListPaged(
-            new NodeFilter { LinkedTo = [seed.Id], Count = 100 }, callerId: 2, isAdmin: false));
+            new NodeFilter { LinkedTo = [seed.Id!.Value], Count = 100 }, callerId: 2, isAdmin: false));
 
         Assert.Multiple(() => {
             Assert.That(ownerResults.Select(n => n.Id), Is.EquivalentTo(new[] { neighbour.Id }),

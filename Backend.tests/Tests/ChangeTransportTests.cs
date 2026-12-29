@@ -151,7 +151,7 @@ public class ChangeTransportTests {
         List<long> neighbours = [];
         for (int index = 0; index < 40; ++index)
             neighbours.Add(await fixture.MemberAsync(new string('t', 200)));
-        long center = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "center", Links = neighbours.ToArray() }, fixture.OwnerId)).Id;
+        long center = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "center", Links = neighbours.ToArray() }, fixture.OwnerId)).Id!.Value;
         await fixture.SettleAsync();
         await using NodeChangeFeedConnection first = await OpenNodes(fixture, "id", neighbours[0]);
         await using NodeChangeFeedConnection last = await OpenNodes(fixture, "id", neighbours[^1]);

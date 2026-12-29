@@ -51,7 +51,7 @@ public class EmbeddingModelGuardTests
         NodeService service = new(fixture.EntityManager, Disabled, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
         NodeDetails node = await service.CreateNode(new NodeDetails { Type = "doc", Name = "vectored" }, callerId: 0);
         await fixture.EntityManager.DBClient.NonQueryAsync("UPDATE node SET embedding = x'00000000' WHERE id = @1", node.Id);
-        return node.Id;
+        return node.Id!.Value;
     }
 
     [Test, Parallelizable]

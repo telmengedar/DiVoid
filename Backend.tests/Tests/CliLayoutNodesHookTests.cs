@@ -62,7 +62,7 @@ public class CliLayoutNodesHookTests {
         long userId = await entities.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.Permissions, u => u.CreatedAt)
             .Values("layout-subscriber", true, "[\"read\",\"write\"]", DateTime.UtcNow).ReturnID().ExecuteAsync();
         NodeService nodes = new(entities, new EmbeddingCapability(false), new UnitOfWorkRunner(entities, new ChangeHub(), []));
-        long nodeId = (await nodes.CreateNode(new NodeDetails { Name = "unpositioned" }, userId)).Id;
+        long nodeId = (await nodes.CreateNode(new NodeDetails { Name = "unpositioned" }, userId)).Id!.Value;
         await nodes.RegisterHook(new NodeHook { NodeId = nodeId, UserId = userId, Tag = "cli-layout" }, userId, false);
         return (userId, nodeId);
     }

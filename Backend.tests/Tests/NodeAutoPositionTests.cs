@@ -69,7 +69,7 @@ public class NodeAutoPositionTests
 
         // create anchor node and give it an explicit position via PATCH
         NodeDetails anchor = await svc.CreateNode(new NodeDetails { Type = "doc", Name = "Anchor" }, callerId: 0);
-        await svc.Patch(anchor.Id,
+        await svc.Patch(anchor.Id!.Value,
             [new Pooshit.AspNetCore.Services.Patches.PatchOperation { Op = "replace", Path = "/X", Value = 100.0 }, new Pooshit.AspNetCore.Services.Patches.PatchOperation { Op = "replace", Path = "/Y", Value = 200.0 }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -77,13 +77,13 @@ public class NodeAutoPositionTests
         NodeDetails created = await svc.CreateNode(new NodeDetails {
             Type = "task",
             Name = "AutoPositioned",
-            Links = [anchor.Id]
+            Links = [anchor.Id!.Value]
         }, callerId: 0);
 
         // re-read to confirm the position was persisted, not just echoed
-        NodeDetails fetched = await svc.GetNodeById(created.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetched = await svc.GetNodeById(created.Id!.Value, callerId: 0, isAdmin: true);
 
-        (double expectedX, double expectedY) = Expected(fetched.Id, 100.0, 200.0);
+        (double expectedX, double expectedY) = Expected(fetched.Id!.Value, 100.0, 200.0);
 
         Assert.That(fetched.X, Is.Not.Null, "X must be present in GET response");
         Assert.That(fetched.Y, Is.Not.Null, "Y must be present in GET response");
@@ -111,7 +111,7 @@ public class NodeAutoPositionTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails anchor = await svc.CreateNode(new NodeDetails { Type = "doc", Name = "Anchor" }, callerId: 0);
-        await svc.Patch(anchor.Id,
+        await svc.Patch(anchor.Id!.Value,
             [new Pooshit.AspNetCore.Services.Patches.PatchOperation { Op = "replace", Path = "/X", Value = 500.0 }, new Pooshit.AspNetCore.Services.Patches.PatchOperation { Op = "replace", Path = "/Y", Value = 600.0 }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -120,10 +120,10 @@ public class NodeAutoPositionTests
             Name = "ExplicitPosition",
             X = 42.5,
             Y = 99.0,
-            Links = [anchor.Id]
+            Links = [anchor.Id!.Value]
         }, callerId: 0);
 
-        NodeDetails fetched = await svc.GetNodeById(created.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetched = await svc.GetNodeById(created.Id!.Value, callerId: 0, isAdmin: true);
 
         Assert.That(fetched.X, Is.Not.Null);
         Assert.That(fetched.Y, Is.Not.Null);
@@ -153,10 +153,10 @@ public class NodeAutoPositionTests
         NodeDetails created = await svc.CreateNode(new NodeDetails {
             Type = "task",
             Name = "NoAnchor",
-            Links = [target.Id]
+            Links = [target.Id!.Value]
         }, callerId: 0);
 
-        NodeDetails fetched = await svc.GetNodeById(created.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetched = await svc.GetNodeById(created.Id!.Value, callerId: 0, isAdmin: true);
 
         // X/Y may be null (not in default list fields) or 0 — both are acceptable as "at origin"
         double x = fetched.X ?? 0.0;
@@ -186,7 +186,7 @@ public class NodeAutoPositionTests
             Name = "NoLinks"
         }, callerId: 0);
 
-        NodeDetails fetched = await svc.GetNodeById(created.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetched = await svc.GetNodeById(created.Id!.Value, callerId: 0, isAdmin: true);
 
         double x = fetched.X ?? 0.0;
         double y = fetched.Y ?? 0.0;

@@ -40,7 +40,7 @@ public class NodeSubstanceEmbeddingIsolationTests
         try
         {
             await patchSvc.Patch(
-                node.Id,
+                node.Id!.Value,
                 [new PatchOperation { Op = "replace", Path = "/name", Value = "S9_Renamed" }],
                 callerId: 0, isAdmin: true, CancellationToken.None);
         }
@@ -53,7 +53,7 @@ public class NodeSubstanceEmbeddingIsolationTests
         try
         {
             await patchSvc.Patch(
-                node.Id,
+                node.Id!.Value,
                 [new PatchOperation { Op = "replace", Path = "/substance", Value = "S9|after" }],
                 callerId: 0, isAdmin: true, CancellationToken.None);
         }
@@ -91,12 +91,12 @@ public class NodeSubstanceEmbeddingIsolationTests
             callerId: 0);
 
         await seedSvc.UploadContent(
-            node.Id,
+            node.Id!.Value,
             "text/markdown",
             new MemoryStream(Encoding.UTF8.GetBytes("# C7 v1 body that must survive the failed upload")),
             callerId: 0, isAdmin: true, CancellationToken.None);
         await seedSvc.Patch(
-            node.Id,
+            node.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/substance", Value = "C7|must-survive-rollback" }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -104,7 +104,7 @@ public class NodeSubstanceEmbeddingIsolationTests
         try
         {
             await uploadSvc.UploadContent(
-                node.Id,
+                node.Id!.Value,
                 "text/markdown",
                 new MemoryStream(Encoding.UTF8.GetBytes("# C7 v2 body that must not commit")),
                 callerId: 0, isAdmin: true, CancellationToken.None);

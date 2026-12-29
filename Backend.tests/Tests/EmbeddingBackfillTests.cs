@@ -44,7 +44,7 @@ public class EmbeddingBackfillTests
         // Seed one text-content node — its Embedding must remain null after the backfill no-op.
         NodeDetails node = await nodeSvc.CreateNode(new NodeDetails { Type = "doc", Name = "ShouldNotBeEmbedded" }, callerId: 0);
         byte[] content = Encoding.UTF8.GetBytes("some markdown text");
-        await nodeSvc.UploadContent(node.Id, "text/markdown", new MemoryStream(content), callerId: 0, isAdmin: true);
+        await nodeSvc.UploadContent(node.Id!.Value, "text/markdown", new MemoryStream(content), callerId: 0, isAdmin: true);
 
         // Run backfill with capability disabled.
         await backfill.RunAsync();
@@ -95,7 +95,7 @@ public class EmbeddingBackfillTests
 
         NodeDetails node = await nodeSvc.CreateNode(new NodeDetails { Type = "asset", Name = "" }, callerId: 0);
         byte[] content = [0x89, 0x50, 0x4E, 0x47]; // PNG magic bytes
-        await nodeSvc.UploadContent(node.Id, "image/png", new MemoryStream(content), callerId: 0, isAdmin: true);
+        await nodeSvc.UploadContent(node.Id!.Value, "image/png", new MemoryStream(content), callerId: 0, isAdmin: true);
 
         EmbeddingBackfillService backfill = MakeBackfill(fixture, EnabledCapability);
 
@@ -117,7 +117,7 @@ public class EmbeddingBackfillTests
 
         NodeDetails node = await nodeSvc.CreateNode(new NodeDetails { Type = "asset", Name = "PngWithName" }, callerId: 0);
         byte[] content = [0x89, 0x50, 0x4E, 0x47]; // PNG magic bytes
-        await nodeSvc.UploadContent(node.Id, "image/png", new MemoryStream(content), callerId: 0, isAdmin: true);
+        await nodeSvc.UploadContent(node.Id!.Value, "image/png", new MemoryStream(content), callerId: 0, isAdmin: true);
 
         EmbeddingBackfillService backfill = MakeBackfill(fixture, EnabledCapability);
 
@@ -190,8 +190,8 @@ public class EmbeddingBackfillTests
         NodeService nodeSvc = MakeNodeService(fixture);
         NodeDetails node = await nodeSvc.CreateNode(new NodeDetails { Type = "doc", Name = name }, callerId: 0);
         if (content != null)
-            await nodeSvc.UploadContent(node.Id, contentType!, new MemoryStream(content), callerId: 0, isAdmin: true);
-        return node.Id;
+            await nodeSvc.UploadContent(node.Id!.Value, contentType!, new MemoryStream(content), callerId: 0, isAdmin: true);
+        return node.Id!.Value;
     }
 
     static byte[] Bytes(int length) => Encoding.UTF8.GetBytes(new string('x', length));
@@ -293,7 +293,7 @@ public class EmbeddingBackfillTests
     static async Task<long> SeedSkipEmbedding(DatabaseFixture fixture, string name)
     {
         NodeDetails node = await MakeNodeService(fixture).CreateNode(new NodeDetails { Type = "doc", Name = name, SkipEmbedding = true }, callerId: 0);
-        return node.Id;
+        return node.Id!.Value;
     }
 
     [Test, Parallelizable]
