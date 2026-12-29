@@ -69,7 +69,7 @@ export function TopNav() {
   ];
 
   return (
-    <header className="h-12 border-b border-border flex items-center px-4 gap-4 shrink-0">
+    <header className="h-12 border-b border-border flex items-center px-4 gap-4 shrink-0 max-sm:h-auto max-sm:flex-wrap max-sm:gap-y-1 max-sm:py-2">
       {/* App name */}
       <NavLink
         to={ROUTES.HOME}
@@ -80,10 +80,10 @@ export function TopNav() {
       </NavLink>
 
       {/* Separator */}
-      <div className="w-px h-5 bg-border" role="separator" aria-hidden="true" />
+      <div className="w-px h-5 bg-border max-sm:hidden" role="separator" aria-hidden="true" />
 
       {/* Mode-switch tabs */}
-      <nav aria-label="Application modes" className="flex items-center gap-1">
+      <nav aria-label="Application modes" className="flex items-center gap-1 max-sm:order-last max-sm:w-full">
         {navLinks.map(({ to, label, Icon }) => (
           <NavLink
             key={to}
@@ -91,6 +91,7 @@ export function TopNav() {
             className={({ isActive }) =>
               cn(
                 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+                'max-sm:flex-1 max-sm:justify-center max-sm:gap-1 max-sm:px-1 max-sm:py-2',
                 isActive
                   ? 'bg-accent text-accent-foreground'
                   : 'text-muted-foreground hover:text-foreground hover:bg-muted',

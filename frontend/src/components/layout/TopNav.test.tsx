@@ -63,3 +63,22 @@ describe('TopNav user menu', () => {
     expect(screen.queryByRole('menuitem', { name: 'Sign out' })).not.toBeInTheDocument();
   });
 });
+
+describe('TopNav on a narrow window', () => {
+  it('wraps the header and gives the application modes a full-width row of their own', () => {
+    render(
+      <MemoryRouter>
+        <ApiKeyProvider>
+          <TopNav />
+        </ApiKeyProvider>
+      </MemoryRouter>,
+    );
+
+    const modes = screen.getByRole('navigation', { name: 'Application modes' });
+    expect(screen.getByRole('banner')).toHaveClass('max-sm:h-auto', 'max-sm:flex-wrap');
+    expect(modes).toHaveClass('max-sm:order-last', 'max-sm:w-full');
+    for (const name of ['Search', 'Workspace', 'Tasks', 'Wiki']) {
+      expect(screen.getByRole('link', { name })).toHaveClass('max-sm:flex-1', 'max-sm:px-1');
+    }
+  });
+});
