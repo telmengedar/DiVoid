@@ -107,7 +107,11 @@ public class ApiKeyService : IApiKeyService {
             : apiKey.ExpiresAt?.ToUniversalTime();
         if (expiresAt <= DateTime.UtcNow)
             throw new ArgumentException("expiresAt must lie in the future.");
-        return await InsertKey(apiKey.UserId, apiKey.Permissions, GenerateFullKey(), null, expiresAt: expiresAt);
+        if (apiKey.UserId is not { } userId)
+            throw new ArgumentException("userId is required, a key without a user can never authenticate.");
+        if (await database.Load<User>(DB.Count()).Where(u => u.Id == userId).ExecuteScalarAsync<long>() == 0)
+            throw new NotFoundException<User>(userId);
+        return await InsertKey(userId, apiKey.Permissions, GenerateFullKey(), null, expiresAt: expiresAt);
     }
 
     /// <inheritdoc />
@@ -412,14 +416,14 @@ public class ApiKeyService : IApiKeyService {
 
     static string KeyIdOf(string fullKey) => fullKey[..fullKey.IndexOf('.')];
 
-    async Task<ApiKeyDetails> InsertKey(long? userId, string[] permissions, string fullKey, Transaction transaction, DateTime? enrollmentExpiresAt = null, DateTime? expiresAt = null) {
+    async Task<ApiKeyDetails> InsertKey(long userId, string[] permissions, string fullKey, Transaction transaction, DateTime? enrollmentExpiresAt = null, DateTime? expiresAt = null) {
         string keyId = KeyIdOf(fullKey);
         DateTime now = DateTime.UtcNow;
         bool enabled = enrollmentExpiresAt == null;
 
         long id = await database.Insert<ApiKey>()
                                 .Columns(k => k.UserId, k => k.KeyId, k => k.KeyHash, k => k.Permissions, k => k.Enabled, k => k.CreatedAt, k => k.ExpiresAt, k => k.EnrollmentExpiresAt)
-                                .Values(userId ?? 0, keyId, ComputeHmac(fullKey), Json.WriteString(permissions), enabled, now, expiresAt, enrollmentExpiresAt)
+                                .Values(userId, keyId, ComputeHmac(fullKey), Json.WriteString(permissions), enabled, now, expiresAt, enrollmentExpiresAt)
                                 .ReturnID()
                                 .ExecuteAsync(transaction);
 
