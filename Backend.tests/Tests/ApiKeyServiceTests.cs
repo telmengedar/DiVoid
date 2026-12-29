@@ -34,6 +34,13 @@ public class ApiKeyServiceTests
         return new(fixture.EntityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(fixture.EntityManager, new ChangeHub(), []));
     }
 
+    static Task<long> AddUser(DatabaseFixture fixture) =>
+        fixture.EntityManager.Insert<User>()
+            .Columns(u => u.Name, u => u.Enabled, u => u.CreatedAt)
+            .Values("key-owner", true, DateTime.UtcNow)
+            .ReturnID()
+            .ExecuteAsync();
+
     // -----------------------------------------------------------------------
     // Storage hashing round-trip
     // -----------------------------------------------------------------------
@@ -44,8 +51,11 @@ public class ApiKeyServiceTests
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
 
+        await AddUser(fixture);
+        long userId = await AddUser(fixture);
+
         ApiKeyDetails result = await svc.CreateApiKey(new ApiKeyParameters {
-            UserId = 7,
+            UserId = userId,
             Permissions = ["read", "write"]
         });
 
@@ -55,7 +65,7 @@ public class ApiKeyServiceTests
             Assert.That(result.PlaintextKey, Is.Not.Empty);
             Assert.That(result.PlaintextKey, Does.Contain("."));
             Assert.That(result.Permissions, Is.EqualTo(new[] { "read", "write" }));
-            Assert.That(result.UserId, Is.EqualTo(7));
+            Assert.That(result.UserId, Is.EqualTo(userId));
             Assert.That(result.Enabled, Is.True);
         });
     }
@@ -66,7 +76,8 @@ public class ApiKeyServiceTests
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
 
-        ApiKeyDetails result = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
+        long userId = await AddUser(fixture);
+        ApiKeyDetails result = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
 
         // Verify the raw DB row has hash, not the plaintext key
         ApiKey? raw = await fixture.EntityManager.Load<ApiKey>()
@@ -84,8 +95,9 @@ public class ApiKeyServiceTests
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
 
+        long userId = await AddUser(fixture);
         ApiKeyDetails result = await svc.CreateApiKey(new ApiKeyParameters {
-            UserId = 1,
+            UserId = userId,
             Permissions = ["admin"]
         });
 
@@ -296,7 +308,8 @@ public class ApiKeyServiceTests
     {
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
-        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
+        long userId = await AddUser(fixture);
+        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
 
         ApiKeyDetails fetched = await svc.GetApiKeyById(created.Id!.Value);
 
@@ -322,13 +335,15 @@ public class ApiKeyServiceTests
     {
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
-        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
+        long userId = await AddUser(fixture);
+        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
+        long target = await AddUser(fixture);
 
         ApiKeyDetails updated = await svc.UpdateApiKey(
             created.Id!.Value,
-            new PatchOperation { Op = "replace", Path = "/userid", Value = 99L });
+            new PatchOperation { Op = "replace", Path = "/userid", Value = target });
 
-        Assert.That(updated.UserId, Is.EqualTo(99));
+        Assert.That(updated.UserId, Is.EqualTo(target));
     }
 
     [Test]
@@ -346,7 +361,8 @@ public class ApiKeyServiceTests
     {
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
-        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
+        long userId = await AddUser(fixture);
+        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
 
         await svc.UpdateApiKey(
             created.Id!.Value,
@@ -361,7 +377,8 @@ public class ApiKeyServiceTests
     {
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
-        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
+        long userId = await AddUser(fixture);
+        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
 
         await svc.DeleteApiKey(created.Id!.Value);
 
@@ -400,7 +417,8 @@ public class ApiKeyServiceTests
     {
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
-        await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["admin"] });
+        long userId = await AddUser(fixture);
+        await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["admin"] });
 
         bool result = await svc.AnyAdminKeyExists();
         Assert.That(result, Is.True);
@@ -411,7 +429,8 @@ public class ApiKeyServiceTests
     {
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
-        await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read", "write"] });
+        long userId = await AddUser(fixture);
+        await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read", "write"] });
 
         bool result = await svc.AnyAdminKeyExists();
         Assert.That(result, Is.False);
@@ -422,7 +441,8 @@ public class ApiKeyServiceTests
     {
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
-        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["admin"], ExpiresAt = DateTime.UtcNow.AddHours(1) });
+        long userId = await AddUser(fixture);
+        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["admin"], ExpiresAt = DateTime.UtcNow.AddHours(1) });
         Assert.That(await svc.AnyAdminKeyExists(), Is.True);
         DateTime? past = DateTime.UtcNow.AddSeconds(-1);
         long id = created.Id!.Value;
@@ -442,8 +462,9 @@ public class ApiKeyServiceTests
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
 
-        await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
-        await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["write"] });
+        long userId = await AddUser(fixture);
+        await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
+        await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["write"] });
 
         var writer = svc.ListApiKeys(new ListFilter { Count = 10 });
         byte[] buffer;
@@ -506,7 +527,8 @@ public class ApiKeyServiceTests
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
 
-        ApiKeyDetails result = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["admin"] });
+        long userId = await AddUser(fixture);
+        ApiKeyDetails result = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["admin"] });
         Assert.That(result.Permissions, Is.EqualTo(new[] { "admin" }));
     }
 
@@ -516,8 +538,9 @@ public class ApiKeyServiceTests
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
 
+        long userId = await AddUser(fixture);
         ApiKeyDetails result = await svc.CreateApiKey(new ApiKeyParameters {
-            UserId = 1,
+            UserId = userId,
             Permissions = ["admin", "read", "write"]
         });
         Assert.That(result.Permissions, Has.Length.EqualTo(3));
@@ -532,7 +555,8 @@ public class ApiKeyServiceTests
     {
         using DatabaseFixture fixture = new();
         ApiKeyService svc = MakeService(fixture);
-        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = 1, Permissions = ["read"] });
+        long userId = await AddUser(fixture);
+        ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
 
         // Simulate a read-path details object (PlaintextKey is null, as returned by BuildDetails / GetApiKeyById)
         ApiKeyDetails readShape = await svc.GetApiKeyById(created.Id!.Value);
