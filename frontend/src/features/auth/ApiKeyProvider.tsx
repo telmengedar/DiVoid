@@ -11,6 +11,7 @@ interface Boundary {
   queries: QueryClient;
   controller: AbortController;
   identity?: UserDetails;
+  keyId?: string;
   release: () => void;
 }
 
@@ -79,6 +80,7 @@ export function ApiKeyProvider({ children }: { children: ReactNode }) {
       if (current.current !== next) return;
       if (!identity.enabled) throw new DivoidApiError(401, 'unauthorized', 'Account disabled');
       next.identity = identity;
+      next.keyId = candidate.split('.')[0];
       next.queries.setQueryData(['whoami'], identity);
       setChecking(false);
     } catch (failure) {
@@ -104,6 +106,7 @@ export function ApiKeyProvider({ children }: { children: ReactNode }) {
         isAuthenticated: Boolean(boundary.identity),
         isLoading: checking,
         identity: boundary.identity,
+        keyId: boundary.keyId,
         error,
         client: boundary.client,
         login,

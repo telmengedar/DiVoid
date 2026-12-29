@@ -114,6 +114,33 @@ describe('DeleteNodeDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it('disables the confirm button and says so while the node is being deleted', async () => {
+    let release = () => {};
+    const answered = new Promise<void>((resolve) => { release = resolve; });
+    server.use(
+      http.delete(`${BASE_URL}/nodes/:id`, async () => {
+        await answered;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    const onDeleted = vi.fn();
+
+    render(
+      <Wrapper>
+        <DeleteNodeDialog open onOpenChange={vi.fn()} node={sampleNode} onDeleted={onDeleted} />
+      </Wrapper>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /^delete$/i }));
+
+    expect(await screen.findByRole('button', { name: 'Deleting…' })).toBeDisabled();
+
+    release();
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledOnce());
+  });
+
   it('keeps dialog open and shows error toast on 500', async () => {
     server.use(
       http.delete(`${BASE_URL}/nodes/:id`, () =>

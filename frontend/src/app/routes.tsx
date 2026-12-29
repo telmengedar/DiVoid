@@ -31,6 +31,10 @@ const TasksPage = lazy(() =>
   import('@/features/tasks/TasksPage').then((m) => ({ default: m.TasksPage })),
 );
 
+const ApiKeysPage = lazy(() =>
+  import('@/features/apiKeys/ApiKeysPage').then((m) => ({ default: m.ApiKeysPage })),
+);
+
 // Wiki W1 routes (task #413).
 const WikiPage = lazy(() =>
   import('@/features/wiki/WikiPage').then((m) => ({ default: m.WikiPage })),
@@ -96,6 +100,17 @@ export function AppRoutes() {
             <ProtectedRoute>
               <AppShell>
                 <WorkspacePage />
+              </AppShell>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path={ROUTES.API_KEYS}
+          element={
+            <ProtectedRoute>
+              <AppShell>
+                <ApiKeysPage />
               </AppShell>
             </ProtectedRoute>
           }

@@ -89,6 +89,21 @@ export interface UserDetails {
   organizationId?: number | null;
 }
 
+/** Mirrors the backend ApiKeyDetails DTO; times without a zone mark are UTC. */
+export interface ApiKeyDetails {
+  id: number;
+  userId: number;
+  /** Public first half of the key, never the secret. */
+  keyId: string;
+  permissions: string[];
+  enabled: boolean;
+  createdAt: string;
+  lastUsedAt?: string | null;
+  expiresAt?: string | null;
+  /** Set only on a waiting enrollment: until when its token can be redeemed. */
+  enrollmentExpiresAt?: string | null;
+}
+
 // ─── API error ────────────────────────────────────────────────────────────────
 
 /**

@@ -42,6 +42,8 @@ export const ROUTES = {
   SEARCH: '/search',
   NODE_DETAIL: (id: number) => `/nodes/${id}`,
   WORKSPACE: '/workspace',
+  /** Administration of API keys. */
+  API_KEYS: '/api-keys',
   TASKS: '/tasks',
   /** Task drill-down: org list → project list → task list */
   TASKS_ORG: (orgId: number) => `/tasks/orgs/${orgId}`,
@@ -58,6 +60,11 @@ export const ROUTES = {
 export const API = {
   USERS: {
     ME: '/users/me',
+    LIST: '/users',
+  },
+  API_KEYS: {
+    LIST: '/apikeys',
+    DETAIL: (id: number) => `/apikeys/${id}`,
   },
   NODES: {
     LIST: '/nodes',
