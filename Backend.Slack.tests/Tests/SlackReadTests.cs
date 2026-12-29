@@ -42,7 +42,7 @@ public sealed class SlackReadTests {
         await fixture.PostEventAsync(fixture.Message());
         long messageId = (await fixture.RecordsAsync()).Single().MessageId;
         string recipient = await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read");
-        string administrator = await fixture.Database.AddApiKeyAsync(fixture.ListOwnerId, SlackFixture.Pepper, "admin", "read");
+        string administrator = await fixture.Database.AddApiKeyAsync(fixture.AdministratorId, SlackFixture.Pepper, "admin", "read");
 
         HttpResponseMessage own = await fixture.GetAsync(ActivityOf(messageId), recipient);
         HttpResponseMessage other = await fixture.GetAsync(ActivityOf(messageId), administrator);
@@ -67,7 +67,7 @@ public sealed class SlackReadTests {
         await fixture.PostEventAsync(fixture.Message());
         long[] ids = (await fixture.RecordsAsync()).Select(record => record.MessageId).ToArray();
         string recipient = await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read");
-        string other = await fixture.Database.AddApiKeyAsync(fixture.ListOwnerId, SlackFixture.Pepper, "read");
+        string other = await fixture.Database.AddApiKeyAsync(fixture.AdministratorId, SlackFixture.Pepper, "read");
         string address = ListOf([ids[0], ids[1], ids[2] + 100], new QueryParameter("sort", "messageid"),
             new QueryParameter("descending", "true"), new QueryParameter("count", "1"));
 

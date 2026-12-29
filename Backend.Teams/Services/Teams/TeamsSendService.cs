@@ -1,8 +1,7 @@
-using System.Globalization;
 using System.Net;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
-using Backend.Services.OperatorLists;
+using Backend.Services.Settings;
 using Backend.Services.Transactions;
 using Backend.Services.Users;
 using Microsoft.Teams.Apps;
@@ -23,7 +22,8 @@ public sealed class TeamsSendService : ITeamsSendService {
     readonly ConversationClient connector;
     readonly IUserService users;
     readonly ITeamsDirectoryService directory;
-    readonly IOperatorListReader lists;
+    readonly ISettingStore settings;
+    readonly TeamsSenderSetting senderSetting;
     readonly ILogger<TeamsSendService> logger;
 
     /// <summary>Creates the proactive sends.</summary>
@@ -33,31 +33,30 @@ public sealed class TeamsSendService : ITeamsSendService {
     /// <param name="connector">The authenticated native Connector client.</param>
     /// <param name="users">The core user checks.</param>
     /// <param name="directory">The observed targets.</param>
-    /// <param name="lists">The operator lists.</param>
+    /// <param name="settings">The stored settings.</param>
+    /// <param name="senderSetting">The setting naming the allowed senders.</param>
     /// <param name="logger">The application failure logger.</param>
     public TeamsSendService(IEntityManager database, UnitOfWorkRunner units, TeamsRoutingOptions options, ConversationClient connector, IUserService users,
-        ITeamsDirectoryService directory, IOperatorListReader lists, ILogger<TeamsSendService> logger) {
+        ITeamsDirectoryService directory, ISettingStore settings, TeamsSenderSetting senderSetting,
+        ILogger<TeamsSendService> logger) {
         this.database = database;
         this.units = units;
         this.options = options;
         this.connector = connector;
         this.users = users;
         this.directory = directory;
-        this.lists = lists;
+        this.settings = settings;
+        this.senderSetting = senderSetting;
         this.logger = logger;
     }
 
     /// <inheritdoc />
     public async Task<bool> MaySendAsync(long callerId, Transaction transaction = null) {
-        (OperatorListState state, string[] lines) = await lists.ReadAsync("teams-allowed-senders", transaction);
-        bool listed = state switch {
-            OperatorListState.Present => lines.Contains(callerId.ToString(CultureInfo.InvariantCulture)),
-            OperatorListState.Absent => options.AllowedSenderIds.Contains(callerId),
-            _ => false
-        };
+        long[] senders = await settings.Read(senderSetting, transaction);
+        bool listed = senders?.Contains(callerId) ?? options.AllowedSenderIds.Contains(callerId);
         if (!listed || !await users.IsEnabled(callerId, transaction))
             return false;
-        if (state == OperatorListState.Absent)
+        if (senders == null)
             logger.LogWarning("event=teams.senders.fallback userId={UserId}", callerId);
         return true;
     }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using Backend.Extensions;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
 using Backend.Models.Teams;
@@ -17,10 +18,10 @@ using Pooshit.Ocelot.Tokens;
 
 namespace Backend.tests.Tests;
 
-/// <summary>Who may send freely to Teams by the operator list and, while none counts, by the configured senders.</summary>
+/// <summary>Who may send freely to Teams by the setting and, while it is not set, by the configured senders.</summary>
 [TestFixture, Parallelizable]
-public class TeamsSenderListTests {
-    const string Nobody = "999999";
+public class TeamsSenderSettingTests {
+    const long Nobody = 999999;
 
     static readonly byte[] FileBytes = Encoding.UTF8.GetBytes("%PDF sender list");
 
@@ -52,12 +53,17 @@ public class TeamsSenderListTests {
         fixture.Host.Send(HttpMethod.Get, Rest.Path("api/teams/messages", id.ToString("D")),
             fixture.UserToken(caller ?? fixture.Database.RecipientId));
 
-    static Task<HttpResponseMessage> Stage(TeamsRoutingFixture fixture, Guid id) {
+    static Task<HttpResponseMessage> Stage(TeamsRoutingFixture fixture, Guid id) =>
+        Upload(fixture, Rest.Path("api/teams/messages", id.ToString("D"), "file"));
+
+    static Task<HttpResponseMessage> StageReply(TeamsRoutingFixture fixture, long message, Guid id) =>
+        Upload(fixture, Rest.Path("api/messages", message, "replies", id.ToString("D"), "file"));
+
+    static Task<HttpResponseMessage> Upload(TeamsRoutingFixture fixture, string address) {
         MultipartFormDataContent form = new();
         form.Add(new StringContent(Json.WriteString(Descriptor()), Encoding.UTF8, "application/json"), "metadata");
         form.Add(new ByteArrayContent(FileBytes), "file", "report.pdf");
-        return fixture.Host.Send(HttpMethod.Put, Rest.Path("api/teams/messages", id.ToString("D"), "file"),
-            fixture.UserToken(fixture.Database.RecipientId), form);
+        return fixture.Host.Send(HttpMethod.Put, address, fixture.UserToken(fixture.Database.RecipientId), form);
     }
 
     static async Task Status(HttpResponseMessage response, HttpStatusCode status, string? code = null) {
@@ -73,83 +79,130 @@ public class TeamsSenderListTests {
         await Status(await Receipt(fixture, Guid.NewGuid(), userId), allowed ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden,
             allowed ? "send-not-found" : "send-forbidden");
 
-    /// <summary>Each state of the list decides for a listed user and for the built-in user 2.</summary>
-    /// <param name="scenario">The list as it stands.</param>
-    /// <param name="listedMay">Whether the user the list is about may send.</param>
+    /// <summary>Each state of the setting decides for a listed user and for the built-in user 2.</summary>
+    /// <param name="scenario">The setting as it stands.</param>
+    /// <param name="listedMay">Whether the user the setting is about may send.</param>
     /// <param name="userTwoMay">Whether user 2 may send.</param>
     /// <returns>The asynchronous check.</returns>
     [TestCase("without-user-two", true, false)]
     [TestCase("with-user-two", true, true)]
-    [TestCase("absent", false, true)]
-    [TestCase("owner-without-admin", false, true)]
-    [TestCase("writable-by-everyone", false, true)]
-    [TestCase("writable-by-organization", false, true)]
-    [TestCase("two-lists", false, false)]
-    [TestCase("not-text", false, false)]
-    [TestCase("note-on-the-line", false, false), Parallelizable]
-    public async Task AuthorizeSendAsync_SenderListState_DecidesWhoMaySend(string scenario, bool listedMay, bool userTwoMay) {
+    [TestCase("empty", false, false)]
+    [TestCase("not-set", false, true)]
+    [TestCase("former-node-only", false, true), Parallelizable]
+    public async Task AuthorizeSendAsync_SettingState_DecidesWhoMaySend(string scenario, bool listedMay, bool userTwoMay) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         Assert.That(database.BridgeId, Is.EqualTo(2));
         await database.Entities.Update<User>().Set(user => user.Enabled == true, user => user.Permissions == "[\"read\",\"write\"]")
             .Where(user => user.Id == database.BridgeId).ExecuteAsync();
         long listed = database.RecipientId;
-        string content = listed.ToString();
         if (scenario == "with-user-two")
-            await database.AddSenderListAsync($"{listed}\r\n {database.BridgeId}\t");
+            await database.SetSendersAsync(listed, database.BridgeId);
         if (scenario == "without-user-two")
-            await database.AddSenderListAsync(content);
-        if (scenario == "owner-without-admin")
-            await database.AddSenderListAsync(content, listed);
-        if (scenario == "writable-by-everyone")
-            await database.AddSenderListAsync(content, access: NodeAccess.Read | NodeAccess.Write);
-        if (scenario == "writable-by-organization")
-            await database.AddSenderListAsync(content, access: NodeAccess.Read | NodeAccess.OrgWrite);
-        if (scenario == "two-lists") {
-            await database.AddSenderListAsync(content);
-            await database.AddSenderListAsync(content);
-        }
-        if (scenario == "not-text")
-            await database.AddSenderListAsync(content, contentType: "application/octet-stream");
-        if (scenario == "note-on-the-line")
-            await database.AddSenderListAsync($"{listed} # me");
+            await database.SetSendersAsync(listed);
+        if (scenario == "empty")
+            await database.SetSendersAsync();
+        if (scenario == "former-node-only")
+            await database.AddNodeAsync("teams-allowed-senders", listed.ToString());
 
         await MaySend(fixture, listed, listedMay);
         await MaySend(fixture, database.BridgeId, userTwoMay);
     }
 
-    /// <summary>A configured sender loses the right as soon as a list without the user counts.</summary>
+    /// <summary>A sender setting stored over the settings endpoint decides, and deleting it brings the configured senders back.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task MaySendAsync_ConfiguredSender_CountsOnlyWithoutList() {
+    public async Task AuthorizeSendAsync_SendersSetOverTheEndpoint_ReplacesConfiguredSendersWhileSet() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database, Configured(database.RecipientId));
+        string address = Rest.Path("api/settings", TeamsRoutingDatabase.SenderSetting);
+        string administrator = fixture.UserToken(database.OtherId);
+
+        await Status(await fixture.Host.Send(HttpMethod.Put, address, administrator,
+            new StringContent("{\"value\":[" + database.OtherId + "]}", Encoding.UTF8, "application/json")), HttpStatusCode.OK);
+        await MaySend(fixture, database.OtherId, true);
+        await MaySend(fixture, database.RecipientId, false);
+        await Status(await fixture.Host.Send(HttpMethod.Delete, address, administrator), HttpStatusCode.OK);
+        await MaySend(fixture, database.RecipientId, true);
+        await MaySend(fixture, database.OtherId, false);
+    }
+
+    /// <summary>A stored value which can not be read is an error and never falls back to the configured senders.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task MaySendAsync_StoredSendersUnreadable_Returns500() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database, Configured(database.RecipientId));
+        await database.Entities.ReplaceMetadata(TeamsRoutingDatabase.SenderSetting, "garbage");
+
+        await Status(await Receipt(fixture, Guid.NewGuid()), HttpStatusCode.InternalServerError);
+    }
+
+    /// <summary>A free file send which can not be authorized fails, and the worker goes on to the next transfer and then to its other work.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task ProcessFileTransferAsync_StoredSendersUnreadable_FailsFreeSendAndGoesOn() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using LogCapture capture = new();
+        using TeamsRoutingFixture fixture = new(database, configureServices: services => services.AddLogging(logging => logging.AddProvider(capture)));
+        await Seed(fixture);
+        long message = (await database.Entities.Load<TeamsMessageOrigin>().ExecuteEntityAsync()).MessageId;
+        await database.SetSendersAsync(database.RecipientId);
+        Guid send = Guid.NewGuid();
+        await Status(await Stage(fixture, send), HttpStatusCode.OK);
+        await Status(await Send(fixture, Request(send, true)), HttpStatusCode.OK);
+        Guid reply = Guid.NewGuid();
+        await Status(await StageReply(fixture, message, reply), HttpStatusCode.OK);
+        MessageReplyRequest answer = new() { ReplyId = reply.ToString("D"), Format = "file", File = Descriptor() };
+        await Status(await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "replies"), fixture.UserToken(database.RecipientId),
+            new StringContent(Json.WriteString(answer), Encoding.UTF8, "application/json")), HttpStatusCode.OK);
+        await database.Entities.ReplaceMetadata(TeamsRoutingDatabase.SenderSetting, "garbage");
+        ITeamsFileTransferService files = fixture.Host.Services.GetRequiredService<ITeamsFileTransferService>();
+
+        Assert.That(await files.ProcessFileTransferAsync(default), Is.True);
+        Assert.That(await files.ProcessFileTransferAsync(default), Is.True);
+        Assert.That(await files.ProcessFileTransferAsync(default), Is.False);
+
+        Assert.That((await database.Entities.Load<TeamsFileTransfer>().Where(row => row.MessageId == 0).ExecuteEntityAsync()).Stage,
+            Is.EqualTo("failed"));
+        Assert.That((await database.Entities.Load<TeamsFileTransfer>().Where(row => row.MessageId == message).ExecuteEntityAsync()).Stage,
+            Is.EqualTo("awaiting-consent"));
+        Assert.That(fixture.Host.Connector.Bodies, Has.Count.EqualTo(1));
+        Assert.That(capture.Entries.Count(entry => entry.Level == LogLevel.Error && entry.Fields.ContainsKey("Operation")), Is.EqualTo(1));
+    }
+
+    /// <summary>A configured sender loses the right as soon as the setting is set without the user.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    public async Task MaySendAsync_ConfiguredSender_CountsOnlyWhileNotSet() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database, Configured(database.RecipientId));
         await MaySend(fixture, database.RecipientId, true);
 
-        await database.AddSenderListAsync(Nobody);
+        await database.SetSendersAsync(Nobody);
 
         await MaySend(fixture, database.RecipientId, false);
     }
 
-    /// <summary>A line added to or deleted from the list counts from the next send, receipt and file staging on.</summary>
+    /// <summary>A user added to or removed from the setting counts from the next send, receipt and file staging on.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task AuthorizeSendAsync_SenderListEdited_TakesEffectWithoutRestart() {
+    public async Task AuthorizeSendAsync_SendersChanged_TakesEffectWithoutRestart() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         await Seed(fixture);
-        long list = await database.AddSenderListAsync(Nobody);
+        await database.SetSendersAsync(Nobody);
         Guid id = Guid.NewGuid();
         await Status(await Send(fixture, Request(id)), HttpStatusCode.Forbidden, "send-forbidden");
         await Status(await Receipt(fixture, id), HttpStatusCode.Forbidden, "send-forbidden");
         await Status(await Stage(fixture, Guid.NewGuid()), HttpStatusCode.Forbidden, "send-forbidden");
 
-        await database.SetContentAsync(list, $"{Nobody}\n{database.RecipientId}");
+        await database.SetSendersAsync(Nobody, database.RecipientId);
         await Status(await Send(fixture, Request(id)), HttpStatusCode.OK);
         await Status(await Receipt(fixture, id), HttpStatusCode.OK);
         await Status(await Stage(fixture, Guid.NewGuid()), HttpStatusCode.OK);
 
-        await database.SetContentAsync(list, Nobody);
+        await database.SetSendersAsync(Nobody);
         await Status(await Send(fixture, Request(Guid.NewGuid())), HttpStatusCode.Forbidden, "send-forbidden");
         await Status(await Receipt(fixture, id), HttpStatusCode.Forbidden, "send-forbidden");
         await Status(await Stage(fixture, Guid.NewGuid()), HttpStatusCode.Forbidden, "send-forbidden");
@@ -170,13 +223,13 @@ public class TeamsSenderListTests {
             services.AddSingleton(manager);
         });
         await Seed(fixture);
-        long list = await database.AddSenderListAsync(database.RecipientId.ToString());
+        await database.SetSendersAsync(database.RecipientId);
         Guid id = Guid.NewGuid();
         bool file = kind == "file";
         if (file)
             await Status(await Stage(fixture, id), HttpStatusCode.OK);
         revocation.OnNextTransaction(transaction =>
-            database.SetContentAsync(list, Nobody, transaction: transaction).GetAwaiter().GetResult());
+            database.SetSendersAsync(transaction, Nobody).GetAwaiter().GetResult());
 
         await Status(await Send(fixture, Request(id, file)), HttpStatusCode.Forbidden, "send-forbidden");
 
@@ -188,12 +241,12 @@ public class TeamsSenderListTests {
         await Status(await Send(fixture, Request(id, file)), HttpStatusCode.OK);
     }
 
-    /// <summary>The worker stops a file transfer of a sender who was removed from the list.</summary>
+    /// <summary>The worker stops a file transfer of a sender who was removed from the setting.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public Task ProcessFileTransferAsync_SenderRemovedFromList_FailsWithoutNativeCall() => TransferAfterRightLost(false);
+    public Task ProcessFileTransferAsync_SenderRemovedFromSetting_FailsWithoutNativeCall() => TransferAfterRightLost(false);
 
-    /// <summary>The worker stops a file transfer of a listed sender whose account was disabled.</summary>
+    /// <summary>The worker stops a file transfer of an allowed sender whose account was disabled.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public Task ProcessFileTransferAsync_ListedSenderDisabled_FailsWithoutNativeCall() => TransferAfterRightLost(true);
@@ -202,7 +255,7 @@ public class TeamsSenderListTests {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         await Seed(fixture);
-        long list = await database.AddSenderListAsync(database.RecipientId.ToString());
+        await database.SetSendersAsync(database.RecipientId);
         Guid id = Guid.NewGuid();
         await Status(await Stage(fixture, id), HttpStatusCode.OK);
         await Status(await Send(fixture, Request(id, true)), HttpStatusCode.OK);
@@ -210,12 +263,12 @@ public class TeamsSenderListTests {
         if (disabled)
             await Enable(database, false);
         else
-            await database.SetContentAsync(list, Nobody);
+            await database.SetSendersAsync(Nobody);
 
         Assert.That(await files.ProcessFileTransferAsync(default), Is.True);
 
         await Enable(database, true);
-        await database.SetContentAsync(list, database.RecipientId.ToString());
+        await database.SetSendersAsync(database.RecipientId);
         using HttpResponseMessage response = await Receipt(fixture, id);
         TeamsSendReceipt receipt = Json.Read<TeamsSendReceipt>(await response.Content.ReadAsStringAsync());
         Assert.That(receipt.State, Is.EqualTo("failed"));
@@ -226,21 +279,21 @@ public class TeamsSenderListTests {
     static Task<long> Enable(TeamsRoutingDatabase database, bool enabled) =>
         database.Entities.Update<User>().Set(user => user.Enabled == enabled).Where(user => user.Id == database.RecipientId).ExecuteAsync();
 
-    /// <summary>An approval whose handler is not on the list cannot be dispatched and a click on its sent card decides nothing.</summary>
+    /// <summary>An approval whose handler the setting does not name cannot be dispatched and a click on its sent card decides nothing.</summary>
     /// <param name="postgres">Whether to use PostgreSQL.</param>
     /// <returns>The asynchronous check.</returns>
     [TestCase(false), TestCase(true), Parallelizable]
-    public async Task DispatchApproval_HandlerNotOnSenderList_IsInvalid(bool postgres) {
+    public async Task DispatchApproval_HandlerNotAllowedSender_IsInvalid(bool postgres) {
         using TeamsApprovalFixture fixture = await TeamsApprovalFixture.Create(postgres);
-        string handler = fixture.Handler.UserId!.Value.ToString();
-        long list = await fixture.Database.AddSenderListAsync(handler);
+        long handler = fixture.Handler.UserId!.Value;
+        await fixture.Database.SetSendersAsync(handler);
         TeamsApprovalRegistration sent = fixture.Manifest();
         TeamsApprovalRegistration waiting = fixture.Manifest();
         foreach (TeamsApprovalRegistration manifest in new[] { sent, waiting })
             await Status(await fixture.Send(HttpMethod.Post, "", fixture.Registrar, Json.WriteString(manifest)), HttpStatusCode.OK);
         await Status(await fixture.Send(HttpMethod.Put, "/" + sent.ApprovalId + "/messages/card", fixture.Handler), HttpStatusCode.OK);
 
-        await fixture.Database.SetContentAsync(list, Nobody);
+        await fixture.Database.SetSendersAsync(Nobody);
 
         TeamsApprovalView view = await View(fixture, waiting.ApprovalId);
         Assert.That(view.Eligibility.Reason, Is.EqualTo("binding_invalidated"));
@@ -250,7 +303,7 @@ public class TeamsSenderListTests {
         await Status(await fixture.Routing.Host.Post(fixture.Routing.Host.Token(),
             TeamsApprovalFixture.Activity("unlisted-click", sent.ApprovalId)), HttpStatusCode.OK);
         Assert.That((await View(fixture, sent.ApprovalId)).Decision, Is.Null);
-        await fixture.Database.SetContentAsync(list, handler);
+        await fixture.Database.SetSendersAsync(handler);
         await Status(await fixture.Routing.Host.Post(fixture.Routing.Host.Token(),
             TeamsApprovalFixture.Activity("listed-click", sent.ApprovalId)), HttpStatusCode.OK);
         Assert.That((await View(fixture, sent.ApprovalId)).Decision.Answer, Is.EqualTo("yes"));
@@ -263,7 +316,7 @@ public class TeamsSenderListTests {
         return Json.Read<TeamsApprovalView>(body);
     }
 
-    /// <summary>A send the configured senders allow is logged and one the list allows is not.</summary>
+    /// <summary>A send the configured senders allow is logged and one the setting allows is not.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task MaySendAsync_FallbackDecides_IsLogged() {
@@ -279,19 +332,19 @@ public class TeamsSenderListTests {
         Assert.That(capture.Messages.Count(message => message == expected), Is.EqualTo(1));
         Assert.That(capture.Entries.Count(entry => entry.Level == LogLevel.Warning && entry.Fields.ContainsKey("UserId")), Is.EqualTo(1));
 
-        await database.AddSenderListAsync(database.RecipientId.ToString());
+        await database.SetSendersAsync(database.RecipientId);
         await MaySend(fixture, database.RecipientId, true);
         Assert.That(capture.Messages.Count(message => message == expected), Is.EqualTo(1));
     }
 
-    /// <summary>A user who is not listed still lists their own targets and people.</summary>
+    /// <summary>A user who may not send still lists their own targets and people.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
-    public async Task ListTargets_CallerNotOnSenderList_StaysReadable() {
+    public async Task ListTargets_CallerNotAllowedSender_StaysReadable() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = new(database);
         await Seed(fixture);
-        await database.AddSenderListAsync(Nobody);
+        await database.SetSendersAsync(Nobody);
         await MaySend(fixture, database.RecipientId, false);
 
         foreach (string resource in new[] { "targets", "people" }) {

@@ -2,6 +2,7 @@ using Backend.Extensions.Startup;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
 using Backend.Services.ReplyChannels;
+using Backend.Services.Settings;
 using Backend.Services.Teams;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Schemas;
@@ -17,6 +18,8 @@ public sealed class TeamsModule : IServerModule {
             return;
         services.AddSingleton(new TeamsRoutingOptions(configuration));
         services.AddSingleton<TeamsApprovalOptions>();
+        services.AddTransient<TeamsSenderSetting>();
+        services.AddTransient<Setting>(provider => provider.GetRequiredService<TeamsSenderSetting>());
         services.AddSingleton(TimeProvider.System);
         services.AddTransient<ITeamsGraphBindingService, TeamsGraphBindingService>();
         services.AddTransient<ITeamsIngestService, TeamsIngestService>();

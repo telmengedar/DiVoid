@@ -405,9 +405,9 @@ public sealed class SlackFileTests {
     [Description("A sender removed from the list while the bytes go up is refused and nothing is staged.")]
     public async Task PutFile_SenderRemovedDuringUpload_Returns403() {
         using SlackFixture fixture = await SlackFixture.CreateAsync(allowSender: false);
-        long list = await fixture.AddSenderListAsync(fixture.RecipientId.ToString());
+        await fixture.SetSendersAsync(fixture.RecipientId);
         fixture.Slack.Overrides["file-host"] = async _ => {
-            await fixture.Database.SetContentAsync(list, "");
+            await fixture.SetSendersAsync();
             return new HttpResponseMessage(HttpStatusCode.OK);
         };
 

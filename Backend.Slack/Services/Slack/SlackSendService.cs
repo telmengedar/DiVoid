@@ -1,10 +1,9 @@
-using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 using Backend.Errors.Exceptions;
 using Backend.Models.Messages;
 using Backend.Models.Slack;
-using Backend.Services.OperatorLists;
+using Backend.Services.Settings;
 using Backend.Services.Users;
 using Pooshit.Json;
 using Pooshit.Ocelot.Clients;
@@ -17,7 +16,8 @@ public sealed class SlackSendService : ISlackSendService {
     readonly IUserService users;
     readonly ISlackDeliveryService delivery;
     readonly ISlackWebApi api;
-    readonly IOperatorListReader lists;
+    readonly ISettingStore settings;
+    readonly SlackSenderSetting senderSetting;
     readonly TimeProvider clock;
     readonly ILogger<SlackSendService> logger;
 
@@ -25,23 +25,25 @@ public sealed class SlackSendService : ISlackSendService {
     /// <param name="users">The core user checks.</param>
     /// <param name="delivery">The sending to Slack.</param>
     /// <param name="api">The opening of direct conversations.</param>
-    /// <param name="lists">The trusted operator lists.</param>
+    /// <param name="settings">The stored settings.</param>
+    /// <param name="senderSetting">The setting naming the allowed senders.</param>
     /// <param name="clock">The source of the opening time limit.</param>
     /// <param name="logger">The failure logger.</param>
-    public SlackSendService(IUserService users, ISlackDeliveryService delivery, ISlackWebApi api, IOperatorListReader lists,
-        TimeProvider clock, ILogger<SlackSendService> logger) {
+    public SlackSendService(IUserService users, ISlackDeliveryService delivery, ISlackWebApi api, ISettingStore settings,
+        SlackSenderSetting senderSetting, TimeProvider clock, ILogger<SlackSendService> logger) {
         this.users = users;
         this.delivery = delivery;
         this.api = api;
-        this.lists = lists;
+        this.settings = settings;
+        this.senderSetting = senderSetting;
         this.clock = clock;
         this.logger = logger;
     }
 
     /// <inheritdoc />
     public async Task AuthorizeAsync(long callerId, Transaction transaction = null) {
-        string[] senders = (await lists.ReadAsync("slack-allowed-senders", transaction)).Lines;
-        if (!senders.Contains(callerId.ToString(CultureInfo.InvariantCulture)) || !await users.IsEnabled(callerId, transaction))
+        long[] senders = await settings.Read(senderSetting, transaction);
+        if (senders?.Contains(callerId) != true || !await users.IsEnabled(callerId, transaction))
             throw new MessageReplyException(HttpStatusCode.Forbidden, "send_forbidden", "This caller is not allowed to send freely to Slack.");
     }
 
