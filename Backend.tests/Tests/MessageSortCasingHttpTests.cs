@@ -28,15 +28,15 @@ public class MessageSortCasingHttpTests {
     }
 
     static (long, long, long, string, string, DateTime) Values(MessageDetails message) =>
-        (((long?) message.Id).Value, ((long?) message.AuthorId).Value, ((long?) message.RecipientId).Value, message.Subject, message.Body, ((DateTime?) message.CreatedAt).Value.ToUniversalTime());
+        (message.Id!.Value, message.AuthorId!.Value, message.RecipientId!.Value, message.Subject, message.Body, message.CreatedAt!.Value.ToUniversalTime());
 
     static IComparable Key(MessageDetails message, string sort) => sort.ToLowerInvariant() switch {
-        "id" => message.Id,
-        "authorid" => message.AuthorId,
-        "recipientid" => message.RecipientId,
+        "id" => message.Id!.Value,
+        "authorid" => message.AuthorId!.Value,
+        "recipientid" => message.RecipientId!.Value,
         "subject" => message.Subject,
         "body" => message.Body,
-        _ => ((DateTime?) message.CreatedAt).Value.ToUniversalTime()
+        _ => message.CreatedAt!.Value.ToUniversalTime()
     };
 
     [TestCaseSource(nameof(SortCases)), Parallelizable]
