@@ -337,12 +337,13 @@ public class ApiKeyServiceTests
         ApiKeyService svc = MakeService(fixture);
         long userId = await AddUser(fixture);
         ApiKeyDetails created = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
+        long target = await AddUser(fixture);
 
         ApiKeyDetails updated = await svc.UpdateApiKey(
             created.Id!.Value,
-            new PatchOperation { Op = "replace", Path = "/userid", Value = 99L });
+            new PatchOperation { Op = "replace", Path = "/userid", Value = target });
 
-        Assert.That(updated.UserId, Is.EqualTo(99));
+        Assert.That(updated.UserId, Is.EqualTo(target));
     }
 
     [Test]

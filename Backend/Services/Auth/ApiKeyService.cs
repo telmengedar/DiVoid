@@ -521,6 +521,9 @@ public class ApiKeyService : IApiKeyService {
                 .Where(key => key.Id == keyId).ExecuteEntityAsync(work.Transaction);
             if (after.Enabled && after.EnrollmentExpiresAt != null)
                 throw new ArgumentException("A waiting enrollment cannot be enabled, only its redemption turns it into a key.");
+            if (patches.Any(patch => string.Equals(patch.Path, "/userId", StringComparison.OrdinalIgnoreCase))
+                && await database.Load<User>(DB.Count()).Where(u => u.Id == after.UserId).ExecuteScalarAsync<long>(work.Transaction) == 0)
+                throw new NotFoundException<User>(after.UserId);
             if (before.UserId != after.UserId || before.Enabled != after.Enabled || before.Permissions != after.Permissions || before.ExpiresAt != after.ExpiresAt)
                 work.RecordAuthority(keyId: keyId);
         }, serializable: false);
