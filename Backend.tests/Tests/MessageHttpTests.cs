@@ -343,7 +343,7 @@ public class MessageHttpTests
         Assert.That((int)listResponseA.StatusCode, Is.EqualTo(200));
         MessageDetails[] aMessages = await ReadMessagesAsync(listResponseA);
 
-        long[] aIds = Array.ConvertAll(aMessages, m => m.Id);
+        long[] aIds = Array.ConvertAll(aMessages, m => m.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(aIds, Does.Contain(msgBtoA),
                 "T5: caller A must see B→A (A is recipient)");
@@ -359,7 +359,7 @@ public class MessageHttpTests
         HttpResponseMessage listResponseB = await clientB.GetAsync("/api/messages");
         Assert.That((int)listResponseB.StatusCode, Is.EqualTo(200));
         MessageDetails[] bMessages = await ReadMessagesAsync(listResponseB);
-        long[] bIds = Array.ConvertAll(bMessages, m => m.Id);
+        long[] bIds = Array.ConvertAll(bMessages, m => m.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(bIds, Does.Contain(msgAtoB),
@@ -449,7 +449,7 @@ public class MessageHttpTests
         Assert.That((int)response.StatusCode, Is.EqualTo(200));
 
         MessageDetails[] messages = await ReadMessagesAsync(response);
-        long[] ids = Array.ConvertAll(messages, m => m.Id);
+        long[] ids = Array.ConvertAll(messages, m => m.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(msgBtoAdmin),
@@ -772,7 +772,7 @@ public class MessageHttpTests
         Assert.That((int)response.StatusCode, Is.EqualTo(200));
 
         MessageDetails[] messages = await ReadMessagesAsync(response);
-        long[] ids = Array.ConvertAll(messages, m => m.Id);
+        long[] ids = Array.ConvertAll(messages, m => m.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(msgAtoB),
@@ -809,7 +809,7 @@ public class MessageHttpTests
         Assert.That((int)response.StatusCode, Is.EqualTo(200));
 
         MessageDetails[] messages = await ReadMessagesAsync(response);
-        long[] ids = Array.ConvertAll(messages, m => m.Id);
+        long[] ids = Array.ConvertAll(messages, m => m.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(msgAtoB),
@@ -873,7 +873,7 @@ public class MessageHttpTests
         Assert.That((int)response.StatusCode, Is.EqualTo(200));
 
         MessageDetails[] messages = await ReadMessagesAsync(response);
-        long[] ids = Array.ConvertAll(messages, m => m.Id);
+        long[] ids = Array.ConvertAll(messages, m => m.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(msgToAdmin),

@@ -804,6 +804,14 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     }
 
     /// <summary>
+    /// requested field names in the letter case the list knows them; unknown names stay as requested
+    /// </summary>
+    static string[] CanonicalFields(string[] fields, NodeMapper mapper) {
+        string[] names = [.. mapper.FieldNames, "links", "linkDetails"];
+        return Array.ConvertAll(fields, field => Array.Find(names, name => string.Equals(name, field, StringComparison.OrdinalIgnoreCase)) ?? field);
+    }
+
+    /// <summary>
     /// materializes a page of rows and, per the requested flags, annotates each with inline
     /// neighbor ids (<see cref="NodeDetails.Links"/>) and/or inline edges
     /// (<see cref="NodeDetails.LinkDetails"/>). rows with no incident links/edges receive an
@@ -893,6 +901,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         filter.Fields ??= isSemantic
             ? [.. mapper.DefaultListFields, "similarity"]
             : mapper.DefaultListFields;
+        filter.Fields = CanonicalFields(filter.Fields, mapper);
 
         if (filter.Fields.Contains("content") && !filter.Fields.Contains("contentType"))
             filter.Fields = [.. filter.Fields, "contentType"];
@@ -972,6 +981,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         filter.Fields ??= isSemantic
             ? [.. mapper.DefaultListFields, "similarity"]
             : mapper.DefaultListFields;
+        filter.Fields = CanonicalFields(filter.Fields, mapper);
 
         if (filter.Fields.Contains("content") && !filter.Fields.Contains("contentType"))
             filter.Fields = [.. filter.Fields, "contentType"];

@@ -462,7 +462,7 @@ public class TeamsRoutingTests {
         Assert.That(normal.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         MessageDetails created = Json.Read<MessageDetails>(await normal.Content.ReadAsStringAsync());
         Assert.That(created.AuthorId, Is.EqualTo(database.RecipientId));
-        using HttpResponseMessage unavailable = await fixture.Reply(created.Id);
+        using HttpResponseMessage unavailable = await fixture.Reply(created.Id!.Value);
         Assert.That(unavailable.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
     }
