@@ -417,7 +417,7 @@ public class ApiKeyServiceTests
         Assert.That(result, Is.False);
     }
 
-    [Test]
+    [Test, Parallelizable]
     public async Task AnyAdminKeyExists_OnlyEndedAdminKey_ReturnsFalse()
     {
         using DatabaseFixture fixture = new();

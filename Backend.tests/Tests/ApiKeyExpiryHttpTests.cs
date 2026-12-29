@@ -27,11 +27,9 @@ public class ApiKeyExpiryHttpTests {
 
     static Task<ApiKey> Row(EnrollmentFixture fixture, long apiKeyId) => fixture.Database.Load<ApiKey>().Where(k => k.Id == apiKeyId).ExecuteEntityAsync();
 
-    static DateTime ReturnedExpiry(string body) {
-        string value = Regex.Match(body, "\"expiresAt\":\"([^\"]+)\"").Groups[1].Value;
-        Assert.That(value, Is.Not.Empty, body);
-        return DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).UtcDateTime;
-    }
+    static string ExpiryText(string body) => Regex.Match(body, "\"expiresAt\":\"([^\"]+)\"").Groups[1].Value;
+
+    static DateTime AsUtc(string text) => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).UtcDateTime;
 
     static async Task AssertStoredAndReturned(EnrollmentFixture fixture, long userId, string sent, DateTime expected) {
         (HttpStatusCode status, string body) = await Create(fixture, userId, Expiry($"\"{sent}\""));
@@ -40,8 +38,9 @@ public class ApiKeyExpiryHttpTests {
         (HttpStatusCode readStatus, string read) = await fixture.Send(HttpMethod.Get, Rest.Path("api", "apikeys", created.Id.ToString()), fixture.AdminKey);
         Assert.That(readStatus, Is.EqualTo(HttpStatusCode.OK), read);
 
-        Assert.That(ReturnedExpiry(body), Is.EqualTo(expected));
-        Assert.That(ReturnedExpiry(read), Is.EqualTo(expected));
+        Assert.That(ExpiryText(body), Does.EndWith("Z"), body);
+        Assert.That(AsUtc(ExpiryText(body)), Is.EqualTo(expected));
+        Assert.That(AsUtc(ExpiryText(read)), Is.EqualTo(expected), read);
         Assert.That((await Row(fixture, created.Id!.Value)).ExpiresAt, Is.EqualTo(expected));
         await fixture.LoggedIn(created.PlaintextKey);
     }

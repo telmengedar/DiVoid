@@ -54,7 +54,7 @@ curl -sS '<API address>/apikeys' -H "Authorization: Bearer $KEY" -H 'Content-Typ
 
 An ended key stays in the list with `enabled` still `true`. As long as the row of an ended `admin` key exists, its user can not be enrolled again and no key of that user can be exchanged; delete the row with `DELETE /api/apikeys/{id}` first.
 
-An expiry limits forgetting, not misuse: while it is valid, an `admin` key can change its own expiry or create further keys.
+An expiry limits forgetting, not misuse: while it is valid, an `admin` key can change its own expiry or create further keys. A temporary `enroll` key can leave permanent access behind too: an enrollment token it creates stays redeemable for its own 24 hours, and the key redeemed with it does not end.
 
 ### Requirements
 
