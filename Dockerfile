@@ -158,6 +158,9 @@ WORKDIR /app
 # tests are never skipped.
 COPY --from=test /app/publish .
 
+# Released scripts run as this user
+RUN useradd --no-create-home --uid 47339 divoid-script
+
 # The service binds to port 80 (see Backend/Hosting/ServiceHost.cs Kestrel config)
 EXPOSE 80
 

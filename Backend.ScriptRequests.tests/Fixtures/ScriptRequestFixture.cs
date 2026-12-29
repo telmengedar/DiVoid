@@ -50,7 +50,7 @@ public sealed class ScriptRequestFixture : IDisposable {
     readonly EmbeddingPostgresDatabase? postgres;
     readonly IHttpService http;
 
-    ScriptRequestFixture(IHost host, RSA rsa, RsaSecurityKey signingKey, EmbeddingPostgresDatabase? postgres, FakeTimeProvider clock, LogCapture logs, string scripts) {
+    ScriptRequestFixture(IHost host, RSA rsa, RsaSecurityKey signingKey, EmbeddingPostgresDatabase? postgres, FakeTimeProvider clock, LogCapture logs, string scripts, FakeScriptRunner runner) {
         this.host = host;
         this.rsa = rsa;
         this.signingKey = signingKey;
@@ -58,6 +58,7 @@ public sealed class ScriptRequestFixture : IDisposable {
         Clock = clock;
         Logs = logs;
         Scripts = scripts;
+        Runner = runner;
         http = new HttpService(host.GetTestServer().CreateHandler());
     }
 
@@ -69,6 +70,9 @@ public sealed class ScriptRequestFixture : IDisposable {
 
     /// <summary>The directory holding the known scripts.</summary>
     public string Scripts { get; }
+
+    /// <summary>The runs the host started.</summary>
+    public FakeScriptRunner Runner { get; }
 
     /// <summary>The application services.</summary>
     public IServiceProvider Services => host.Services;
@@ -111,8 +115,9 @@ public sealed class ScriptRequestFixture : IDisposable {
 
     /// <summary>Starts a host.</summary>
     /// <param name="onPostgres">Whether to run on PostgreSQL.</param>
+    /// <param name="expiryWorker">Whether overdue requests are ended in the background.</param>
     /// <returns>The running fixture.</returns>
-    public static async Task<ScriptRequestFixture> CreateAsync(bool onPostgres = false) {
+    public static async Task<ScriptRequestFixture> CreateAsync(bool onPostgres = false, bool expiryWorker = true) {
         EmbeddingPostgresDatabase? pg = null;
         if (onPostgres) {
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("POSTGRES_CONNECTION")))
@@ -129,12 +134,16 @@ public sealed class ScriptRequestFixture : IDisposable {
         FakeTimeProvider clock = new(new DateTimeOffset(DateTime.UtcNow.Date.AddHours(DateTime.UtcNow.Hour), TimeSpan.Zero));
         LogCapture logs = new();
 
-        IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule()], services => {
+        FakeScriptRunner runner = new();
+
+        IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule(runner)], services => {
             if (pg != null) {
                 services.RemoveAll<IEntityManager>();
                 services.AddSingleton(pg.Entities);
             }
 
+            if (!expiryWorker)
+                services.Remove(services.Single(service => service.ImplementationType == typeof(ScriptRequestExpiry)));
             services.RemoveAll<ScriptCatalog>();
             services.AddSingleton(new ScriptCatalog(scripts));
             services.AddSingleton<TimeProvider>(clock);
@@ -147,7 +156,7 @@ public sealed class ScriptRequestFixture : IDisposable {
         }, Configuration());
         await host.StartAsync();
 
-        ScriptRequestFixture fixture = new(host, rsa, signingKey, pg, clock, logs, scripts);
+        ScriptRequestFixture fixture = new(host, rsa, signingKey, pg, clock, logs, scripts, runner);
         fixture.ReleaserId = await fixture.AddUserAsync("releaser");
         Assert.That(fixture.ReleaserId, Is.EqualTo(1));
         fixture.AgentId = await fixture.AddUserAsync("agent", "write");
@@ -208,11 +217,55 @@ public sealed class ScriptRequestFixture : IDisposable {
         Parameters = new() { ["repository"] = "owner/name", ["commit"] = Commit, ["target"] = "master" }
     });
 
-    /// <summary>Stores a request of the agent.</summary>
+    /// <summary>Stores a request.</summary>
     /// <param name="subject">The subject of the answer.</param>
+    /// <param name="requesterId">Who asks, the agent by default.</param>
     /// <returns>The stored request.</returns>
-    public Task<ScriptRequestDetails> RequestAsync(string? subject = null) => Services.GetRequiredService<IScriptRequestService>()
-        .CreateAsync(AgentId, Json.Read<ScriptRequestParameters>(Promote(subject)));
+    public Task<ScriptRequestDetails> RequestAsync(string? subject = null, long? requesterId = null) => Services
+        .GetRequiredService<IScriptRequestService>()
+        .CreateAsync(requesterId ?? AgentId, Json.Read<ScriptRequestParameters>(Promote(subject)));
+
+    /// <summary>Fills the waiting requests with those of other requesters, five each.</summary>
+    /// <param name="count">How many requests.</param>
+    /// <returns>Task to await.</returns>
+    public async Task FillAsync(int count) {
+        for (int i = 0; i < count; i++)
+            await RequestAsync(requesterId: 1000 + i / 5);
+    }
+
+    /// <summary>Says Yes over HTTP.</summary>
+    /// <param name="id">The request.</param>
+    /// <param name="bearer">The key or token.</param>
+    /// <returns>Status and text of the answer.</returns>
+    public Task<(HttpStatusCode Status, string Body)> ApproveAsync(long id, string bearer) =>
+        SendAsync(HttpMethod.Post, Url(id.ToString(), "approval"), bearer);
+
+    /// <summary>Waits until a request is stored with a state.</summary>
+    /// <param name="id">The request.</param>
+    /// <param name="state">The awaited state.</param>
+    /// <returns>The row, whatever its state after ten seconds.</returns>
+    public async Task<ScriptRequest> WaitForAsync(long id, ScriptRequestState state) {
+        ScriptRequest row = await RowAsync(id);
+        for (int attempt = 0; attempt < 500 && row.State != state; attempt++) {
+            await Task.Delay(20);
+            row = await RowAsync(id);
+        }
+
+        return row;
+    }
+
+    /// <summary>Waits until the runner was asked to run.</summary>
+    /// <param name="count">The number of runs.</param>
+    /// <returns>Task to await.</returns>
+    public async Task WaitForRunsAsync(int count) {
+        for (int attempt = 0; attempt < 500 && Runner.Runs.Count < count; attempt++)
+            await Task.Delay(20);
+        Assert.That(Runner.Runs.Count, Is.EqualTo(count));
+    }
+
+    /// <summary>Stops the host as a shutdown does.</summary>
+    /// <returns>Task to await.</returns>
+    public Task StopAsync() => host.StopAsync();
 
     /// <summary>Says No over HTTP.</summary>
     /// <param name="id">The request.</param>

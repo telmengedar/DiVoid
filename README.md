@@ -261,17 +261,20 @@ A listed user must still be enabled to send. A stored value which can not be rea
 
 ### Script requests
 
-`Backend.ScriptRequests` is an optional module of the `Backend.Host` distribution. An agent asks to run a known script, a person decides. A known script is a file `scripts/<name>.sh` with its declaration `scripts/<name>.json` next to the binaries; none ships yet, and nothing is run yet.
+`Backend.ScriptRequests` is an optional module of the `Backend.Host` distribution. An agent asks to run a known script, a person decides. A known script is a file `scripts/<name>.sh` with its declaration `scripts/<name>.json` next to the binaries; none ships yet. After a Yes the script runs once.
 
 | Route | Who | What |
 |---|---|---|
 | `POST api/script-requests` | `write` | `script`, `parameters`, `reason`, optional `subject` |
 | `GET api/script-requests`, `GET api/script-requests/{id}` | `read` | list (`state`, `sort`, `count`, `continue`) and read |
+| `POST api/script-requests/{id}/approval` | a browser login of a user on the release list; never an API key | Yes; the script runs once, one script at a time (409 `script_runner_busy`) |
 | `POST api/script-requests/{id}/refusal` | a browser login of a user on the release list; never an API key | No, with an optional `reason` |
 
 A request waits 24 hours, at most ten wait at a time, and the requester gets a message when it is refused or expires.
 
-The module has its endpoints only with authentication enabled, `Keycloak:Authority` set and a release list; otherwise the log says why (`event=script-requests.off`). The release list is deployment configuration: `Scripts:Releasers`, the DiVoid user ids which may decide (`Scripts__Releasers__0=1`).
+The module has its endpoints only with authentication enabled, `Keycloak:Authority` set, a release list and a process which can switch to the script user (uid 47339; Linux, DiVoid started as root); otherwise the log says why (`event=script-requests.off`). The release list is deployment configuration: `Scripts:Releasers`, the DiVoid user ids which may decide (`Scripts__Releasers__0=1`).
+
+A script runs with `bash` as that user, without capabilities and without a way to gain rights, with no variables of DiVoid, the parameter values as arguments in the order of the declaration, and a fresh folder which is deleted afterwards. It can use the network and read what every user in the container can read; with the feature on, DiVoid closes its application folder and SQLite database file to other users at start. It is ended after its time limit (at most ten minutes), above 128 processes, above 256 MiB of disk or 20000 files, and above 256 MiB of memory or less when the container has less than that free beside a reserve of 48 MiB. At most five requests of one requester and ten altogether wait at a time. A run which DiVoid stops or loses ends as `unknown`.
 
 Which repositories a request may name is the setting `script-requests.repositories`, a list of `owner/name` which an administrator changes while DiVoid runs (`PUT /api/settings/script-requests.repositories`). Unset or empty allows none. It is read when a request is created; stored requests keep theirs.
 

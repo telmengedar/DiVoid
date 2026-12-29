@@ -86,7 +86,7 @@ public sealed class ScriptRequestExpiryTests {
     [TestCase(false), Parallelizable, Category("Unit")]
     [TestCase(true)]
     public async Task RefuseAsync_DueButStillStoredAsWaiting_Conflicts(bool postgres) {
-        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres);
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres, expiryWorker: false);
         ScriptRequestDetails request = await fixture.RequestAsync();
         await fixture.MakeDueAsync(request.Id);
 

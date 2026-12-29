@@ -50,6 +50,21 @@ public class ScriptRequestController(ILogger<ScriptRequestController> logger, IS
     [ProducesResponseType(404)]
     public Task<ScriptRequestDetails> Get(long id) => requests.GetAsync(id);
 
+    /// <summary>Says Yes to a waiting request and starts its script; only a browser login on the release list may.</summary>
+    /// <param name="id">The identifier.</param>
+    /// <returns>The running request.</returns>
+    [HttpPost("{id:long}/approval")]
+    [Authorize]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    public Task<ScriptRequestDetails> Approve(long id) {
+        logger.LogInformation("event=script-request.approve id={Id}", id);
+        return requests.ApproveAsync(User, id);
+    }
+
     /// <summary>Says No to a waiting request; only a browser login on the release list may.</summary>
     /// <param name="id">The identifier.</param>
     /// <param name="refusal">The optional reason.</param>
