@@ -172,6 +172,20 @@ public class EnrollmentHttpTests {
     }
 
     [Test, Parallelizable]
+    public async Task CreateEnrollment_UserWithEndedAdminKey_IsRefused([Values] bool postgres) {
+        using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
+        long userId = await fixture.Feed.AddUserAsync();
+        ApiKeyDetails admin = await fixture.Feed.AddKeyAsync(userId, ["admin"]);
+        await SetRowExpiry(fixture, admin.Id!.Value, DateTime.UtcNow.AddHours(-1));
+        await fixture.AssertNoLogin(admin.PlaintextKey);
+
+        (HttpStatusCode Status, string Body) created = await fixture.Enroll(fixture.AdminKey, new EnrollmentParameters { UserId = userId });
+
+        AssertStatus(created, HttpStatusCode.BadRequest);
+        Assert.That(ErrorText(created), Does.Contain("admin permission"));
+    }
+
+    [Test, Parallelizable]
     public async Task Redeem_TakenKeyId_IsRefusedAndTokenSurvives([Values] bool postgres) {
         using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
         EnrollmentDetails enrollment = await fixture.Enrolled(NewUser("Nova"));

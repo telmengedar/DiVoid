@@ -102,7 +102,12 @@ public class ApiKeyService : IApiKeyService {
     /// <inheritdoc />
     public async Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey) {
         ValidatePermissions(apiKey.Permissions);
-        return await InsertKey(apiKey.UserId, apiKey.Permissions, GenerateFullKey(), null);
+        DateTime? expiresAt = apiKey.ExpiresAt is { Kind: DateTimeKind.Unspecified } unzoned
+            ? DateTime.SpecifyKind(unzoned, DateTimeKind.Utc)
+            : apiKey.ExpiresAt?.ToUniversalTime();
+        if (expiresAt <= DateTime.UtcNow)
+            throw new ArgumentException("expiresAt must lie in the future.");
+        return await InsertKey(apiKey.UserId, apiKey.Permissions, GenerateFullKey(), null, expiresAt: expiresAt);
     }
 
     /// <inheritdoc />
@@ -407,20 +412,20 @@ public class ApiKeyService : IApiKeyService {
 
     static string KeyIdOf(string fullKey) => fullKey[..fullKey.IndexOf('.')];
 
-    async Task<ApiKeyDetails> InsertKey(long? userId, string[] permissions, string fullKey, Transaction transaction, DateTime? enrollmentExpiresAt = null) {
+    async Task<ApiKeyDetails> InsertKey(long? userId, string[] permissions, string fullKey, Transaction transaction, DateTime? enrollmentExpiresAt = null, DateTime? expiresAt = null) {
         string keyId = KeyIdOf(fullKey);
         DateTime now = DateTime.UtcNow;
         bool enabled = enrollmentExpiresAt == null;
 
         long id = await database.Insert<ApiKey>()
-                                .Columns(k => k.UserId, k => k.KeyId, k => k.KeyHash, k => k.Permissions, k => k.Enabled, k => k.CreatedAt, k => k.EnrollmentExpiresAt)
-                                .Values(userId ?? 0, keyId, ComputeHmac(fullKey), Json.WriteString(permissions), enabled, now, enrollmentExpiresAt)
+                                .Columns(k => k.UserId, k => k.KeyId, k => k.KeyHash, k => k.Permissions, k => k.Enabled, k => k.CreatedAt, k => k.ExpiresAt, k => k.EnrollmentExpiresAt)
+                                .Values(userId ?? 0, keyId, ComputeHmac(fullKey), Json.WriteString(permissions), enabled, now, expiresAt, enrollmentExpiresAt)
                                 .ReturnID()
                                 .ExecuteAsync(transaction);
 
         if (enabled)
-            logger.LogInformation("event=apikey.created keyId={KeyId} userId={UserId} permissions={Permissions}",
-                keyId, userId, string.Join(",", permissions));
+            logger.LogInformation("event=apikey.created keyId={KeyId} userId={UserId} permissions={Permissions} expiresAt={ExpiresAt:O}",
+                keyId, userId, string.Join(",", permissions), expiresAt);
 
         return new() {
             Id = id,
@@ -428,6 +433,7 @@ public class ApiKeyService : IApiKeyService {
             Permissions = permissions,
             Enabled = enabled,
             CreatedAt = now,
+            ExpiresAt = expiresAt,
             UserId = userId,
             PlaintextKey = fullKey
         };
@@ -530,8 +536,9 @@ public class ApiKeyService : IApiKeyService {
 
     /// <inheritdoc />
     public async Task<bool> AnyAdminKeyExists() {
+        DateTime now = DateTime.UtcNow;
         IAsyncEnumerable<ApiKey> keys = database.Load<ApiKey>()
-                                                .Where(k => k.Enabled == true)
+                                                .Where(k => k.Enabled == true && (k.ExpiresAt == null || k.ExpiresAt > now))
                                                 .ExecuteEntitiesAsync();
         await foreach (ApiKey key in keys) {
             if (string.IsNullOrEmpty(key.Permissions)) continue;

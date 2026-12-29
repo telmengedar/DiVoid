@@ -58,7 +58,8 @@ public class UserService : IUserService {
         User user = await database.Load<User>(u => u.Permissions).Where(u => u.Id == userId).ExecuteEntityAsync(transaction);
         if (GrantsAdmin(user?.Permissions))
             return true;
-        await foreach (ApiKey key in database.Load<ApiKey>(k => k.Permissions).Where(k => k.UserId == userId && k.Enabled).ExecuteEntitiesAsync(transaction))
+        DateTime now = DateTime.UtcNow;
+        await foreach (ApiKey key in database.Load<ApiKey>(k => k.Permissions).Where(k => k.UserId == userId && k.Enabled && (k.ExpiresAt == null || k.ExpiresAt > now)).ExecuteEntitiesAsync(transaction))
             if (GrantsAdmin(key.Permissions))
                 return true;
         return false;
