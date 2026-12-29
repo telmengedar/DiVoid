@@ -53,12 +53,7 @@ public sealed class TeamsSendService : ITeamsSendService {
     /// <inheritdoc />
     public async Task<bool> MaySendAsync(long callerId, Transaction transaction = null) {
         long[] senders = await settings.Read(senderSetting, transaction);
-        bool listed = senders?.Contains(callerId) ?? options.AllowedSenderIds.Contains(callerId);
-        if (!listed || !await users.IsEnabled(callerId, transaction))
-            return false;
-        if (senders == null)
-            logger.LogWarning("event=teams.senders.fallback userId={UserId}", callerId);
-        return true;
+        return senders != null && senders.Contains(callerId) && await users.IsEnabled(callerId, transaction);
     }
 
     /// <inheritdoc />

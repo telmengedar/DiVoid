@@ -29,9 +29,11 @@ public sealed class TeamsFileSendTests {
     static MessageFileDescriptor Descriptor(byte[]? bytes = null) => new() { Name = "report.pdf", ContentType = "application/pdf", Size = (bytes ?? Bytes).Length,
         Sha256 = Convert.ToHexString(SHA256.HashData(bytes ?? Bytes)).ToLowerInvariant() };
 
-    static TeamsRoutingFixture Fixture(TeamsRoutingDatabase db, TeamsAttachmentSourceHandler? source = null) => new(db,
-        new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() }, services =>
+    static async Task<TeamsRoutingFixture> Fixture(TeamsRoutingDatabase db, TeamsAttachmentSourceHandler? source = null) {
+        await db.SetSendersAsync(db.RecipientId);
+        return new(db, configureServices: services =>
             services.Configure<HttpClientFactoryOptions>("TeamsFileUpload", options => options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = source ?? new TeamsAttachmentSourceHandler())));
+    }
 
     static ITeamsFileTransferService Service(TeamsRoutingFixture fixture) => fixture.Host.Services.GetRequiredService<ITeamsFileTransferService>();
 
@@ -96,7 +98,7 @@ public sealed class TeamsFileSendTests {
             mime = request.Content.Headers.ContentType!.MediaType; length = request.Content.Headers.ContentLength;
             return new HttpResponseMessage(HttpStatusCode.Created);
         } };
-        using TeamsRoutingFixture fixture = Fixture(db, provider);
+        using TeamsRoutingFixture fixture = await Fixture(db, provider);
         Guid id = Guid.NewGuid(); await Start(fixture, id);
         Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("pending"));
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
@@ -133,7 +135,7 @@ public sealed class TeamsFileSendTests {
     [Test]
     public async Task ObjectConsentEchoUsesExistingProofAndAuthorityChecks() {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid();
         await Start(fixture, id);
         await Service(fixture).ProcessFileTransferAsync(default);
@@ -152,7 +154,7 @@ public sealed class TeamsFileSendTests {
     [Test]
     public async Task ConsentContextsUseSameSingletonOpaqueCorrelationObject() {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid();
         await Start(fixture, id);
         TeamsFileTransfer row = await db.Entities.Load<TeamsFileTransfer>().ExecuteEntityAsync();
@@ -184,7 +186,7 @@ public sealed class TeamsFileSendTests {
     [Test]
     public async Task LegacyScalarConsentEchoRemainsHandled() {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid();
         await Start(fixture, id);
         TeamsFileTransfer row = await db.Entities.Load<TeamsFileTransfer>().ExecuteEntityAsync();
@@ -238,7 +240,7 @@ public sealed class TeamsFileSendTests {
     public async Task ObjectConsentDuplicateConflictAndUnknownNeverReplay(bool legacy) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsAttachmentSourceHandler provider = new();
-        using TeamsRoutingFixture fixture = Fixture(db, provider);
+        using TeamsRoutingFixture fixture = await Fixture(db, provider);
         Guid id = Guid.NewGuid();
         await Start(fixture, id);
         fixture.Host.Connector.CancelSend = true;
@@ -268,8 +270,9 @@ public sealed class TeamsFileSendTests {
     public async Task ConsentContextProofIsOmittedFromSafeObservations(bool legacy) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
         using LogCapture logs = new();
-        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
-            services => services.AddLogging(builder => builder.AddProvider(logs)));
+        await db.SetSendersAsync(db.RecipientId);
+        using TeamsRoutingFixture fixture = new(db,
+            configureServices: services => services.AddLogging(builder => builder.AddProvider(logs)));
         Guid id = Guid.NewGuid();
         await Start(fixture, id);
         await Service(fixture).ProcessFileTransferAsync(default);
@@ -296,8 +299,9 @@ public sealed class TeamsFileSendTests {
     public async Task MalformedObjectConsentContextDoesNotDecideOrWrite(string defect) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
         using LogCapture logs = new();
-        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
-            services => services.AddLogging(builder => builder.AddProvider(logs)));
+        await db.SetSendersAsync(db.RecipientId);
+        using TeamsRoutingFixture fixture = new(db,
+            configureServices: services => services.AddLogging(builder => builder.AddProvider(logs)));
         Guid id = Guid.NewGuid();
         await Start(fixture, id);
         await Service(fixture).ProcessFileTransferAsync(default);
@@ -344,7 +348,7 @@ public sealed class TeamsFileSendTests {
     [TestCase("trailing"), TestCase("truncated"), TestCase("numeric-space")]
     public async Task MalformedConsentJsonReturnsBadRequest(string defect) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid();
         await Start(fixture, id);
         await Service(fixture).ProcessFileTransferAsync(default);
@@ -365,7 +369,7 @@ public sealed class TeamsFileSendTests {
     [Test]
     public async Task DeclineActorAndPromptBindingArePinned() {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsAttachmentSourceHandler provider = new(); using TeamsRoutingFixture fixture = Fixture(db, provider);
+        using TeamsAttachmentSourceHandler provider = new(); using TeamsRoutingFixture fixture = await Fixture(db, provider);
         Guid id = Guid.NewGuid(); await Start(fixture, id); await Service(fixture).ProcessFileTransferAsync(default);
         string context = Context(fixture);
         using HttpResponseMessage wrong = await Callback(fixture, Consent(context, actor: "other")); Assert.That(wrong.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
@@ -383,7 +387,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
     public async Task Stage_AllowedSenderWithoutWritePermission_Returns403() {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         await Ok(await Stage(fixture, Guid.NewGuid()));
         string read = Json.WriteString(new[] { "read" });
         await db.Entities.Update<User>().Set(user => user.Permissions == read).Where(user => user.Id == db.RecipientId).ExecuteAsync();
@@ -398,7 +402,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase("hash"), TestCase("length"), TestCase("extra"), TestCase("name"), TestCase("limit")]
     public async Task InvalidStageNeverPublishes(string defect) {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         MessageFileDescriptor descriptor = Descriptor();
         if (defect == "hash") descriptor.Sha256 = new string('0',64);
         if (defect == "length") descriptor.Size++;
@@ -414,7 +418,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [Test]
     public async Task FileStagesAreOwnerUuidAndDescriptorScoped() {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid(); await Seed(fixture); await Ok(await Stage(fixture, id)); await Ok(await Stage(fixture, id));
         using HttpResponseMessage other = await Stage(fixture, id, caller: db.OtherId); Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         MessageFileDescriptor changed = Descriptor(); changed.Name = "other.pdf";
@@ -432,7 +436,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase("groupChat"), TestCase("channel")]
     public async Task GroupFileIsUnsupportedBeforeNativeEffects(string type) {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid(); await Seed(fixture, type); await Ok(await Stage(fixture, id));
         using HttpResponseMessage send = await Send(fixture, Request(id)); Assert.That(send.StatusCode, Is.EqualTo(HttpStatusCode.Conflict), await send.Content.ReadAsStringAsync());
         Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
@@ -449,7 +453,7 @@ public sealed class TeamsFileSendTests {
             response.Headers.Location = new Uri("https://other.invalid/write?tempauth=redirect-private");
             return Task.FromResult(response);
         } };
-        using TeamsRoutingFixture fixture = Fixture(db, provider); Guid id = Guid.NewGuid(); await Start(fixture, id);
+        using TeamsRoutingFixture fixture = await Fixture(db, provider); Guid id = Guid.NewGuid(); await Start(fixture, id);
         await Service(fixture).ProcessFileTransferAsync(default); string context = Context(fixture);
         await Ok(await Callback(fixture, Consent(context))); await Service(fixture).ProcessFileTransferAsync(default);
         Assert.That((await Receipt(fixture, id)).State, Is.EqualTo("unknown"));
@@ -463,7 +467,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase(false), TestCase(true)]
     public async Task EarlyCallbackRequiresConfirmedPrompt(bool uncertain) {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid(); await Start(fixture, id);
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.Host.Connector.ResponseBarrier = release.Task;
@@ -546,7 +550,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase("consent-sending"), TestCase("upload-sending"), TestCase("final-sending")]
     public async Task RestartNeverReclaimsNativeWrite(string stage) {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid(); await Start(fixture,id);
         await db.Entities.Update<TeamsFileTransfer>().Set(x => x.Stage == stage, x => x.LeaseUntil == 1).ExecuteAsync();
         using IServiceScope restart = fixture.Host.Services.CreateScope();
@@ -560,7 +564,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [Test]
     public async Task ExpiryPurgesBytesAndKeepsSafeReceipt() {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid(); await Start(fixture,id); await Service(fixture).ProcessFileTransferAsync(default);
         string context = Context(fixture);
         await db.Entities.Update<TeamsFileTransfer>().Set(x => x.ExpiresAt == 1).ExecuteAsync();
@@ -580,7 +584,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase(false), TestCase(true)]
     public async Task CurrentAuthorityIsRecheckedBeforeUpload(bool uninstall) {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsAttachmentSourceHandler provider = new(); using TeamsRoutingFixture fixture = Fixture(db,provider);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsAttachmentSourceHandler provider = new(); using TeamsRoutingFixture fixture = await Fixture(db,provider);
         Guid id = Guid.NewGuid(); await Start(fixture,id); await Service(fixture).ProcessFileTransferAsync(default);
         await Ok(await Callback(fixture,Consent(Context(fixture))));
         if (uninstall) await db.Entities.Update<TeamsTarget>().Set(x => x.Installed == false).ExecuteAsync();
@@ -595,7 +599,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase("https://evil.invalid/x?tempauth=private"), TestCase("https://tenant.sharepoint.com/x"), TestCase("http://tenant.sharepoint.com/x?tempauth=private")]
     public async Task CallbackUploadQualificationAndOmissions(string url) {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid(); await Start(fixture,id); await Service(fixture).ProcessFileTransferAsync(default); string context = Context(fixture);
         Dictionary<string,object?> wire = Consent(context); ((Dictionary<string,object>)((Dictionary<string,object>)wire["value"]!)["uploadInfo"])["uploadUrl"] = url;
         using HttpResponseMessage reject = await Callback(fixture,wire); Assert.That(reject.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
@@ -614,7 +618,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase(false), TestCase(true)]
     public async Task BoundedChunkWriterMeasuresRealCeilingAndInterruption(bool interrupted) {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         long size = interrupted ? 2_500_000 : TeamsFileTransferService.MaxFileSendBytes;
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] piece = Enumerable.Repeat((byte)0x5a,65536).ToArray();
@@ -636,7 +640,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [Test]
     public async Task ConcurrentWorkersClaimOneConsentWrite() {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid(); await Start(fixture,id);
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.Host.Connector.ResponseBarrier = release.Task;
@@ -654,7 +658,8 @@ public sealed class TeamsFileSendTests {
     [Test]
     public async Task HostedWorkerDrainsCommittedFileRequest() {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
-        using TeamsRoutingFixture fixture = new(db,new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() }, services => services.AddHostedService<TeamsAttachmentCaptureWorker>());
+        await db.SetSendersAsync(db.RecipientId);
+        using TeamsRoutingFixture fixture = new(db, configureServices: services => services.AddHostedService<TeamsAttachmentCaptureWorker>());
         Guid id = Guid.NewGuid(); await Start(fixture,id);
         using CancellationTokenSource budget = new(TimeSpan.FromSeconds(10));
         while ((await Receipt(fixture,id)).File.Stage != "awaiting-consent") await Task.Delay(25,budget.Token);
@@ -666,7 +671,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase(false), TestCase(true)]
     public async Task FinalStageResumeAndUnknownAreDistinct(bool uncertain) {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid(); await Start(fixture,id); await Service(fixture).ProcessFileTransferAsync(default);
         await Ok(await Callback(fixture,Consent(Context(fixture)))); await Service(fixture).ProcessFileTransferAsync(default);
         fixture.Host.Connector.ResponseBody = uncertain ? "{}" : "{\"id\":\"final-card\"}";
@@ -685,7 +690,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase(false), TestCase(true)]
     public async Task PersonalCreationIsASeparateClaimedStage(bool uncertain) {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         await Seed(fixture,"channel"); Guid id = Guid.NewGuid(); await Ok(await Stage(fixture,id));
         TeamsPerson person = await db.Entities.Load<TeamsPerson>().ExecuteEntityAsync();
         TeamsSendRequest request = Request(id); request.Target = new() { UserId = person.UserId };
@@ -711,7 +716,7 @@ public sealed class TeamsFileSendTests {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
         byte[] markdown = Encoding.UTF8.GetBytes("# supplied Markdown\nü\0 literal bytes"); byte[]? uploaded = null;
         using TeamsAttachmentSourceHandler provider = new() { Respond = async (request, ct) => { uploaded = await request.Content!.ReadAsByteArrayAsync(ct); return new(HttpStatusCode.OK); } };
-        using TeamsRoutingFixture fixture = Fixture(db,provider); await Seed(fixture); Guid id = Guid.NewGuid();
+        using TeamsRoutingFixture fixture = await Fixture(db,provider); await Seed(fixture); Guid id = Guid.NewGuid();
         MessageFileDescriptor descriptor = Descriptor(markdown); descriptor.Name = "report.md"; descriptor.ContentType = "text/markdown";
         await Ok(await Stage(fixture,id,bytes:markdown,descriptor:descriptor));
         TeamsSendRequest request = Request(id); request.File = descriptor; await Ok(await Send(fixture,request));
@@ -729,7 +734,7 @@ public sealed class TeamsFileSendTests {
     /// <returns>The asynchronous boundary check.</returns>
     [TestCase("bot"), TestCase("tenant"), TestCase("conversation"), TestCase("personal"), TestCase("aad")]
     public async Task CallbackTupleCannotBeRebound(string dimension) {
-        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = Fixture(db);
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = await Fixture(db);
         Guid id = Guid.NewGuid(); await Seed(fixture);
         await db.Entities.Update<TeamsPerson>().Set(x => x.AadObjectId == "known-aad").ExecuteAsync();
         await Ok(await Stage(fixture,id)); await Ok(await Send(fixture,Request(id))); await Service(fixture).ProcessFileTransferAsync(default);
@@ -751,8 +756,9 @@ public sealed class TeamsFileSendTests {
     public async Task OrdinaryFileHttpFailurePreservesExceptionAndMessage() {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
         using LogCapture capture = new();
-        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
-            services => services.AddLogging(builder => builder.AddProvider(capture)));
+        await db.SetSendersAsync(db.RecipientId);
+        using TeamsRoutingFixture fixture = new(db,
+            configureServices: services => services.AddLogging(builder => builder.AddProvider(capture)));
         Guid id = Guid.NewGuid(); await Start(fixture, id);
         HttpRequestException expected = new("synthetic safe file-stage cause", null, HttpStatusCode.BadGateway);
         fixture.Host.Connector.Failure = expected;
@@ -770,8 +776,9 @@ public sealed class TeamsFileSendTests {
     public async Task KnownQuotingFileSdkFailureRetainsSafeFramesWithoutCapability(string stage) {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
         using LogCapture capture = new();
-        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
-            services => services.AddLogging(builder => builder.AddProvider(capture)));
+        await db.SetSendersAsync(db.RecipientId);
+        using TeamsRoutingFixture fixture = new(db,
+            configureServices: services => services.AddLogging(builder => builder.AddProvider(capture)));
         Guid id = Guid.NewGuid();
         if (stage == "personal-sending") {
             await Seed(fixture, "channel");
@@ -815,7 +822,8 @@ public sealed class TeamsFileSendTests {
         Mock<IAuthorizationHeaderProvider> provider = new(MockBehavior.Strict);
         provider.Setup(auth => auth.CreateAuthorizationHeaderForAppAsync(It.IsAny<string>(),
             It.IsAny<AuthorizationHeaderProviderOptions>(), It.IsAny<CancellationToken>())).ThrowsAsync(expected);
-        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() }, services => {
+        await db.SetSendersAsync(db.RecipientId);
+        using TeamsRoutingFixture fixture = new(db, configureServices: services => {
             services.RemoveAll<IAuthorizationHeaderProvider>();
             services.AddSingleton(provider.Object);
             services.AddLogging(builder => builder.AddProvider(capture));
@@ -840,10 +848,12 @@ public sealed class TeamsFileSendTests {
         using TeamsRoutingDatabase secondDb = await TeamsRoutingDatabase.CreateAsync(false);
         using LogCapture firstLog = new();
         using LogCapture secondLog = new();
-        using TeamsRoutingFixture first = new(firstDb, new() { ["Teams:AllowedSenderIds:0"] = firstDb.RecipientId.ToString() },
-            services => services.AddLogging(builder => builder.AddProvider(firstLog)));
-        using TeamsRoutingFixture second = new(secondDb, new() { ["Teams:AllowedSenderIds:0"] = secondDb.RecipientId.ToString() },
-            services => services.AddLogging(builder => builder.AddProvider(secondLog)));
+        await firstDb.SetSendersAsync(firstDb.RecipientId);
+        using TeamsRoutingFixture first = new(firstDb,
+            configureServices: services => services.AddLogging(builder => builder.AddProvider(firstLog)));
+        await secondDb.SetSendersAsync(secondDb.RecipientId);
+        using TeamsRoutingFixture second = new(secondDb,
+            configureServices: services => services.AddLogging(builder => builder.AddProvider(secondLog)));
         Guid firstId = Guid.NewGuid();
         Guid secondId = Guid.NewGuid();
         await Start(first, firstId);
@@ -878,8 +888,9 @@ public sealed class TeamsFileSendTests {
     public async Task KnownQuotingFileInnerCauseDoesNotLeakThroughOuterException() {
         using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
         using LogCapture capture = new();
-        using TeamsRoutingFixture fixture = new(db, new() { ["Teams:AllowedSenderIds:0"] = db.RecipientId.ToString() },
-            services => services.AddLogging(builder => builder.AddProvider(capture)));
+        await db.SetSendersAsync(db.RecipientId);
+        using TeamsRoutingFixture fixture = new(db,
+            configureServices: services => services.AddLogging(builder => builder.AddProvider(capture)));
         Guid id = Guid.NewGuid(); await Start(fixture, id);
         const string PrivateInput = "https://tenant.sharepoint.com/file?tempauth=synthetic-inner-file-private";
         fixture.Host.Connector.Failure = new InvalidOperationException("ordinary wrapper", new FormatException(PrivateInput));
@@ -906,7 +917,7 @@ public sealed class TeamsFileSendTests {
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             return new HttpResponseMessage(HttpStatusCode.Created);
         } };
-        using TeamsRoutingFixture fixture = Fixture(db, provider); Guid id = Guid.NewGuid(); await Start(fixture, id);
+        using TeamsRoutingFixture fixture = await Fixture(db, provider); Guid id = Guid.NewGuid(); await Start(fixture, id);
         await Service(fixture).ProcessFileTransferAsync(default);
         await Ok(await Callback(fixture, Consent(Context(fixture))));
         using CancellationTokenSource cancel = new();

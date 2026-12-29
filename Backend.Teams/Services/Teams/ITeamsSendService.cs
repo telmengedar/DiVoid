@@ -6,7 +6,7 @@ namespace Backend.Services.Teams;
 
 /// <summary>Claims and sends caller-owned proactive Teams messages and keeps their receipts.</summary>
 public interface ITeamsSendService {
-    /// <summary>Whether an enabled user may send freely, by the sender setting or, while it is not set, by the configured senders.</summary>
+    /// <summary>Whether an enabled user may send freely, as the sender setting names them; unset allows nobody.</summary>
     /// <param name="callerId">The DiVoid actor.</param>
     /// <param name="transaction">The transaction to read in, if any.</param>
     /// <returns>Whether the user may send.</returns>

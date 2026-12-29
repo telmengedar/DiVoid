@@ -3,7 +3,7 @@ using Pooshit.Ocelot.Entities;
 
 namespace Backend.Services.Teams;
 
-/// <summary>The setting naming who may send freely to Teams; unset leaves it to the configured senders.</summary>
+/// <summary>The setting naming who may send freely to Teams; unset allows nobody.</summary>
 public sealed class TeamsSenderSetting(IEntityManager database) : UserIdListSetting(database) {
     /// <inheritdoc />
     public override string Name => "teams.allowed-senders";

@@ -21,9 +21,6 @@ public class SettingStore(IEntityManager database, IEnumerable<Setting> settings
         (T)await Value(setting, transaction);
 
     /// <inheritdoc />
-    public async Task<bool> IsSet(string name) => await Row(name, null) != null;
-
-    /// <inheritdoc />
     public async Task<SettingDetails[]> List() {
         List<SettingDetails> result = [];
         foreach (Setting setting in settings.OrderBy(s => s.Name, StringComparer.Ordinal)) {
