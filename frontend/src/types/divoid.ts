@@ -104,6 +104,22 @@ export interface ApiKeyDetails {
   enrollmentExpiresAt?: string | null;
 }
 
+/** Rights the service knows for an API key. */
+export type ApiKeyPermission = 'admin' | 'read' | 'write' | 'enroll' | 'alert';
+
+/** Body of POST /api/apikeys. */
+export interface ApiKeyParameters {
+  userId: number;
+  permissions: ApiKeyPermission[];
+  /** Moment the key ends; left out for a key without an end. */
+  expiresAt?: string;
+}
+
+/** Answer to a key creation, the only one that carries the full key. */
+export interface CreatedApiKey extends ApiKeyDetails {
+  plaintextKey: string;
+}
+
 // ─── API error ────────────────────────────────────────────────────────────────
 
 /**

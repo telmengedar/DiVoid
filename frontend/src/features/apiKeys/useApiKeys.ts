@@ -2,7 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useApiClient } from '@/lib/useApiClient';
 import { API } from '@/lib/constants';
-import { DivoidApiError, type ApiKeyDetails, type Page, type UserDetails } from '@/types/divoid';
+import {
+  DivoidApiError,
+  type ApiKeyDetails,
+  type ApiKeyParameters,
+  type CreatedApiKey,
+  type Page,
+  type UserDetails,
+} from '@/types/divoid';
 
 const API_KEYS_QUERY_KEY = ['apikeys'] as const;
 
@@ -52,5 +59,39 @@ export function useEndApiKey() {
       }
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY }),
+  });
+}
+
+/** What a key creation is called with. */
+export interface ApiKeyRequest {
+  /** Body sent to the service. */
+  parameters: ApiKeyParameters;
+  /** Name and id of the chosen user, as shown when the request was made. */
+  userLabel: string;
+}
+
+/** Creates a key and hands the answer to the caller only; the cache drops the mutation once the caller is gone.
+ * The request is never queued while offline, so no key is created later unseen.
+ * @param onCreated Receives the answer with the full key.
+ */
+export function useCreateApiKey(onCreated: (created: CreatedApiKey) => void) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    networkMode: 'always',
+    mutationFn: async ({ parameters }: ApiKeyRequest) => {
+      onCreated(await client.post<CreatedApiKey>(API.API_KEYS.LIST, parameters));
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof DivoidApiError
+          ? `${error.code}: ${error.text}`
+          : 'No answer arrived. The key may have been created; check the list before trying again.',
+      );
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: API_KEYS_QUERY_KEY });
+    },
   });
 }
