@@ -235,7 +235,7 @@ public class ApiKeyService : IApiKeyService {
         if (user == null)
             throw new NotFoundException<User>(userId);
         if (await HoldsAnyAdminPermission(user, transaction))
-            throw new ArgumentException("A user holding admin permission on the account or on any key, disabled ones included, cannot be enrolled.");
+            throw new ArgumentException("A user holding admin permission on the account or on any key which has not ended, disabled ones included, cannot be enrolled.");
         await database.Delete<ApiKey>().Where(k => k.UserId == userId && k.EnrollmentExpiresAt != null).ExecuteAsync(transaction);
         return user;
     }
@@ -243,7 +243,8 @@ public class ApiKeyService : IApiKeyService {
     async Task<bool> HoldsAnyAdminPermission(User user, Transaction transaction) {
         if (UserService.GrantsAdmin(user.Permissions))
             return true;
-        await foreach (ApiKey key in database.Load<ApiKey>(k => k.Permissions).Where(k => k.UserId == user.Id).ExecuteEntitiesAsync(transaction))
+        DateTime now = DateTime.UtcNow;
+        await foreach (ApiKey key in database.Load<ApiKey>(k => k.Permissions).Where(k => k.UserId == user.Id && (k.ExpiresAt == null || k.ExpiresAt > now)).ExecuteEntitiesAsync(transaction))
             if (UserService.GrantsAdmin(key.Permissions))
                 return true;
         return false;
@@ -332,7 +333,7 @@ public class ApiKeyService : IApiKeyService {
         if (permissions is not { Length: > 0 } || permissions.Except(ExchangeablePermissions).Any())
             return "Only a key whose permissions are among read, write and enroll can be exchanged.";
         if (await HoldsAnyAdminPermission(user, transaction))
-            return "No key of a user holding admin permission on the account or on any key, disabled ones included, can be exchanged.";
+            return "No key of a user holding admin permission on the account or on any key which has not ended, disabled ones included, can be exchanged.";
         return null;
     }
 
