@@ -44,7 +44,7 @@ The argument is any directory holding a `manifest.json` in the form of `guides/m
 
 `POST /api/apikeys` (needs `admin`) takes an optional `expiresAt`, the moment the key ends. From then on the key is refused and nothing has to be done to revoke it. Without `expiresAt`, or with `null`, the key is permanent.
 
-Send the time with `Z` or an offset; a time without either is read as UTC. A moment which is not in the future is refused with a 400 `badparameter` and no key is created. A one-hour admin key, with an existing admin key in `$KEY` (GNU `date`, Linux or Git Bash):
+Send the time with `Z` or an offset; a time without either is read as UTC. On PostgreSQL, DiVoid opens its sessions in UTC, so the time zone the database is set to has no effect on the times it stores; times written earlier through a session in another zone keep their stored value. A moment which is not in the future is refused with a 400 `badparameter` and no key is created. A one-hour admin key, with an existing admin key in `$KEY` (GNU `date`, Linux or Git Bash):
 
 ```sh
 curl -sS '<API address>/apikeys' -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d "{\"userId\":<user id>,\"permissions\":[\"admin\"],\"expiresAt\":\"$(date -u -d '+1 hour' +%FT%TZ)\"}"

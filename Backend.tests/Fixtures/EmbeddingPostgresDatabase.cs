@@ -1,4 +1,6 @@
+using Backend.Extensions.Startup;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Backend.Init;
 using Npgsql;
@@ -50,6 +52,23 @@ public sealed class EmbeddingPostgresDatabase : IDisposable
         connection.Open();
         using NpgsqlCommand command = new(sql, connection);
         command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// sets the time zone of the created database and returns an entity manager built the way the service builds it
+    /// </summary>
+    public IEntityManager ServiceEntities(string timeZone)
+    {
+        Execute(ConnectionString, $"ALTER DATABASE {name} SET timezone TO '{timeZone}'");
+        NpgsqlConnectionStringBuilder target = new(ConnectionString);
+        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["Database:Host"] = target.Host,
+            ["Database:Port"] = target.Port.ToString(),
+            ["Database:Instance"] = name,
+            ["Database:User"] = target.Username,
+            ["Database:Password"] = target.Password
+        }).Build();
+        return new ServiceCollection().ConfigureDatabaseService(configuration).BuildServiceProvider().GetRequiredService<IEntityManager>();
     }
 
     /// <summary>
