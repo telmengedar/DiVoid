@@ -173,12 +173,12 @@ public sealed class SlackInteractionTests {
     [TestCase("direct")]
     public async Task PostInteraction_SenderNotAllowedOrUnknown_StoresNothing(string reason) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        long list = await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
         await fixture.PostClickAsync(SlackClick.Submit(SlackFixture.Partner, SlackFixture.PartnerTeam));
         Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(1));
         switch (reason) {
             case "line-deleted":
-                await fixture.Database.SetContentAsync(list, "");
+                await fixture.SetPartnersAsync();
                 break;
             case "bot-removed":
                 fixture.Slack.Channels[SlackFixture.Channel]["is_member"] = false;
@@ -221,7 +221,7 @@ public sealed class SlackInteractionTests {
     [TestCase(null)]
     public async Task PostInteraction_ForeignOrMissingWorkspaceBotRemoved_StoresNothing(string? team) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
         fixture.Slack.Channels[SlackFixture.Channel]["is_member"] = false;
 
         HttpResponseMessage response = await fixture.PostClickAsync(SlackClick.Submit(team: team));
@@ -246,7 +246,7 @@ public sealed class SlackInteractionTests {
     [Description("A partner in an open channel is heard and named as an outsider.")]
     public async Task PostInteraction_PartnerInOpenChannel_StoresSubmissionAsOutsider() {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
 
         HttpResponseMessage response = await fixture.PostClickAsync(SlackClick.Submit(SlackFixture.Partner, SlackFixture.PartnerTeam));
 
@@ -274,7 +274,7 @@ public sealed class SlackInteractionTests {
     [TestCase("conversations.info")]
     public async Task PostInteraction_FailedLookup_Returns503WithoutMessage(string method) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
         fixture.Slack.Fail(method, "fatal_error");
         Dictionary<string, object> click = SlackClick.Submit(SlackFixture.Partner, SlackFixture.PartnerTeam);
 

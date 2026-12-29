@@ -1,6 +1,7 @@
 using Backend.Extensions.Startup;
 using Backend.Models.Slack;
 using Backend.Services.ReplyChannels;
+using Backend.Services.Settings;
 using Backend.Services.Slack;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pooshit.Http;
@@ -24,6 +25,10 @@ public sealed class SlackModule : IServerModule {
             new HttpService(provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(SlackWebApi.ClientName)));
         services.AddSingleton<ISlackWebApi, SlackWebApi>();
         services.AddSingleton<ISlackIdentity, SlackIdentity>();
+        services.AddTransient<SlackSenderSetting>();
+        services.AddTransient<Setting>(provider => provider.GetRequiredService<SlackSenderSetting>());
+        services.AddTransient<SlackPartnerChannelSetting>();
+        services.AddTransient<Setting>(provider => provider.GetRequiredService<SlackPartnerChannelSetting>());
         services.AddTransient<ISlackPartnerChannels, SlackPartnerChannels>();
         services.AddTransient<ISlackIngestService, SlackIngestService>();
         services.AddTransient<ISlackInboxService, SlackInboxService>();

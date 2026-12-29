@@ -67,7 +67,7 @@ public class NodeCreateHttpTests
         Assert.That(created.Id, Is.GreaterThan(0), "POST must return a valid id");
 
         // Re-read from a fresh GET — confirms DB row was written, not just DTO echoed
-        NodeDetails fetched = await GetNodeAsync(created.Id);
+        NodeDetails fetched = await GetNodeAsync(created.Id!.Value);
 
         Assert.That(fetched.Status, Is.EqualTo("open"),
             "status set on POST /api/nodes must survive a subsequent GET (bug #157)");
@@ -89,7 +89,7 @@ public class NodeCreateHttpTests
         // Nodes created without a status must not default to a non-null value
         NodeDetails created = await PostNodeAsync(new NodeDetails { Type = "task", Name = "NoStatusNode" });
 
-        NodeDetails fetched = await GetNodeAsync(created.Id);
+        NodeDetails fetched = await GetNodeAsync(created.Id!.Value);
 
         Assert.That(fetched.Status, Is.Null.Or.Empty,
             "nodes created without a status must have null/empty status after GET");
@@ -101,7 +101,7 @@ public class NodeCreateHttpTests
         NodeDetails created = await PostNodeAsync(new NodeDetails { Type = "task", Name = "SeverityRoundTrip", Severity = 7 });
         Assert.That(created.Id, Is.GreaterThan(0), "POST must return a valid id");
 
-        NodeDetails fetched = await GetNodeAsync(created.Id);
+        NodeDetails fetched = await GetNodeAsync(created.Id!.Value);
 
         Assert.That(fetched.Severity, Is.EqualTo(7),
             "severity set on POST /api/nodes must survive a subsequent GET");
@@ -112,7 +112,7 @@ public class NodeCreateHttpTests
     {
         NodeDetails created = await PostNodeAsync(new NodeDetails { Type = "task", Name = "NoSeverityNode" });
 
-        NodeDetails fetched = await GetNodeAsync(created.Id);
+        NodeDetails fetched = await GetNodeAsync(created.Id!.Value);
 
         Assert.That(fetched.Severity, Is.Null,
             "nodes created without a severity must have null severity after GET (no server-side default)");
@@ -124,7 +124,7 @@ public class NodeCreateHttpTests
         NodeDetails created = await PostNodeAsync(new NodeDetails { Type = "task", Name = "RefinementRoundTrip", Refinement = "alpha" });
         Assert.That(created.Id, Is.GreaterThan(0), "POST must return a valid id");
 
-        NodeDetails fetched = await GetNodeAsync(created.Id);
+        NodeDetails fetched = await GetNodeAsync(created.Id!.Value);
 
         Assert.That(fetched.Refinement, Is.EqualTo("alpha"),
             "refinement set on POST /api/nodes must survive a subsequent GET");
@@ -135,7 +135,7 @@ public class NodeCreateHttpTests
     {
         NodeDetails created = await PostNodeAsync(new NodeDetails { Type = "task", Name = "NoRefinementNode" });
 
-        NodeDetails fetched = await GetNodeAsync(created.Id);
+        NodeDetails fetched = await GetNodeAsync(created.Id!.Value);
 
         Assert.That(fetched.Refinement, Is.Null,
             "nodes created without a refinement must have null refinement after GET (no server-side default)");
@@ -147,7 +147,7 @@ public class NodeCreateHttpTests
     {
         NodeDetails created = await PostNodeAsync(new NodeDetails { Type = "session-log", Name = "SkipRoundTrip", SkipEmbedding = true });
 
-        NodeDetails fetched = await GetNodeAsync(created.Id);
+        NodeDetails fetched = await GetNodeAsync(created.Id!.Value);
 
         Assert.That(fetched.SkipEmbedding, Is.True);
     }
@@ -158,7 +158,7 @@ public class NodeCreateHttpTests
     {
         NodeDetails created = await PostNodeAsync(new NodeDetails { Type = "task", Name = "NoSkip" });
 
-        NodeDetails fetched = await GetNodeAsync(created.Id);
+        NodeDetails fetched = await GetNodeAsync(created.Id!.Value);
 
         Assert.That(fetched.SkipEmbedding, Is.False);
     }
@@ -176,7 +176,7 @@ public class NodeCreateHttpTests
     {
         NodeDetails created = await PostNodeAsync(new NodeDetails { Type = "session-log", Name = "SkipListed", SkipEmbedding = true });
 
-        NodeDetails listed = await ListSingleAsync(created.Id, "&fields=id,skipEmbedding");
+        NodeDetails listed = await ListSingleAsync(created.Id!.Value, "&fields=id,skipEmbedding");
 
         Assert.That(listed.SkipEmbedding, Is.True);
     }
@@ -187,7 +187,7 @@ public class NodeCreateHttpTests
     {
         NodeDetails created = await PostNodeAsync(new NodeDetails { Type = "session-log", Name = "SkipNotDefault", SkipEmbedding = true });
 
-        NodeDetails listed = await ListSingleAsync(created.Id, string.Empty);
+        NodeDetails listed = await ListSingleAsync(created.Id!.Value, string.Empty);
 
         Assert.That(listed.SkipEmbedding, Is.Null);
     }

@@ -239,7 +239,9 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
             await SaveFileOutcome(row, data, previous == "staging" ? "failed" : "unknown", previous);
             return true;
         }
-        try { await FileEligible(row, data); } catch (Exception exception) when (exception is Backend.Errors.Exceptions.MessageReplyException || exception is Pooshit.AspNetCore.Services.Errors.Exceptions.NotFoundException<Message>) {
+        try { await FileEligible(row, data); } catch (Exception exception) when (exception is Backend.Errors.Exceptions.MessageReplyException || exception is Pooshit.AspNetCore.Services.Errors.Exceptions.NotFoundException<Message> || exception is InvalidDataException) {
+            if (exception is InvalidDataException)
+                logger.LogError(exception, "event=teams.file.authority.unreadable operation={Operation}", row.OperationId);
             data.ErrorStage = previous; data.ErrorCode = "authority-unavailable";
             await SaveFileOutcome(row, data, row.ExpiresAt <= now ? "expired" : "failed", previous);
             return true;

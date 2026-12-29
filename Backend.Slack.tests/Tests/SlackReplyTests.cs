@@ -523,7 +523,7 @@ public sealed class SlackReplyTests {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
         long messageId = await fixture.DeliverAsync(fixture.Message());
         string recipient = await Key(fixture);
-        string administrator = await fixture.Database.AddApiKeyAsync(fixture.ListOwnerId, SlackFixture.Pepper, "admin", "read", "write");
+        string administrator = await fixture.Database.AddApiKeyAsync(fixture.AdministratorId, SlackFixture.Pepper, "admin", "read", "write");
 
         HttpResponseMessage[] foreign = [
             await Send(fixture, messageId, administrator),
@@ -600,7 +600,7 @@ public sealed class SlackReplyTests {
                     .Where(row => row.MessageId == messageId).ExecuteAsync();
                 break;
             case "recipient":
-                long other = fixture.ListOwnerId;
+                long other = fixture.AdministratorId;
                 await fixture.Database.Entities.Update<SlackInbound>().Set(row => row.RecipientId == other)
                     .Where(row => row.MessageId == messageId).ExecuteAsync();
                 break;

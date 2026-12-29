@@ -75,7 +75,7 @@ public class NodeGetByIdHttpTests
     {
         NodeDetails created = await CreateNodeAsync(name: "GetById_HappyPath");
 
-        HttpResponseMessage resp = await GetByIdRawAsync(created.Id);
+        HttpResponseMessage resp = await GetByIdRawAsync(created.Id!.Value);
 
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "GET /api/nodes/{id} for an existing node must return 200 (bug #701 happy-path regression guard)");

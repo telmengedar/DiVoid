@@ -54,7 +54,7 @@ public class NodeLinkTypeAndContextTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = "task", Name = name, Links = links },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     Task<HttpResponseMessage> PostLinkAsync(long sourceId, long targetId, string query = "")

@@ -30,7 +30,7 @@ public class ExcludePostgresManualTests
     static async Task<long[]> RankedIds(NodeService service, NodeFilter filter)
     {
         Page<NodeDetails> page = await Read(await service.ListPaged(filter, callerId: 0, isAdmin: true));
-        return page.Result.Select(n => n.Id).ToArray();
+        return page.Result.Select(n => n.Id!.Value).ToArray();
     }
 
     [Test, Parallelizable]
@@ -45,10 +45,10 @@ public class ExcludePostgresManualTests
         const string probe = "status-probe";
         long[] excluded = new long[3];
         for (int i = 0; i < excluded.Length; i++)
-            excluded[i] = (await service.CreateNode(new NodeDetails { Type = "session-log", Name = probe, Status = "closed" }, callerId: 0)).Id;
+            excluded[i] = (await service.CreateNode(new NodeDetails { Type = "session-log", Name = probe, Status = "closed" }, callerId: 0)).Id!.Value;
         long[] eligible = new long[5];
         for (int i = 0; i < eligible.Length; i++)
-            eligible[i] = (await service.CreateNode(new NodeDetails { Type = "session-log", Name = $"eligible-{i}" }, callerId: 0)).Id;
+            eligible[i] = (await service.CreateNode(new NodeDetails { Type = "session-log", Name = $"eligible-{i}" }, callerId: 0)).Id!.Value;
 
         Page<NodeDetails> control = await Read(await service.ListPaged(new() { Query = probe, Count = 3 }, callerId: 0, isAdmin: true));
         Page<NodeDetails> search = await Read(await service.ListPaged(new() { Query = probe, Count = 3, ExcludeStatus = ["closed"] }, callerId: 0, isAdmin: true));
@@ -83,10 +83,10 @@ public class ExcludePostgresManualTests
         const string probe = "processor-run-probe";
         long[] excluded = new long[3];
         for (int i = 0; i < excluded.Length; i++)
-            excluded[i] = (await service.CreateNode(new NodeDetails { Type = "session-log", Name = probe }, callerId: 0)).Id;
+            excluded[i] = (await service.CreateNode(new NodeDetails { Type = "session-log", Name = probe }, callerId: 0)).Id!.Value;
         long[] eligible = new long[5];
         for (int i = 0; i < eligible.Length; i++)
-            eligible[i] = (await service.CreateNode(new NodeDetails { Type = "session-log", Name = $"eligible-{i}" }, callerId: 0)).Id;
+            eligible[i] = (await service.CreateNode(new NodeDetails { Type = "session-log", Name = $"eligible-{i}" }, callerId: 0)).Id!.Value;
 
         long[] control = await RankedIds(service, new() { Query = probe, Count = 3 });
         long[] filtered = await RankedIds(service, new() { Query = probe, Count = 3, ExcludeName = ["processor-run-%"] });

@@ -820,20 +820,20 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
         long[] ids = new long[rows.Count];
         for (int i = 0; i < rows.Count; i++)
-            ids[i] = rows[i].Id;
+            ids[i] = rows[i].Id.Value;
 
         if (includeLinks)
         {
             Dictionary<long, long[]> adjacency = await FetchAdjacentIds(ids, callerId, isAdmin, ct);
             foreach (NodeDetails node in rows)
-                node.Links = adjacency.TryGetValue(node.Id, out long[] neighbors) ? neighbors : [];
+                node.Links = adjacency.TryGetValue(node.Id.Value, out long[] neighbors) ? neighbors : [];
         }
 
         if (includeLinkDetails)
         {
             Dictionary<long, NodeLink[]> adjacency = await FetchAdjacentEdges(ids, callerId, isAdmin, ct);
             foreach (NodeDetails node in rows)
-                node.LinkDetails = adjacency.TryGetValue(node.Id, out NodeLink[] edges) ? edges : [];
+                node.LinkDetails = adjacency.TryGetValue(node.Id.Value, out NodeLink[] edges) ? edges : [];
         }
 
         return rows;
@@ -903,6 +903,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (includeLinks || includeLinkDetails)
             filter.Fields = filter.Fields.Where(f => !string.Equals(f, "links", StringComparison.OrdinalIgnoreCase)
                                                     && !string.Equals(f, "linkDetails", StringComparison.OrdinalIgnoreCase))
+                                          .Union(["id"])
                                           .ToArray();
 
         LoadOperation<Node> operation = mapper.CreateOperation(database, filter.Fields);
@@ -981,6 +982,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (includeLinks || includeLinkDetails)
             filter.Fields = filter.Fields.Where(f => !string.Equals(f, "links", StringComparison.OrdinalIgnoreCase)
                                                     && !string.Equals(f, "linkDetails", StringComparison.OrdinalIgnoreCase))
+                                          .Union(["id"])
                                           .ToArray();
 
         // Parse throws PathQueryParseException on syntax/constraint violations (→ HTTP 400)
@@ -1012,18 +1014,6 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             () => windowed.WindowValue,
             filter.Continue
         );
-    }
-
-    static bool TouchesName(PatchOperation[] patches)
-    {
-        foreach (PatchOperation op in patches)
-        {
-            if (string.Compare(op.Path, "/name", StringComparison.OrdinalIgnoreCase) != 0)
-                continue;
-            if (op.Op == "replace" || op.Op == "add" || op.Op == "remove")
-                return true;
-        }
-        return false;
     }
 
     static bool TouchesPath(PatchOperation[] patches, string path)
@@ -1066,7 +1056,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         PatchOperation typeOp = Array.Find(patches, p => string.Equals(p.Path, "/type", StringComparison.OrdinalIgnoreCase));
         PatchOperation[] remainingPatches = typeOp == null ? patches : patches.Where(p => p != typeOp).ToArray();
 
-        bool embeddingTouched = embeddingCapability.IsEnabled && (TouchesName(patches) || TouchesPath(patches, "/skipEmbedding"));
+        bool embeddingTouched = embeddingCapability.IsEnabled && (TouchesPath(patches, "/name") || TouchesPath(patches, "/skipEmbedding"));
         await units.RunAsync(async work => {
             await LockNodes(work.Transaction, nodeId);
             Node before = await Snapshot(work.Transaction, nodeId);

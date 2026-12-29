@@ -36,7 +36,7 @@ public class NodePatchValueTypeHttpTests
     static async Task<long> CreateNode(IHttpService http)
     {
         NodeDetails created = await http.Post<NodeDetails, NodeDetails>(Rest.Path(TestSetup.BaseUrl, "api", "nodes"), new NodeDetails { Type = "task", Name = "target" }, new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     static Task<string> Read(IHttpService http, long id)

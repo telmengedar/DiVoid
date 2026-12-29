@@ -169,7 +169,7 @@ public class GuideImportServiceTests {
     [Test, Parallelizable]
     public async Task RunAsync_PageAlreadyChosen_KeepsTheChoice() {
         using GuideEnvironment environment = new();
-        long own = (await environment.Nodes.CreateNode(new NodeDetails { Type = "documentation", Name = "our page", Access = NodeAccess.Read }, 0, true)).Id;
+        long own = (await environment.Nodes.CreateNode(new NodeDetails { Type = "documentation", Name = "our page", Access = NodeAccess.Read }, 0, true)).Id!.Value;
         await Edit(environment, own, "our welcome");
         await environment.Onboarding.SetPageNode(own);
 

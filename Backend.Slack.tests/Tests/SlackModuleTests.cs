@@ -96,16 +96,13 @@ public sealed class SlackModuleTests {
     }
 
     [Test, Parallelizable]
-    [Description("A leftover list owner setting neither stops the start nor lets the list of the named user open a channel.")]
+    [Description("A leftover list owner setting neither stops the start nor opens a channel.")]
     [TestCase("3")]
     [TestCase("0")]
     [TestCase("nobody")]
     public async Task ConfigureServices_FormerListKeySet_IsIgnored(string value) {
         using SlackFixture fixture = await SlackFixture.CreateAsync(
             overrides: new Dictionary<string, string?> { ["Slack:PartnerListOwnerId"] = value });
-        long named = await fixture.Database.AddUserAsync("read", "write");
-        Assert.That(named, Is.EqualTo(3));
-        await fixture.Database.AddNodeAsync("slack-partner-channels", "partners", named, NodeAccess.Read, SlackFixture.Channel);
 
         HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true);
 

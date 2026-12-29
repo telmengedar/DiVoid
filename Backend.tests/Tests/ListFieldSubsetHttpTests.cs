@@ -81,7 +81,7 @@ public class ListFieldSubsetHttpTests {
     [Parallelizable]
     public async Task List_FieldSubset_ReturnsExactlyThoseFields(string[] fields, string[] keys) {
         using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory();
-        long homeNodeId = (await factory.Services.GetRequiredService<INodeService>().CreateNode(new NodeDetails { Type = "task", Name = "anchor" }, 1, true)).Id;
+        long homeNodeId = (await factory.Services.GetRequiredService<INodeService>().CreateNode(new NodeDetails { Type = "task", Name = "anchor" }, 1, true)).Id!.Value;
         await factory.Services.GetRequiredService<IOrganizationService>().Create(new Organization { Name = "listed", HomeNodeId = homeNodeId });
 
         Assert.That((await Rows(factory, "organizations")).Single()["homeNodeId"], Is.EqualTo(homeNodeId));

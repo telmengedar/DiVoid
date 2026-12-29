@@ -134,54 +134,17 @@ public sealed class SlackSendTests {
     }
 
     [Test, Parallelizable]
-    [Description("Only a user on a line of the trusted sender list sends or reads a receipt or a list, and Slack is not asked.")]
-    [TestCase("absent")]
-    [TestCase("owner-without-admin")]
-    [TestCase("writable-for-everyone")]
-    [TestCase("writable-for-organization")]
-    [TestCase("two-lists")]
-    [TestCase("line-with-note")]
-    [TestCase("line-with-mark")]
-    [TestCase("leading-zero")]
-    [TestCase("plus-sign")]
+    [Description("Only a user the sender setting names sends or reads a receipt or a list, and Slack is not asked.")]
+    [TestCase("not-set")]
+    [TestCase("empty")]
     [TestCase("other-user")]
     public async Task PostMessage_CallerNotAllowed_Returns403(string state) {
         using SlackFixture fixture = await SlackFixture.CreateAsync(allowSender: false);
         string key = await Key(fixture);
-        long owner = fixture.ListOwnerId;
-        NodeAccess access = NodeAccess.Read;
-        string content = fixture.RecipientId.ToString();
-        switch (state) {
-            case "owner-without-admin":
-                owner = await fixture.Database.AddUserAsync("read", "write");
-                break;
-            case "writable-for-everyone":
-                access |= NodeAccess.Write;
-                break;
-            case "writable-for-organization":
-                access |= NodeAccess.OrgWrite;
-                break;
-            case "two-lists":
-                await fixture.AddSenderListAsync(content);
-                break;
-            case "line-with-note":
-                content += " Selene";
-                break;
-            case "line-with-mark":
-                content = "- " + content;
-                break;
-            case "leading-zero":
-                content = "0" + content;
-                break;
-            case "plus-sign":
-                content = "+" + content;
-                break;
-            case "other-user":
-                content = "999999";
-                break;
-        }
-        if (state != "absent")
-            await fixture.Database.AddNodeAsync("slack-allowed-senders", "senders", owner, access, content);
+        if (state == "empty")
+            await fixture.SetSendersAsync();
+        if (state == "other-user")
+            await fixture.SetSendersAsync(999999);
 
         HttpResponseMessage[] responses = await EveryRoute(fixture, key);
 
@@ -191,17 +154,62 @@ public sealed class SlackSendTests {
     }
 
     [Test, Parallelizable]
-    [Description("A line added to or deleted from the sender list counts from the next request on.")]
-    public async Task PostMessage_SenderListEdited_TakesEffectWithoutRestart([Values(false, true)] bool postgres) {
+    [Description("A list node of the former kind allows nobody while the setting is not set.")]
+    public async Task PostMessage_FormerSenderNodeOnly_Returns403() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(allowSender: false);
+        string key = await Key(fixture);
+        await fixture.Database.AddNodeAsync("slack-allowed-senders", "senders", fixture.AdministratorId, NodeAccess.Read,
+            fixture.RecipientId.ToString());
+
+        HttpResponseMessage response = await Send(fixture, key);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden), await response.Content.ReadAsStringAsync());
+        Assert.That(fixture.Slack.Calls, Is.Empty);
+    }
+
+    [Test, Parallelizable]
+    [Description("A sender setting stored over the settings endpoint decides, and deleting it closes sending.")]
+    public async Task PostMessage_SendersSetOverTheEndpoint_AllowsOnlyWhileSet() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(allowSender: false);
+        string key = await Key(fixture);
+        string administrator = await fixture.Database.AddApiKeyAsync(fixture.AdministratorId, SlackFixture.Pepper, "admin", "read", "write");
+        string address = Rest.Path(TestSetup.BaseUrl, "api/settings", SlackFixture.SenderSetting);
+
+        HttpResponseMessage set = await fixture.SendAsync(HttpMethod.Put, address, administrator,
+            new StringContent("{\"value\":[" + fixture.RecipientId + "]}", Encoding.UTF8, "application/json"));
+        HttpResponseMessage allowed = await Send(fixture, key);
+        HttpResponseMessage removed = await fixture.SendAsync(HttpMethod.Delete, address, administrator);
+        HttpResponseMessage refused = await Send(fixture, key, Payload(sendId: Guid.NewGuid().ToString("D")));
+
+        Assert.That(new[] { set.StatusCode, allowed.StatusCode, removed.StatusCode }, Is.All.EqualTo(HttpStatusCode.OK));
+        Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+    }
+
+    [Test, Parallelizable]
+    [Description("A stored sender value which can not be read is an error and sends nothing.")]
+    public async Task PostMessage_StoredSendersUnreadable_Returns500() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync(allowSender: false);
+        string key = await Key(fixture);
+        await fixture.Database.SetSettingAsync(SlackFixture.SenderSetting, "garbage");
+
+        HttpResponseMessage response = await Send(fixture, key);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
+        Assert.That(fixture.Slack.Calls, Is.Empty);
+    }
+
+    [Test, Parallelizable]
+    [Description("A user added to or removed from the sender setting counts from the next request on.")]
+    public async Task PostMessage_SendersChanged_TakesEffectWithoutRestart([Values(false, true)] bool postgres) {
         using SlackFixture fixture = await SlackFixture.CreateAsync(postgres, allowSender: false);
         string key = await Key(fixture);
-        long list = await fixture.AddSenderListAsync("# senders\n999999");
+        await fixture.SetSendersAsync(999999);
         HttpResponseMessage[] before = await EveryRoute(fixture, key);
         Lists(fixture);
 
-        await fixture.Database.SetContentAsync(list, $"# senders\n999999\r\n {fixture.RecipientId}\t\r\n");
+        await fixture.SetSendersAsync(999999, fixture.RecipientId);
         HttpResponseMessage[] added = await EveryRoute(fixture, key);
-        await fixture.Database.SetContentAsync(list, "# senders\n999999");
+        await fixture.SetSendersAsync(999999);
         HttpResponseMessage[] deleted = await EveryRoute(fixture, key);
 
         Assert.That(before.Select(response => response.StatusCode), Is.All.EqualTo(HttpStatusCode.Forbidden));
@@ -211,17 +219,17 @@ public sealed class SlackSendTests {
 
     [Test, Parallelizable]
     [Description("The right to send which is lost while the conversation is opened ends the send before its claim.")]
-    public async Task PostMessage_RightLostBeforeTheClaim_SendsNothing([Values("disabled", "line-deleted")] string lost,
+    public async Task PostMessage_RightLostBeforeTheClaim_SendsNothing([Values("disabled", "sender-removed")] string lost,
         [Values(false, true)] bool postgres) {
         using SlackFixture fixture = await SlackFixture.CreateAsync(postgres, allowSender: false);
         string key = await Key(fixture);
-        long list = await fixture.AddSenderListAsync(fixture.RecipientId.ToString());
+        await fixture.SetSendersAsync(fixture.RecipientId);
         fixture.Slack.Overrides["conversations.open"] = async _ => {
             if (lost == "disabled")
                 await fixture.Database.Entities.Update<User>().Set(user => user.Enabled == false)
                     .Where(user => user.Id == fixture.RecipientId).ExecuteAsync();
             else
-                await fixture.Database.SetContentAsync(list, "");
+                await fixture.SetSendersAsync();
             return SlackApiHandler.Answer(new Dictionary<string, object> {
                 ["ok"] = true, ["channel"] = new Dictionary<string, object> { ["id"] = "D0PERSON" }
             });
@@ -589,9 +597,9 @@ public sealed class SlackSendTests {
     [Description("A receipt is read by its sender alone; another allowed sender and the reply routes do not find it.")]
     public async Task GetMessage_AnotherSender_Returns404() {
         using SlackFixture fixture = await SlackFixture.CreateAsync(allowSender: false);
-        await fixture.AddSenderListAsync($"{fixture.RecipientId}\n{fixture.ListOwnerId}");
+        await fixture.SetSendersAsync(fixture.RecipientId, fixture.AdministratorId);
         string sender = await Key(fixture);
-        string other = await fixture.Database.AddApiKeyAsync(fixture.ListOwnerId, SlackFixture.Pepper, "admin", "read", "write");
+        string other = await fixture.Database.AddApiKeyAsync(fixture.AdministratorId, SlackFixture.Pepper, "admin", "read", "write");
         Assert.That((await Send(fixture, sender)).StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
         HttpResponseMessage own = await fixture.GetAsync(SendOf(), sender);

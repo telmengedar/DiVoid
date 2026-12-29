@@ -1,8 +1,10 @@
 using System.Net;
+using System.Text;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.tests.Fixtures;
+using Pooshit.Http.Paths;
 using Pooshit.Ocelot.Entities;
 
 namespace Backend.tests.Tests;
@@ -20,7 +22,7 @@ public sealed class SlackOriginTests {
             fixture.Slack.Users[SlackFixture.Partner]["is_restricted"] = true;
         Assert.That((await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared)).StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(await fixture.MessagesAsync(), Is.Empty);
-        await fixture.AddPartnerListAsync("Open for partners\r\n  " + SlackFixture.Channel + "\t\r\n");
+        await fixture.SetPartnersAsync("C0ELSE", SlackFixture.Channel);
 
         HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared);
 
@@ -32,7 +34,7 @@ public sealed class SlackOriginTests {
     [Description("A colleague writing in an open shared channel arrives without being named as an outsider.")]
     public async Task PostEvent_ColleagueInOpenSharedChannel_ArrivesAsColleague() {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
 
         HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(), shared: true);
 
@@ -47,7 +49,7 @@ public sealed class SlackOriginTests {
     [TestCase("admin-recipient")]
     public async Task PostEvent_ColleagueInSharedChannelNoLongerOpen_StoresNothing(string reason) {
         using SlackFixture fixture = await SlackFixture.CreateAsync(recipientPermissions: reason == "admin-recipient" ? ["admin"] : null);
-        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
         if (reason == "bot-removed")
             fixture.Slack.Channels[SlackFixture.Channel]["is_member"] = false;
 
@@ -76,7 +78,7 @@ public sealed class SlackOriginTests {
     [TestCase("conversations.info", "missing_scope")]
     public async Task PostEvent_SlackRefusal_LogsMethodAndErrorCode(string method, string error) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
         fixture.Slack.Fail(method, error);
 
         HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true);
@@ -100,7 +102,7 @@ public sealed class SlackOriginTests {
     [TestCase("stranger")]
     public async Task PostEvent_PartnerOutsideOpenChannel_StoresNothing(string reason) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        long list = await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
         bool shared = reason is not ("guest-elsewhere" or "single-channel-guest" or "external" or "stranger");
         Assert.That((await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true)).StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(1));
@@ -113,7 +115,7 @@ public sealed class SlackOriginTests {
         }
         switch (reason) {
             case "line-deleted":
-                await fixture.Database.SetContentAsync(list, "");
+                await fixture.SetPartnersAsync();
                 break;
             case "bot-removed":
                 conversation["is_member"] = false;
@@ -168,7 +170,7 @@ public sealed class SlackOriginTests {
     [TestCase("conversations.info", "limited")]
     public async Task PostEvent_OriginUndetermined_Returns503WithoutMessage(string method, string fault) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        await fixture.SetPartnersAsync(SlackFixture.Channel);
         switch (fault) {
             case "error":
                 fixture.Slack.Fail(method, "internal_error");
@@ -247,57 +249,24 @@ public sealed class SlackOriginTests {
     }
 
     [Test, Parallelizable]
-    [Description("Only a line consisting of the channel id alone opens it.")]
-    [TestCase("closed: C0OPEN")]
-    [TestCase("# C0OPEN")]
-    [TestCase("C0OPEN note")]
-    [TestCase("~~C0OPEN~~")]
-    [TestCase("- C0OPEN")]
-    [TestCase("never open C0OPEN again")]
-    public async Task PostEvent_LineWithOtherText_DoesNotOpen(string line) {
-        using SlackFixture fixture = await SlackFixture.CreateAsync();
-        await fixture.AddPartnerListAsync("# partners\n" + line + "\n");
-
-        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true);
-
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(await fixture.MessagesAsync(), Is.Empty);
-    }
-
-    [Test, Parallelizable]
-    [Description("A list which is missing, unreadable, ambiguous or changeable by others or the recipient opens nothing.")]
-    [TestCase("no-list", "channel-closed")]
-    [TestCase("owner-not-administrator", "channel-closed")]
-    [TestCase("owner-administrator-by-key-only", "channel-closed")]
-    [TestCase("owner-disabled", "channel-closed")]
-    [TestCase("two-lists", "channel-closed")]
-    [TestCase("writable-everyone", "channel-closed")]
-    [TestCase("writable-organization", "channel-closed")]
-    [TestCase("not-text", "channel-closed")]
-    [TestCase("too-large", "channel-closed")]
+    [Description("A channel setting which does not name the channel, or recipient rights which could change it, open nothing.")]
+    [TestCase("not-set", "channel-closed")]
+    [TestCase("empty", "channel-closed")]
+    [TestCase("other-channel", "channel-closed")]
+    [TestCase("former-node-only", "channel-closed")]
     [TestCase("recipient-admin-account", "list-untrusted")]
     [TestCase("recipient-admin-key", "list-untrusted")]
-    public async Task PostEvent_ListNotTrusted_StoresNothing(string reason, string dropped) {
+    public async Task PostEvent_ChannelNotOpen_StoresNothing(string reason, string dropped) {
         using SlackFixture fixture = await SlackFixture.CreateAsync(
             recipientPermissions: reason == "recipient-admin-account" ? ["admin"] : null);
-        long owner = reason is "owner-not-administrator" or "owner-administrator-by-key-only"
-            ? await fixture.Database.AddUserAsync("read", "write")
-            : fixture.ListOwnerId;
-        NodeAccess access = reason switch {
-            "writable-everyone" => NodeAccess.Read | NodeAccess.Write,
-            "writable-organization" => NodeAccess.Read | NodeAccess.OrgWrite,
-            _ => NodeAccess.Read
-        };
-        string content = reason == "too-large" ? SlackFixture.Channel + "\n" + new string('x', 8 * 1024) : SlackFixture.Channel;
-        string contentType = reason == "not-text" ? "application/octet-stream" : "text/markdown";
-        if (reason != "no-list")
-            await fixture.Database.AddNodeAsync("slack-partner-channels", "partners", owner, access, content, contentType);
-        if (reason == "two-lists")
-            await fixture.AddPartnerListAsync(SlackFixture.Channel);
-        if (reason == "owner-administrator-by-key-only")
-            await fixture.Database.AddApiKeyAsync(owner, SlackFixture.Pepper, "admin");
-        if (reason == "owner-disabled")
-            await fixture.Database.Entities.Update<User>().Set(user => user.Enabled == false).Where(user => user.Id == owner).ExecuteAsync();
+        if (reason == "empty")
+            await fixture.SetPartnersAsync();
+        if (reason == "other-channel")
+            await fixture.SetPartnersAsync("C0OPENED");
+        if (reason == "former-node-only")
+            await fixture.Database.AddNodeAsync("slack-partner-channels", "partners", fixture.AdministratorId, NodeAccess.Read, SlackFixture.Channel);
+        if (reason.StartsWith("recipient-"))
+            await fixture.SetPartnersAsync(SlackFixture.Channel);
         if (reason == "recipient-admin-key")
             await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "admin");
 
@@ -309,35 +278,33 @@ public sealed class SlackOriginTests {
     }
 
     [Test, Parallelizable]
-    [Description("Protected lists of users who are no administrators neither open a channel nor hide the trusted list.")]
-    public async Task PostEvent_ProtectedListsOfOthers_AreIgnored() {
+    [Description("A channel setting stored over the settings endpoint opens the channel, and deleting it closes it.")]
+    public async Task PostEvent_ChannelsSetOverTheEndpoint_OpensOnlyWhileSet() {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        string[] foreign = ["C0FOREIGN1", "C0FOREIGN2", "C0FOREIGN3"];
-        foreach (string channel in foreign) {
-            long stranger = await fixture.Database.AddUserAsync("read", "write");
-            await fixture.Database.AddNodeAsync("slack-partner-channels", "foreign", stranger, NodeAccess.None, channel);
-            fixture.Slack.Channels[channel] = new Dictionary<string, object> { ["is_member"] = true };
-        }
-        await fixture.AddPartnerListAsync(SlackFixture.Channel);
+        string administrator = await fixture.Database.AddApiKeyAsync(fixture.AdministratorId, SlackFixture.Pepper, "admin", "read", "write");
+        string address = Rest.Path(TestSetup.BaseUrl, "api/settings", SlackFixture.PartnerSetting);
 
-        foreach (string channel in foreign)
-            await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner, channel), shared: true);
+        HttpResponseMessage set = await fixture.SendAsync(HttpMethod.Put, address, administrator,
+            new StringContent("{\"value\":[\"" + SlackFixture.Channel + "\"]}", Encoding.UTF8, "application/json"));
+        await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true);
+        int open = (await fixture.MessagesAsync()).Count;
+        HttpResponseMessage removed = await fixture.SendAsync(HttpMethod.Delete, address, administrator);
         await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true);
 
-        Assert.That((await fixture.RecordsAsync()).Select(record => record.ConversationId), Is.EqualTo(new[] { SlackFixture.Channel }));
+        Assert.That(new[] { set.StatusCode, removed.StatusCode }, Is.All.EqualTo(HttpStatusCode.OK));
+        Assert.That(open, Is.EqualTo(1));
+        Assert.That(await fixture.MessagesAsync(), Has.Count.EqualTo(1));
     }
 
     [Test, Parallelizable]
-    [Description("A second list which others may write changes nothing about the protected one.")]
-    public async Task PostEvent_SecondListWritableByOthers_IsIgnored() {
+    [Description("A stored channel value which can not be read is an error, so Slack sends the event again.")]
+    public async Task PostEvent_StoredChannelsUnreadable_Returns500() {
         using SlackFixture fixture = await SlackFixture.CreateAsync();
-        await fixture.AddPartnerListAsync(SlackFixture.Channel);
-        await fixture.Database.AddNodeAsync("slack-partner-channels", "injected", fixture.ListOwnerId, NodeAccess.Read | NodeAccess.Write, "C0INJECTED");
-        fixture.Slack.Channels["C0INJECTED"] = new Dictionary<string, object> { ["is_member"] = true };
+        await fixture.Database.SetSettingAsync(SlackFixture.PartnerSetting, "garbage");
 
-        await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner, "C0INJECTED"), shared: true);
-        await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true);
+        HttpResponseMessage response = await fixture.PostEventAsync(fixture.Message(SlackFixture.Partner), shared: true);
 
-        Assert.That((await fixture.RecordsAsync()).Select(record => record.ConversationId), Is.EqualTo(new[] { SlackFixture.Channel }));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
+        Assert.That(await fixture.MessagesAsync(), Is.Empty);
     }
 }

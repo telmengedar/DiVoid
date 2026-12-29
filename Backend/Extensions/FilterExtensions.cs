@@ -54,6 +54,10 @@ public static class FilterExtensions
         ApplyFilter(operation, (PageFilter)filter, ignoreLimits);
         if (string.IsNullOrEmpty(filter.Sort)) return operation;
 
+        // Pooshit.Ocelot #31430: the indexer registers another casing as a further field, which windowed loads then select
+        if (!mapper.FieldNames.Contains(filter.Sort) && mapper.FieldNames.Contains(filter.Sort.ToLower()))
+            filter.Sort = filter.Sort.ToLower();
+
         try {
             operation.OrderBy(new OrderByCriteria(mapper[filter.Sort].Field, !filter.Descending));
         } catch (KeyNotFoundException) {

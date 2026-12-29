@@ -84,7 +84,7 @@ public class ParallelWindowsPostgresTests {
     static string[] Windows(int count) => Enumerable.Range(0, count).Select(i => $"window {i}").ToArray();
 
     static async Task<long> CreateNode(NodeService service) =>
-        (await service.CreateNode(new NodeDetails { Type = "documentation", Name = "parallel" }, callerId: 0)).Id;
+        (await service.CreateNode(new NodeDetails { Type = "documentation", Name = "parallel" }, callerId: 0)).Id!.Value;
 
     static Task Upload(NodeService service, long id, byte[] body, CancellationToken ct = default) =>
         service.UploadContent(id, "text/markdown", new MemoryStream(body), callerId: 0, isAdmin: true, ct);

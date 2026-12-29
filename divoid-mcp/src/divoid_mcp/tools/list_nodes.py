@@ -102,10 +102,8 @@ FIELDS: default projection is [id, type, name, status, refinement, contentType, 
   rootNodeId, ownerId]. severity and rootNodeId are in the default because they back this
   tool's own severity/no_severity/severity_min/severity_max and root_node_id/no_root_node_id
   filters — a caller who filters on them should see them without a second call.
-  ownerId is in the default because it is a non-nullable backend column: when it is
-  not requested the backend still emits it, fabricated to 0 rather than omitted, and
-  0 collides with the most common genuine owner value on this graph — dropping it
-  would silently misreport ownership on every row, not merely omit a field.
+  ownerId is in the default so that every row says who owns it; a fields= list
+  without ownerId answers rows without it.
   created, lastUpdate, and access are deliberately NOT in the default: they back the
   created_*/updated_* timestamp filters, but the filter itself works server-side
   without echoing the value back, and access is ACL-shaped metadata no filter here

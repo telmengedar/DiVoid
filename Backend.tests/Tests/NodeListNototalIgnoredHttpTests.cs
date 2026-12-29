@@ -39,7 +39,7 @@ public class NodeListNototalIgnoredHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = "task", Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     static async Task<Page<NodeDetails>> ReadPageAsync(System.Net.Http.HttpResponseMessage resp)

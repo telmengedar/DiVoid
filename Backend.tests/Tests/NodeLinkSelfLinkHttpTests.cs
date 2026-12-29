@@ -36,7 +36,7 @@ public class NodeLinkSelfLinkHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = "task", Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     Task<HttpResponseMessage> LinkAsync(long sourceId, long targetId)

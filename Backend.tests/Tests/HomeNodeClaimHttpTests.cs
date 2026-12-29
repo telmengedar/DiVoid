@@ -21,7 +21,7 @@ namespace Backend.tests.Tests;
 [TestFixture, Parallelizable]
 public class HomeNodeClaimHttpTests {
     static async Task<long> NodeAsync(NodeChangeFeedFixture graph) =>
-        (await graph.Nodes.CreateNode(new NodeDetails { Name = "home", Access = NodeAccess.Read }, graph.OwnerId)).Id;
+        (await graph.Nodes.CreateNode(new NodeDetails { Name = "home", Access = NodeAccess.Read }, graph.OwnerId)).Id!.Value;
 
     static async Task<HttpOptions> OptionsAsync(NodeChangeFeedFixture graph, long user, params string[] permissions) =>
         graph.Options(await graph.AddKeyAsync(user, permissions.Length == 0 ? ["read", "write"] : permissions));

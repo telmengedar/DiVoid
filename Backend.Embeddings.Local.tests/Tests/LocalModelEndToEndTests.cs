@@ -30,7 +30,7 @@ public class LocalModelEndToEndTests {
 
     static async Task<Dictionary<long, double>> SimilaritiesOf(NodeService service, string query) {
         NodeDetails[] ranked = await NodeSearch.Ranked(service, new NodeFilter { Query = query, Count = 10 });
-        return ranked.ToDictionary(node => node.Id, node => (double) node.Similarity!.Value);
+        return ranked.ToDictionary(node => node.Id!.Value, node => (double) node.Similarity!.Value);
     }
 
     static string LongContent() {
@@ -59,11 +59,11 @@ public class LocalModelEndToEndTests {
         NodeService service = new(database.AdminEntities, new EmbeddingCapability(true, provider.GetRequiredService<IEmbeddingProducer>()), new UnitOfWorkRunner(database.AdminEntities, new ChangeHub(), []));
         long[] ids = new long[Topics.Length];
         for (int i = 0; i < Topics.Length; i++) {
-            ids[i] = (await service.CreateNode(new NodeDetails { Type = "documentation", Name = Topics[i].Name }, callerId: 0)).Id;
+            ids[i] = (await service.CreateNode(new NodeDetails { Type = "documentation", Name = Topics[i].Name }, callerId: 0)).Id!.Value;
             await service.UploadContent(ids[i], "text/markdown", new MemoryStream(Encoding.UTF8.GetBytes(Topics[i].Content)), callerId: 0, isAdmin: true);
         }
         string longContent = LongContent();
-        long longId = (await service.CreateNode(new NodeDetails { Type = "documentation", Name = "Coral reef survey" }, callerId: 0)).Id;
+        long longId = (await service.CreateNode(new NodeDetails { Type = "documentation", Name = "Coral reef survey" }, callerId: 0)).Id!.Value;
         await service.UploadContent(longId, "text/markdown", new MemoryStream(Encoding.UTF8.GetBytes(longContent)), callerId: 0, isAdmin: true);
 
         long[][] single = new long[Topics.Length][];
@@ -90,7 +90,7 @@ public class LocalModelEndToEndTests {
                 Assert.That(needs[need][0].Id, Is.EqualTo(ids[need]), $"three phrasings of the need of {Topics[need].Name}");
                 Assert.That(needs[need], Has.Length.EqualTo(Topics.Length + 1), "every node is listed");
                 foreach (NodeDetails node in needs[need])
-                    Assert.That((double) node.Similarity!.Value, Is.EqualTo(needSingles[need].Average(single => single[node.Id])).Within(1e-5), $"mean similarity of {node.Name} for the need of {Topics[need].Name}");
+                    Assert.That((double) node.Similarity!.Value, Is.EqualTo(needSingles[need].Average(single => single[node.Id!.Value])).Within(1e-5), $"mean similarity of {node.Name} for the need of {Topics[need].Name}");
             }
             Assert.That(tail.Take(3), Does.Contain(longId), "tail passage of the windowed node");
         });
