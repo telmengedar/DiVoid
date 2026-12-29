@@ -22,6 +22,8 @@ namespace Backend.tests.Tests;
 /// <summary>Checks enrollment and redemption over HTTP with authentication enabled.</summary>
 [TestFixture, Parallelizable]
 public class EnrollmentHttpTests {
+    const string AdminUser = "A user holding admin permission on the account or on any key which has not ended, disabled ones included, cannot be enrolled.";
+
     static EnrollmentParameters NewUser(string name, params string[] permissions) =>
         new() { Name = name, Permissions = permissions.Length == 0 ? null : permissions };
 
@@ -139,7 +141,7 @@ public class EnrollmentHttpTests {
     [Test, Parallelizable]
     public async Task Enroll_AdminRightsOrAdminUser_IsRefusedAtCreationAndRedemption(
         [Values] bool postgres,
-        [Values("rights", "account", "key", "disabled-key")] string source) {
+        [Values("rights", "account", "key", "disabled-key", "ending-key")] string source) {
         using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
         long userId = await fixture.Feed.AddUserAsync();
         EnrollmentDetails enrollment = await fixture.Enrolled(new EnrollmentParameters { UserId = userId });
@@ -154,6 +156,8 @@ public class EnrollmentHttpTests {
                 ApiKeyDetails admin = await fixture.Feed.AddKeyAsync(userId, ["admin"]);
                 if (source == "disabled-key")
                     AssertStatus(await fixture.Patch(KeyPath(admin.Id!.Value), "/enabled", false), HttpStatusCode.OK);
+                if (source == "ending-key")
+                    await SetRowExpiry(fixture, admin.Id!.Value, DateTime.UtcNow.AddHours(1));
                 break;
         }
 
@@ -167,22 +171,46 @@ public class EnrollmentHttpTests {
             ? await fixture.Enroll(fixture.AdminKey, new EnrollmentParameters { Name = "Nova", Permissions = ["read", "admin"] })
             : await fixture.Enroll(fixture.AdminKey, new EnrollmentParameters { UserId = userId });
         AssertStatus(created, HttpStatusCode.BadRequest);
-        Assert.That(ErrorText(created), Does.Contain("admin permission"));
+        Assert.That(ErrorText(created), Is.EqualTo(source == "rights" ? "An enrollment never grants admin permission." : AdminUser));
         Assert.That(await fixture.CountUsers("Nova"), Is.Zero);
     }
 
     [Test, Parallelizable]
-    public async Task CreateEnrollment_UserWithEndedAdminKey_IsRefused([Values] bool postgres) {
+    public async Task CreateEnrollment_UserWithEndedAdminKey_IsAllowedAndRedemptionRemovesIt([Values] bool postgres, [Values] bool disabled) {
         using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
         long userId = await fixture.Feed.AddUserAsync();
         ApiKeyDetails admin = await fixture.Feed.AddKeyAsync(userId, ["admin"]);
         await SetRowExpiry(fixture, admin.Id!.Value, DateTime.UtcNow.AddHours(-1));
+        if (disabled)
+            AssertStatus(await fixture.Patch(KeyPath(admin.Id!.Value), "/enabled", false), HttpStatusCode.OK);
         await fixture.AssertNoLogin(admin.PlaintextKey);
 
-        (HttpStatusCode Status, string Body) created = await fixture.Enroll(fixture.AdminKey, new EnrollmentParameters { UserId = userId });
+        EnrollmentDetails enrollment = await fixture.Enrolled(new EnrollmentParameters { UserId = userId });
+        string key = EnrollmentFixture.NewKey();
+        AssertStatus(await fixture.Redeem(enrollment.Token, key), HttpStatusCode.OK);
 
-        AssertStatus(created, HttpStatusCode.BadRequest);
-        Assert.That(ErrorText(created), Does.Contain("admin permission"));
+        Assert.That((await fixture.LoggedIn(key)).Id, Is.EqualTo(userId));
+        Assert.That(await fixture.CountKeys(userId), Is.EqualTo(1));
+        AssertStatus(await fixture.Patch(KeyPath(admin.Id!.Value), "/expiresAt", DateTime.UtcNow.AddDays(1)), HttpStatusCode.NotFound);
+        await fixture.AssertNoLogin(admin.PlaintextKey);
+    }
+
+    [Test, Parallelizable]
+    public async Task Redeem_AdminKeyRevivedAfterCreation_IsRefused([Values] bool postgres) {
+        using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
+        long userId = await fixture.Feed.AddUserAsync();
+        ApiKeyDetails admin = await fixture.Feed.AddKeyAsync(userId, ["admin"]);
+        await SetRowExpiry(fixture, admin.Id!.Value, DateTime.UtcNow.AddHours(-1));
+        EnrollmentDetails enrollment = await fixture.Enrolled(new EnrollmentParameters { UserId = userId });
+        AssertStatus(await fixture.Patch(KeyPath(admin.Id!.Value), "/expiresAt", DateTime.UtcNow.AddDays(1)), HttpStatusCode.OK);
+        await fixture.LoggedIn(admin.PlaintextKey);
+        string key = EnrollmentFixture.NewKey();
+
+        AssertRefused(await fixture.Redeem(enrollment.Token, key));
+
+        Assert.That(fixture.Logged("event=enrollment.refused", "Reason"), Is.EqualTo(new object[] { "admin" }));
+        await fixture.AssertNoLogin(key);
+        await fixture.LoggedIn(admin.PlaintextKey);
     }
 
     [Test, Parallelizable]

@@ -12,7 +12,7 @@ namespace Backend.tests.Tests;
 [TestFixture, Parallelizable]
 public class ReleaseHttpTests {
     const string OtherRight = "Only a key whose permissions are among read, write and enroll can be exchanged.";
-    const string AdminUser = "No key of a user holding admin permission on the account or on any key, disabled ones included, can be exchanged.";
+    const string AdminUser = "No key of a user holding admin permission on the account or on any key which has not ended, disabled ones included, can be exchanged.";
 
     static void AssertStatus((HttpStatusCode Status, string Body) answer, HttpStatusCode expected) =>
         Assert.That(answer.Status, Is.EqualTo(expected), answer.Body);
@@ -166,7 +166,7 @@ public class ReleaseHttpTests {
     [Test, Parallelizable]
     public async Task Release_AndExchange_AdminOnAccountOrAnyKey_IsRefused(
         [Values] bool postgres,
-        [Values("account", "same_key", "other_key", "disabled_key")] string source) {
+        [Values("account", "same_key", "other_key", "disabled_key", "ending_key")] string source) {
         using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
         ApiKeyDetails target = fixture.Feed.Key;
         string release = await fixture.ReleaseFor(target.PlaintextKey);
@@ -179,6 +179,10 @@ public class ReleaseHttpTests {
                 break;
             case "other_key":
                 await fixture.AddKeyAsync(fixture.Feed.OwnerId, "admin");
+                break;
+            case "ending_key":
+                ApiKeyDetails ending = await fixture.Feed.AddKeyAsync(fixture.Feed.OwnerId, ["admin"]);
+                AssertStatus(await fixture.Patch(KeyPath(ending.Id!.Value), "/expiresAt", DateTime.UtcNow.AddDays(1)), HttpStatusCode.OK);
                 break;
             default:
                 ApiKeyDetails disabled = await fixture.Feed.AddKeyAsync(fixture.Feed.OwnerId, ["admin"]);
@@ -195,6 +199,42 @@ public class ReleaseHttpTests {
         Assert.That(ErrorText(released), Is.EqualTo(expected));
         AssertStatus(exchanged, HttpStatusCode.Forbidden);
         Assert.That(ErrorText(exchanged), Is.EqualTo(expected));
+        await fixture.LoggedIn(target.PlaintextKey);
+        await fixture.AssertNoLogin(key);
+    }
+
+    [Test, Parallelizable]
+    public async Task Release_AndExchange_UserWithEndedAdminKey_IsAllowed([Values] bool postgres) {
+        using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
+        ApiKeyDetails target = fixture.Feed.Key;
+        ApiKeyDetails admin = await fixture.Feed.AddKeyAsync(fixture.Feed.OwnerId, ["admin"]);
+        AssertStatus(await fixture.Patch(KeyPath(admin.Id!.Value), "/expiresAt", DateTime.UtcNow.AddDays(-1)), HttpStatusCode.OK);
+        await fixture.AssertNoLogin(admin.PlaintextKey);
+        string key = EnrollmentFixture.NewKey();
+
+        AssertStatus(await fixture.Exchange(target.PlaintextKey, key, await fixture.ReleaseFor(target.PlaintextKey)), HttpStatusCode.OK);
+
+        await fixture.LoggedIn(key);
+        AssertStatus(await fixture.Patch(KeyPath(admin.Id!.Value), "/expiresAt", DateTime.UtcNow.AddDays(1)), HttpStatusCode.OK);
+        await fixture.LoggedIn(admin.PlaintextKey);
+        AssertStatus(await fixture.Send(HttpMethod.Get, "api/apikeys", key), HttpStatusCode.Forbidden);
+    }
+
+    [Test, Parallelizable]
+    public async Task Exchange_AdminKeyRevivedAfterRelease_IsRefused([Values] bool postgres) {
+        using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
+        ApiKeyDetails target = fixture.Feed.Key;
+        ApiKeyDetails admin = await fixture.Feed.AddKeyAsync(fixture.Feed.OwnerId, ["admin"]);
+        AssertStatus(await fixture.Patch(KeyPath(admin.Id!.Value), "/expiresAt", DateTime.UtcNow.AddDays(-1)), HttpStatusCode.OK);
+        string release = await fixture.ReleaseFor(target.PlaintextKey);
+        AssertStatus(await fixture.Patch(KeyPath(admin.Id!.Value), "/expiresAt", DateTime.UtcNow.AddDays(1)), HttpStatusCode.OK);
+        await fixture.LoggedIn(admin.PlaintextKey);
+        string key = EnrollmentFixture.NewKey();
+
+        (HttpStatusCode Status, string Body) exchanged = await fixture.Exchange(target.PlaintextKey, key, release);
+
+        AssertStatus(exchanged, HttpStatusCode.Forbidden);
+        Assert.That(ErrorText(exchanged), Is.EqualTo(AdminUser));
         await fixture.LoggedIn(target.PlaintextKey);
         await fixture.AssertNoLogin(key);
     }
