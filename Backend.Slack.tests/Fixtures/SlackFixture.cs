@@ -55,11 +55,11 @@ public sealed class SlackFixture : IDisposable {
     readonly IHttpService http;
     int sequence;
 
-    SlackFixture(SlackDatabase database, long recipientId, long listOwnerId, Dictionary<string, string?> overrides,
+    SlackFixture(SlackDatabase database, long recipientId, long administratorId, Dictionary<string, string?> overrides,
         Action<IServiceCollection>? configureServices) {
         Database = database;
         RecipientId = recipientId;
-        ListOwnerId = listOwnerId;
+        AdministratorId = administratorId;
         Dictionary<string, string?> configuration = new() {
             ["Slack:Enabled"] = "true",
             ["Slack:SigningSecret"] = Secret,
@@ -103,31 +103,31 @@ public sealed class SlackFixture : IDisposable {
     /// <summary>The bound recipient.</summary>
     public long RecipientId { get; }
 
-    /// <summary>The administrator who owns the operator lists.</summary>
-    public long ListOwnerId { get; }
+    /// <summary>An enabled administrator besides the recipient.</summary>
+    public long AdministratorId { get; }
 
-    /// <summary>Creates a bound recipient who may send freely, a member, a partner and an open-capable channel without any partner list.</summary>
+    /// <summary>Creates a bound recipient who may send freely, a member, a partner and an open-capable channel without any partner channel.</summary>
     /// <param name="postgres">Whether to run on PostgreSQL.</param>
     /// <param name="overrides">Configuration which replaces the defaults.</param>
     /// <param name="bind">Whether the app is bound to the recipient.</param>
     /// <param name="recipientPermissions">The account permissions of the recipient.</param>
     /// <param name="configureServices">Further replacements of application services.</param>
-    /// <param name="allowSender">Whether the trusted sender list names the recipient.</param>
+    /// <param name="allowSender">Whether the sender setting names the recipient.</param>
     /// <returns>The running fixture.</returns>
     public static async Task<SlackFixture> CreateAsync(bool postgres = false, Dictionary<string, string?>? overrides = null,
         bool bind = true, string[]? recipientPermissions = null, Action<IServiceCollection>? configureServices = null,
         bool allowSender = true) {
         SlackDatabase database = await SlackDatabase.CreateAsync(postgres);
         long recipient = await database.AddUserAsync(recipientPermissions ?? ["read", "write"]);
-        long listOwner = await database.AddUserAsync("read", "write", "admin");
+        long administrator = await database.AddUserAsync("read", "write", "admin");
         if (bind)
             await database.AddBindingAsync(App, recipient, recipient, Secret);
-        SlackFixture fixture = new(database, recipient, listOwner, overrides ?? new Dictionary<string, string?>(), configureServices);
+        SlackFixture fixture = new(database, recipient, administrator, overrides ?? new Dictionary<string, string?>(), configureServices);
         fixture.Slack.Users[Member] = User(OwnTeam, "Ada Member");
         fixture.Slack.Users[Partner] = User(PartnerTeam, "Pat Partner");
         fixture.Slack.Channels[Channel] = new Dictionary<string, object> { ["is_member"] = true };
         if (allowSender)
-            await fixture.AddSenderListAsync(recipient.ToString());
+            await fixture.SetSendersAsync(recipient);
         return fixture;
     }
 
@@ -140,17 +140,21 @@ public sealed class SlackFixture : IDisposable {
         ["profile"] = new Dictionary<string, object> { ["display_name"] = displayName }
     };
 
-    /// <summary>Adds the trusted partner list.</summary>
-    /// <param name="content">The lines of the list.</param>
-    /// <returns>The node identifier.</returns>
-    public Task<long> AddPartnerListAsync(string content) =>
-        Database.AddNodeAsync("slack-partner-channels", "partners", ListOwnerId, NodeAccess.Read, content);
+    /// <summary>The name of the setting of the open channels.</summary>
+    public const string PartnerSetting = "slack.partner-channels";
 
-    /// <summary>Adds the trusted sender list.</summary>
-    /// <param name="content">The lines of the list.</param>
-    /// <returns>The node identifier.</returns>
-    public Task<long> AddSenderListAsync(string content) =>
-        Database.AddNodeAsync("slack-allowed-senders", "senders", ListOwnerId, NodeAccess.Read, content);
+    /// <summary>The name of the setting of the allowed senders.</summary>
+    public const string SenderSetting = "slack.allowed-senders";
+
+    /// <summary>Stores the channels which are open for partners.</summary>
+    /// <param name="channels">The open channels, none when empty.</param>
+    /// <returns>The asynchronous write.</returns>
+    public Task SetPartnersAsync(params string[] channels) => Database.SetSettingAsync(PartnerSetting, Json.WriteString(channels));
+
+    /// <summary>Stores the users who may send freely.</summary>
+    /// <param name="userIds">The allowed users, nobody when empty.</param>
+    /// <returns>The asynchronous write.</returns>
+    public Task SetSendersAsync(params long[] userIds) => Database.SetSettingAsync(SenderSetting, Json.WriteString(userIds));
 
     /// <summary>Builds the event of a human message with a fresh timestamp.</summary>
     /// <param name="user">The writing user.</param>

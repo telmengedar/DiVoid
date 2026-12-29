@@ -1,3 +1,5 @@
+using Backend.Extensions;
+using Backend.Models;
 using Backend.Models.Auth;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
@@ -78,6 +80,7 @@ public sealed class TeamsRoutingDatabase : IDisposable {
         try {
             using (Transaction? migration = postgres ? null : entities.Transaction()) {
                 SchemaService schemas = new(entities.DBClient);
+                await schemas.CreateOrUpdateSchema<Metadata>(migration);
                 await schemas.CreateOrUpdateSchema<User>(migration);
                 await schemas.CreateOrUpdateSchema<ApiKey>(migration);
                 await schemas.CreateOrUpdateSchema<Message>(migration);
@@ -144,33 +147,36 @@ public sealed class TeamsRoutingDatabase : IDisposable {
         return Entities.Update<Node>().Set(node => node.Content == content, node => node.ContentType == "application/json").Where(node => node.Id == nodeId).ExecuteAsync();
     }
 
-    /// <summary>Adds a list of the users who may send freely.</summary>
-    /// <param name="content">The lines of the list.</param>
-    /// <param name="ownerId">The list owner, the administrator when null.</param>
-    /// <param name="access">The access everyone and the organization have.</param>
-    /// <param name="contentType">The content type.</param>
-    /// <returns>The node identifier.</returns>
-    public async Task<long> AddSenderListAsync(string content, long? ownerId = null, NodeAccess access = NodeAccess.Read,
-        string contentType = "text/markdown") {
-        long? typeId = await Entities.Load<NodeType>(type => type.Id).Where(type => type.Type == "teams-allowed-senders").ExecuteScalarAsync<long?>();
-        typeId ??= await Entities.Insert<NodeType>().Columns(type => type.Type).Values("teams-allowed-senders").ReturnID().ExecuteAsync();
-        long id = await Entities.Insert<Node>().Columns(node => node.TypeId, node => node.Name, node => node.OwnerId,
-            node => node.Access, node => node.SkipEmbedding, node => node.Created, node => node.LastUpdate, node => node.X, node => node.Y)
-            .Values(typeId.Value, "senders", ownerId ?? OtherId, access, true, DateTime.UtcNow, DateTime.UtcNow, 0d, 0d).ReturnID().ExecuteAsync();
-        await SetContentAsync(id, content, contentType);
-        return id;
+    /// <summary>The name of the setting of the users who may send freely.</summary>
+    public const string SenderSetting = "teams.allowed-senders";
+
+    /// <summary>Stores the users who may send freely.</summary>
+    /// <param name="userIds">The allowed users, nobody when empty.</param>
+    /// <returns>The asynchronous write.</returns>
+    public Task SetSendersAsync(params long[] userIds) => Entities.ReplaceMetadata(SenderSetting, Json.WriteString(userIds));
+
+    /// <summary>Replaces the stored users inside a transaction.</summary>
+    /// <param name="transaction">The transaction to write in.</param>
+    /// <param name="userIds">The allowed users, nobody when empty.</param>
+    /// <returns>The asynchronous write.</returns>
+    public Task SetSendersAsync(Transaction transaction, params long[] userIds) {
+        string stored = Json.WriteString(userIds);
+        return Entities.Update<Metadata>().Set(row => row.Value == stored).Where(row => row.Name == SenderSetting)
+            .ExecuteAsync(transaction);
     }
 
-    /// <summary>Replaces the content of a node.</summary>
-    /// <param name="nodeId">The node.</param>
+    /// <summary>Adds a text node of a type, readable by everyone and owned by the administrator.</summary>
+    /// <param name="type">The node type.</param>
     /// <param name="content">The text content.</param>
-    /// <param name="contentType">The content type.</param>
-    /// <param name="transaction">The transaction to write in, if any.</param>
-    /// <returns>The asynchronous write.</returns>
-    public Task SetContentAsync(long nodeId, string content, string contentType = "text/markdown", Transaction? transaction = null) {
+    /// <returns>The asynchronous writes.</returns>
+    public async Task AddNodeAsync(string type, string content) {
+        long typeId = await Entities.Insert<NodeType>().Columns(row => row.Type).Values(type).ReturnID().ExecuteAsync();
         byte[] bytes = Encoding.UTF8.GetBytes(content);
-        return Entities.Update<Node>().Set(node => node.Content == bytes, node => node.ContentType == contentType)
-            .Where(node => node.Id == nodeId).ExecuteAsync(transaction);
+        long id = await Entities.Insert<Node>().Columns(node => node.TypeId, node => node.Name, node => node.OwnerId,
+            node => node.Access, node => node.SkipEmbedding, node => node.Created, node => node.LastUpdate, node => node.X, node => node.Y)
+            .Values(typeId, type, OtherId, NodeAccess.Read, true, DateTime.UtcNow, DateTime.UtcNow, 0d, 0d).ReturnID().ExecuteAsync();
+        await Entities.Update<Node>().Set(node => node.Content == bytes, node => node.ContentType == "text/markdown")
+            .Where(node => node.Id == id).ExecuteAsync();
     }
 
     /// <summary>Creates an independent connection to this disposable PostgreSQL schema.</summary>

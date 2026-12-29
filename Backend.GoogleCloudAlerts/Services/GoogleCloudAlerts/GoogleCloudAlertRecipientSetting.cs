@@ -1,3 +1,4 @@
+using Backend.Extensions;
 using Backend.Models.GoogleCloudAlerts;
 using Backend.Models.Users;
 using Backend.Services.Settings;
@@ -12,6 +13,8 @@ public sealed class GoogleCloudAlertRecipientSetting(IEntityManager database) : 
     const string UserIdField = "userId";
     const string TagField = "tag";
     const int MaximumTagLength = 128;
+    const int NamedFields = 10;
+    const int NameLength = 64;
 
     /// <inheritdoc />
     public override string Name => "google-cloud-alerts.recipient";
@@ -24,17 +27,23 @@ public sealed class GoogleCloudAlertRecipientSetting(IEntityManager database) : 
         if (value is not IDictionary<string, object> given)
             throw new ArgumentException($"The value must be an object with {UserIdField} and {TagField}.");
 
+        string[] unknown = given.Keys.Except([UserIdField, TagField], StringComparer.OrdinalIgnoreCase).ToArray();
+        if (unknown.Length > 0) {
+            string named = string.Join(", ", unknown.Take(NamedFields)
+                                                    .Select(name => name.Length > NameLength ? name.Truncate(NameLength) + "..." : name));
+            string rest = unknown.Length > NamedFields ? $" and {unknown.Length - NamedFields} more" : "";
+            throw new ArgumentException($"Unknown fields in the value: {named}{rest}.");
+        }
+
         Dictionary<string, object> fields = new(given, StringComparer.OrdinalIgnoreCase);
-        string[] unknown = fields.Keys.Except([UserIdField, TagField], StringComparer.OrdinalIgnoreCase).ToArray();
-        if (unknown.Length > 0)
-            throw new ArgumentException($"Unknown fields in the value: {string.Join(", ", unknown)}.");
 
         if (!fields.TryGetValue(UserIdField, out object id) || id is not long userId || userId <= 0)
             throw new ArgumentException($"{UserIdField} must be the id of the user who receives the alerts.");
 
         if (!fields.TryGetValue(TagField, out object text) || text is not string tag || tag.Length == 0 || tag.Length > MaximumTagLength ||
-            tag.Any(character => char.IsWhiteSpace(character) || char.IsControl(character) || "[],".Contains(character)))
-            throw new ArgumentException($"{TagField} must be a tag of at most {MaximumTagLength} characters without blanks, commas or brackets.");
+            tag.HasBlankControlOrFormat() || tag.Any("[],".Contains))
+            throw new ArgumentException(
+                $"{TagField} must be a tag of at most {MaximumTagLength} characters without blanks, control or format characters, commas or brackets.");
 
         return new() { UserId = userId, Tag = tag };
     }
