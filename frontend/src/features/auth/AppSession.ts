@@ -10,6 +10,8 @@ export interface ApiKeySession {
   isAuthenticated: boolean;
   isLoading: boolean;
   identity?: UserDetails;
+  /** Public half of the key this session signed in with. */
+  keyId?: string;
   error?: Error;
   client: ApiClient;
   login: (candidate: string) => Promise<void>;
