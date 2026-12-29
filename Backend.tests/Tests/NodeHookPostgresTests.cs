@@ -27,7 +27,7 @@ public class NodeHookPostgresTests {
 
     static async Task<(long UserId, long NodeId)> Seed(IEntityManager db, INodeService service) {
         long userId = await db.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.CreatedAt).Values("subscriber", true, DateTime.UtcNow).ReturnID().ExecuteAsync();
-        long nodeId = (await service.CreateNode(new NodeDetails { Name = "watched", Status = "open" }, userId)).Id;
+        long nodeId = (await service.CreateNode(new NodeDetails { Name = "watched", Status = "open" }, userId)).Id!.Value;
         return (userId, nodeId);
     }
 
@@ -150,7 +150,7 @@ public class NodeHookPostgresTests {
         using JwtAuthFixture host = new(db);
         INodeService service = host.Services.GetRequiredService<INodeService>();
         (long userId, long nodeId) = await Seed(db, service);
-        long neighborId = (await service.CreateNode(new NodeDetails { Name = "neighbor" }, userId)).Id;
+        long neighborId = (await service.CreateNode(new NodeDetails { Name = "neighbor" }, userId)).Id!.Value;
         await service.RegisterHook(new NodeHook { NodeId = neighborId, UserId = userId, Tag = "neighbor" }, userId, false);
         Task<string?> link = Task.Run(() => Attempt(async () => {
             try {

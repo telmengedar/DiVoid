@@ -46,7 +46,7 @@ public class NodeHookHttpTests {
         owner = Client(ownerId);
         reader = Client(readerId);
         admin = Client(adminId);
-        nodeId = (await Service.CreateNode(new NodeDetails { Name = "private-name", Status = "open" }, ownerId)).Id;
+        nodeId = (await Service.CreateNode(new NodeDetails { Name = "private-name", Status = "open" }, ownerId)).Id!.Value;
     }
 
     /// <summary>teardown</summary>
@@ -275,7 +275,7 @@ public class NodeHookHttpTests {
     /// <summary>link changes notify both endpoints and suppress noops</summary>
     [Test]
     public async Task LinkChanges_NotifyBothEndpoints_AndSuppressNoops() {
-        long target = (await Service.CreateNode(new NodeDetails { Name = "hidden-target", Access = NodeAccess.None, X = 100, Y = 100 }, ownerId)).Id;
+        long target = (await Service.CreateNode(new NodeDetails { Name = "hidden-target", Access = NodeAccess.None, X = 100, Y = 100 }, ownerId)).Id!.Value;
         await Hook();
         await Hook(ownerId, watched: target);
         await Service.LinkNodes(nodeId, target, ownerId, false, context: "private-context");
@@ -306,7 +306,7 @@ public class NodeHookHttpTests {
     /// <summary>delete node final notice removes hooks and notifies neighbors</summary>
     [Test]
     public async Task DeleteNode_FinalNotice_RemovesHooksAndNotifiesNeighbors() {
-        long target = (await Service.CreateNode(new NodeDetails { Name = "neighbor", Links = [nodeId] }, ownerId)).Id;
+        long target = (await Service.CreateNode(new NodeDetails { Name = "neighbor", Links = [nodeId] }, ownerId)).Id!.Value;
         await Hook();
         await Hook(watched: target);
         await Service.Delete(nodeId, ownerId, false);
@@ -402,7 +402,7 @@ public class NodeHookHttpTests {
     }
 
     async Task<long> PositionedTarget() =>
-        (await Service.CreateNode(new NodeDetails { Name = "target", X = 100, Y = 100 }, ownerId)).Id;
+        (await Service.CreateNode(new NodeDetails { Name = "target", X = 100, Y = 100 }, ownerId)).Id!.Value;
 
     /// <summary>omitted or zero events are stored as all and notify every kind</summary>
     /// <param name="events">events value sent or null when omitted</param>

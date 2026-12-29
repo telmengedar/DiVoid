@@ -42,9 +42,9 @@ public class OrganizationAdministrationHttpTests {
             Assert.That(unchanged.Enabled, Is.True);
             Assert.That(unchanged.Permissions, Does.Not.Contain("admin"));
         }
-        using HttpResponseMessage nodeDenied = await environment.PatchRequest(ordinary, [Patch("/access", "Read"), Patch("/organizationId", environment.OtherOrganizationId), Patch("/name", "forged")], "nodes", node.Id.ToString());
+        using HttpResponseMessage nodeDenied = await environment.PatchRequest(ordinary, [Patch("/access", "Read"), Patch("/organizationId", environment.OtherOrganizationId), Patch("/name", "forged")], "nodes", node.Id!.Value.ToString());
         Assert.That(nodeDenied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
-        NodeDetails unchangedNode = await environment.Graph.Nodes.GetNodeById(node.Id, user, false);
+        NodeDetails unchangedNode = await environment.Graph.Nodes.GetNodeById(node.Id!.Value, user, false);
         Assert.That(unchangedNode.Name, Is.EqualTo("inherited"));
         Assert.That(unchangedNode.Access, Is.EqualTo(NodeAccess.Read | NodeAccess.Write));
         using HttpResponseMessage explicitNull = await environment.PostJson(ordinary, "{\"name\":\"forged-null\",\"organizationId\":null}", "nodes");
@@ -77,18 +77,18 @@ public class OrganizationAdministrationHttpTests {
         HttpOptions read = await environment.Options(administrator, false, ["read"]);
         HttpOptions write = await environment.Options(administrator, false, ["write"]);
         NodeDetails owned = await environment.Graph.Nodes.CreateNode(new NodeDetails { Name = "private-owned", Access = NodeAccess.None }, administrator);
-        using HttpResponseMessage visible = await environment.Get(read, "nodes", owned.Id.ToString());
+        using HttpResponseMessage visible = await environment.Get(read, "nodes", owned.Id!.Value.ToString());
         Assert.That(visible.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        using HttpResponseMessage denied = await environment.PatchRequest(read, [Patch("/name", "forged")], "nodes", owned.Id.ToString());
+        using HttpResponseMessage denied = await environment.PatchRequest(read, [Patch("/name", "forged")], "nodes", owned.Id!.Value.ToString());
         Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
         using HttpResponseMessage orgDenied = await environment.Post(write, new Organization { Name = "forged-org" }, "organizations");
         Assert.That(orgDenied.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
-        using HttpResponseMessage assignmentDenied = await environment.PatchRequest(write, [Patch("/organizationId", environment.OtherOrganizationId)], "nodes", owned.Id.ToString());
+        using HttpResponseMessage assignmentDenied = await environment.PatchRequest(write, [Patch("/organizationId", environment.OtherOrganizationId)], "nodes", owned.Id!.Value.ToString());
         Assert.That(assignmentDenied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         NodeDetails hidden = await environment.Graph.Nodes.CreateNode(new NodeDetails { Name = "private-other", Access = NodeAccess.None }, environment.Graph.OwnerId);
-        using HttpResponseMessage hiddenDenied = await environment.Get(read, "nodes", hidden.Id.ToString());
+        using HttpResponseMessage hiddenDenied = await environment.Get(read, "nodes", hidden.Id!.Value.ToString());
         Assert.That(hiddenDenied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
-        Assert.That((await environment.Graph.Nodes.GetNodeById(owned.Id, administrator, false)).Name, Is.EqualTo("private-owned"));
+        Assert.That((await environment.Graph.Nodes.GetNodeById(owned.Id!.Value, administrator, false)).Name, Is.EqualTo("private-owned"));
     }
 
     /// <summary>Checks CRUD, home anchors and deletion restrictions through the admin API.</summary>
@@ -115,9 +115,9 @@ public class OrganizationAdministrationHttpTests {
         Assert.ThrowsAsync<ArgumentException>(() => environment.Organizations.Delete(organization.Id));
         await environment.Assign(administrator, null);
         NodeDetails referenced = await environment.Graph.Nodes.CreateNode(new NodeDetails { Name = "retained", Access = NodeAccess.None }, administrator);
-        await environment.Graph.Nodes.Patch(referenced.Id, [Patch("/organizationId", organization.Id)], administrator, true, default);
+        await environment.Graph.Nodes.Patch(referenced.Id!.Value, [Patch("/organizationId", organization.Id)], administrator, true, default);
         Assert.ThrowsAsync<ArgumentException>(() => environment.Organizations.Delete(organization.Id));
-        await environment.Graph.Nodes.Patch(referenced.Id, [Patch("/organizationId", null)], administrator, true, default);
+        await environment.Graph.Nodes.Patch(referenced.Id!.Value, [Patch("/organizationId", null)], administrator, true, default);
         using HttpResponseMessage deleted = await environment.Graph.HttpService().Delete<HttpResponseMessage>(Url("organizations", organization.Id.ToString()), admin);
         Assert.That(deleted.IsSuccessStatusCode, Is.True);
         Assert.That(await environment.Database.Load<Organization>(DB.Count()).Where(o => o.Id == organization.Id).ExecuteScalarAsync<long>(), Is.Zero);
@@ -142,18 +142,18 @@ public class OrganizationAdministrationHttpTests {
             Assert.That(unchanged.Permissions, Does.Not.Contain("admin"));
         }
         foreach ((string path, object value) in new (string, object)[] { ("xorganizationId", environment.OtherOrganizationId), ("xownerId", user), ("xaccess", "None") }) {
-            using HttpResponseMessage response = await environment.PatchRequest(ordinary, [Patch("/name", "forged"), Patch(path, value)], "nodes", node.Id.ToString());
+            using HttpResponseMessage response = await environment.PatchRequest(ordinary, [Patch("/name", "forged"), Patch(path, value)], "nodes", node.Id!.Value.ToString());
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
-            NodeDetails unchanged = await environment.Graph.Nodes.GetNodeById(node.Id, user, false);
+            NodeDetails unchanged = await environment.Graph.Nodes.GetNodeById(node.Id!.Value, user, false);
             Assert.That(unchanged.Name, Is.EqualTo("unchanged"));
             Assert.That(unchanged.OrganizationId, Is.EqualTo(environment.OrganizationId));
             Assert.That(unchanged.OwnerId, Is.EqualTo(environment.Graph.OwnerId));
             Assert.That(unchanged.Access, Is.EqualTo(NodeAccess.Read | NodeAccess.Write));
         }
         using HttpResponseMessage ownerMixed = await environment.PatchRequest(await environment.Options(environment.Graph.OwnerId, false),
-            [Patch("/access", "None"), Patch("xorganizationId", environment.OtherOrganizationId)], "nodes", node.Id.ToString());
+            [Patch("/access", "None"), Patch("xorganizationId", environment.OtherOrganizationId)], "nodes", node.Id!.Value.ToString());
         Assert.That(ownerMixed.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
-        Assert.That((await environment.Graph.Nodes.GetNodeById(node.Id, user, false)).Access, Is.EqualTo(NodeAccess.Read | NodeAccess.Write));
+        Assert.That((await environment.Graph.Nodes.GetNodeById(node.Id!.Value, user, false)).Access, Is.EqualTo(NodeAccess.Read | NodeAccess.Write));
     }
 
     /// <summary>Checks issuer-signed organization claims cannot replace persisted membership.</summary>
@@ -168,13 +168,13 @@ public class OrganizationAdministrationHttpTests {
             new System.Security.Claims.Claim("divoid.organization_id", environment.OrganizationId.ToString())
         ]);
         HttpOptions forged = new() { TokenProvider = new NodeChangeTokenProvider(token) };
-        using HttpResponseMessage denied = await environment.Get(forged, "nodes", node.Id.ToString());
+        using HttpResponseMessage denied = await environment.Get(forged, "nodes", node.Id!.Value.ToString());
         Assert.That(denied.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         await environment.Assign(user, environment.OrganizationId);
-        using HttpResponseMessage admitted = await environment.Get(forged, "nodes", node.Id.ToString());
+        using HttpResponseMessage admitted = await environment.Get(forged, "nodes", node.Id!.Value.ToString());
         Assert.That(admitted.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         await environment.Assign(user, null);
-        using HttpResponseMessage stale = await environment.Get(forged, "nodes", node.Id.ToString());
+        using HttpResponseMessage stale = await environment.Get(forged, "nodes", node.Id!.Value.ToString());
         Assert.That(stale.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
 }

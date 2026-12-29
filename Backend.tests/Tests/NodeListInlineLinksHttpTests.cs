@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using NUnit.Framework;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.Http;
+using Pooshit.Http.Paths;
 using Pooshit.Json;
 
 namespace Backend.tests.Tests;
@@ -51,7 +52,7 @@ public class NodeListInlineLinksHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = type, Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     async Task LinkAsync(long sourceId, long targetId)
@@ -210,11 +211,12 @@ public class NodeListInlineLinksHttpTests
         long b = await CreateNodeAsync(name: "LinksOnlyB");
         await LinkAsync(a, b);
 
-        HttpResponseMessage resp = await ListRawAsync($"?id={a}&fields=id,links");
+        QueryParameters query = new("id", a.ToString());
+        query.Add("fields", "links");
+        HttpResponseMessage resp = await http.Get<HttpResponseMessage>(Rest.PathQuery(query, TestSetup.BaseUrl, "api", "nodes"));
         List<NodeDetails> items = await ReadPageAsync(resp);
 
-        NodeDetails node = items.FirstOrDefault(n => n.Id == a)!;
-        Assert.That(node, Is.Not.Null, "node must appear");
+        NodeDetails node = items.Single();
         Assert.That(node.Links, Is.Not.Null, "links must be populated");
         Assert.That(node.Links, Contains.Item(b), "node must list B as neighbor");
     }

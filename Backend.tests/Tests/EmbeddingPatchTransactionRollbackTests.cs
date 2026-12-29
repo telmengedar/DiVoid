@@ -38,7 +38,7 @@ public class EmbeddingPatchTransactionRollbackTests
         try
         {
             await patchSvc.Patch(
-                node.Id,
+                node.Id!.Value,
                 [new PatchOperation { Op = "replace", Path = "/name", Value = "New" }],
                 callerId: 0, isAdmin: true, CancellationToken.None);
         }
@@ -78,7 +78,7 @@ public class EmbeddingPatchTransactionRollbackTests
         try
         {
             await patchSvc.Patch(
-                node.Id,
+                node.Id!.Value,
                 [new PatchOperation { Op = "replace", Path = "/name", Value = "NewDoc" }],
                 callerId: 0, isAdmin: true, CancellationToken.None);
         }
@@ -108,7 +108,7 @@ public class EmbeddingPatchTransactionRollbackTests
             new NodeDetails { Type = "task", Name = "StableNode", Status = "open" }, callerId: 0);
 
         NodeDetails patched = await patchSvc.Patch(
-            node.Id,
+            node.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/status", Value = "closed" }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 

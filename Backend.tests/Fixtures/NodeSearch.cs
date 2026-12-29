@@ -31,6 +31,6 @@ public static class NodeSearch {
     /// <param name="filter">filter containing the query or queries</param>
     /// <returns>ids of the selected nodes, best match first</returns>
     public static async Task<long[]> RankedIds(NodeService service, NodeFilter filter) {
-        return (await Ranked(service, filter)).Select(node => node.Id).ToArray();
+        return (await Ranked(service, filter)).Select(node => node.Id!.Value).ToArray();
     }
 }

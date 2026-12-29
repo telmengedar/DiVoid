@@ -95,7 +95,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
         NodeChangeFeedFixture fixture = new(pg, path, connection, database, probe, authEnabled, configureServices);
         await fixture.AddUserAsync();
         fixture.OwnerId = await fixture.AddUserAsync();
-        fixture.RootId = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "private-root-canary", Access = NodeAccess.None }, fixture.OwnerId)).Id;
+        fixture.RootId = (await fixture.Nodes.CreateNode(new NodeDetails { Name = "private-root-canary", Access = NodeAccess.None }, fixture.OwnerId)).Id!.Value;
         fixture.Key = await fixture.AddKeyAsync(fixture.OwnerId, ["read", "write"]);
         return fixture;
     }
@@ -127,7 +127,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
     /// <returns>The new node identifier.</returns>
     public async Task<long> MemberAsync(string type = "configuration") => (await Nodes.CreateNode(new NodeDetails {
         Name = "private-value-canary", Type = type, RootNodeId = RootId, Access = NodeAccess.None
-    }, OwnerId)).Id;
+    }, OwnerId)).Id!.Value;
 
     /// <summary>Waits until every change committed so far has reached the hub of the host.</summary>
     /// <returns>The asynchronous wait.</returns>
@@ -136,7 +136,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
             return;
         long user = await AddUserAsync();
         ApiKeyDetails key = await AddKeyAsync(user, ["read"]);
-        long root = (await Nodes.CreateNode(new NodeDetails { Name = "settle" }, user)).Id;
+        long root = (await Nodes.CreateNode(new NodeDetails { Name = "settle" }, user)).Id!.Value;
         QueryParameters selection = new("rootNodeId", root);
         selection.Add("id", root);
         await using NodeChangeFeedConnection sentinel = await NodeChangeFeedConnection.OpenAsync(Host, Rest.PathQuery(selection, TestSetup.BaseUrl, "api", "v1", "nodechanges"), key.PlaintextKey);

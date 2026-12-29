@@ -99,7 +99,7 @@ public class NodeSubstanceHttpTests
 
         Assert.That(created.Id, Is.GreaterThan(0), "POST must return a valid node id");
 
-        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id);
+        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(fetched.Substance, Is.EqualTo("S1|k=v;n=42"),
@@ -116,7 +116,7 @@ public class NodeSubstanceHttpTests
     {
         NodeDetails created = await CreateNodeAsync("S2_NoSubstance");
 
-        (NodeDetails fetched, string rawJson) = await GetWithRawAsync(created.Id);
+        (NodeDetails fetched, string rawJson) = await GetWithRawAsync(created.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(fetched.Substance, Is.Null,
@@ -132,13 +132,13 @@ public class NodeSubstanceHttpTests
     {
         NodeDetails created = await CreateNodeAsync("S3_PatchTarget", "S3|before");
 
-        HttpResponseMessage resp = await PatchAsync(created.Id,
+        HttpResponseMessage resp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/substance", Value = "S3|after" });
 
         Assert.That((int) resp.StatusCode, Is.EqualTo(200),
             "PATCH replace /substance must return 200 — 400 means [AllowPatch] is missing from Node.Substance");
 
-        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id);
+        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id!.Value);
 
         Assert.That(fetched.Substance, Is.EqualTo("S3|after"),
             "the patched value must survive a subsequent GET");
@@ -152,13 +152,13 @@ public class NodeSubstanceHttpTests
         Assert.That(created.Substance, Is.EqualTo("S4|present"),
             "precondition: the node must start out carrying a substance");
 
-        HttpResponseMessage resp = await PatchAsync(created.Id,
+        HttpResponseMessage resp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/substance", Value = null });
 
         Assert.That((int) resp.StatusCode, Is.EqualTo(200),
             "PATCH replace /substance with a null value must return 200");
 
-        (NodeDetails fetched, string rawJson) = await GetWithRawAsync(created.Id);
+        (NodeDetails fetched, string rawJson) = await GetWithRawAsync(created.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(fetched.Substance, Is.Null,
@@ -174,7 +174,7 @@ public class NodeSubstanceHttpTests
     {
         NodeDetails created = await CreateNodeAsync("S5_InlineRead", "S5|inline");
 
-        (NodeDetails fetched, string rawJson) = await GetWithRawAsync(created.Id);
+        (NodeDetails fetched, string rawJson) = await GetWithRawAsync(created.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(rawJson.Contains("\"substance\""), Is.True,
@@ -190,7 +190,7 @@ public class NodeSubstanceHttpTests
     {
         NodeDetails created = await CreateNodeAsync("S6_DefaultListing", "S6|not-in-default-listing");
 
-        (NodeDetails byId, string _) = await GetWithRawAsync(created.Id);
+        (NodeDetails byId, string _) = await GetWithRawAsync(created.Id!.Value);
         Assert.That(byId.Substance, Is.EqualTo("S6|not-in-default-listing"),
             "precondition: the node must actually carry a substance, or the omission below proves nothing");
 
@@ -211,8 +211,8 @@ public class NodeSubstanceHttpTests
     public async Task ListPaged_FieldsSubstance_ReturnsSubstanceAndNoContent()
     {
         NodeDetails created = await CreateNodeAsync("S7_FieldsOptIn");
-        await UploadTextAsync(created.Id, "text/markdown", "# S7 prose body that must not travel");
-        HttpResponseMessage setResp = await PatchAsync(created.Id,
+        await UploadTextAsync(created.Id!.Value, "text/markdown", "# S7 prose body that must not travel");
+        HttpResponseMessage setResp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/substance", Value = "S7|requested" });
         Assert.That((int) setResp.StatusCode, Is.EqualTo(200),
             "precondition: the substance must be written after the content upload, which clears it");
@@ -238,9 +238,9 @@ public class NodeSubstanceHttpTests
     public async Task Patch_ReplaceSubstance_DoesNotAlterContent()
     {
         NodeDetails created = await CreateNodeAsync("S8_ContentUntouched", "S8|before");
-        await UploadTextAsync(created.Id, "text/markdown", "# S8 body\n\nunchanged prose");
+        await UploadTextAsync(created.Id!.Value, "text/markdown", "# S8 body\n\nunchanged prose");
 
-        HttpResponseMessage patchResp = await PatchAsync(created.Id,
+        HttpResponseMessage patchResp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/substance", Value = "S8|after" });
         Assert.That((int) patchResp.StatusCode, Is.EqualTo(200), "PATCH replace /substance must return 200");
 
@@ -249,7 +249,7 @@ public class NodeSubstanceHttpTests
         contentResp.EnsureSuccessStatusCode();
         byte[] bytes = await contentResp.Content.ReadAsByteArrayAsync();
 
-        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id);
+        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(fetched.Substance, Is.EqualTo("S8|after"),
@@ -270,7 +270,7 @@ public class NodeSubstanceHttpTests
 
         NodeDetails created = await CreateNodeAsync("S10_LargeSubstance", large);
 
-        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id);
+        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id!.Value);
 
         Assert.Multiple(() => {
             Assert.That(fetched.Substance, Has.Length.EqualTo(51200),
@@ -286,7 +286,7 @@ public class NodeSubstanceHttpTests
     {
         NodeDetails created = await CreateNodeAsync("C1_UploadClears", "C1|stale-after-upload");
 
-        (NodeDetails before, string beforeJson) = await GetWithRawAsync(created.Id);
+        (NodeDetails before, string beforeJson) = await GetWithRawAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(before.Substance, Is.EqualTo("C1|stale-after-upload"),
                 "precondition: the node must carry a substance before the upload, or an absent key afterwards proves nothing");
@@ -294,9 +294,9 @@ public class NodeSubstanceHttpTests
                 "precondition: the substance key must be present before the upload");
         });
 
-        await UploadTextAsync(created.Id, "text/markdown", "# C1 body uploaded after the substance was written");
+        await UploadTextAsync(created.Id!.Value, "text/markdown", "# C1 body uploaded after the substance was written");
 
-        (NodeDetails after, string afterJson) = await GetWithRawAsync(created.Id);
+        (NodeDetails after, string afterJson) = await GetWithRawAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(after.Substance, Is.Null,
                 "the content upload must clear the substance - a surviving value means the clear term is missing from the upload UPDATE, "
@@ -311,13 +311,13 @@ public class NodeSubstanceHttpTests
     public async Task PatchContent_ClearsSubstance()
     {
         NodeDetails created = await CreateNodeAsync("C2_PatchContentClears");
-        await UploadTextAsync(created.Id, "text/plain", "alpha\nbravo\ncharlie\n");
+        await UploadTextAsync(created.Id!.Value, "text/plain", "alpha\nbravo\ncharlie\n");
 
-        HttpResponseMessage setResp = await PatchAsync(created.Id,
+        HttpResponseMessage setResp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/substance", Value = "C2|stale-after-edit" });
         Assert.That((int) setResp.StatusCode, Is.EqualTo(200), "precondition: the substance write must succeed");
 
-        (NodeDetails before, string beforeJson) = await GetWithRawAsync(created.Id);
+        (NodeDetails before, string beforeJson) = await GetWithRawAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(before.Substance, Is.EqualTo("C2|stale-after-edit"),
                 "precondition: the node must carry a substance before the edit, or an absent key afterwards proves nothing");
@@ -325,12 +325,12 @@ public class NodeSubstanceHttpTests
                 "precondition: the substance key must be present before the edit");
         });
 
-        HttpResponseMessage resp = await PatchContentAsync(created.Id,
+        HttpResponseMessage resp = await PatchContentAsync(created.Id!.Value,
             """[ { "unit": "line", "start": 1, "length": 1, "value": "BRAVO\n" } ]""");
         Assert.That((int) resp.StatusCode, Is.EqualTo(200), "the content edit must succeed");
 
-        (NodeDetails after, string afterJson) = await GetWithRawAsync(created.Id);
-        string storedContent = await GetContentStringAsync(created.Id);
+        (NodeDetails after, string afterJson) = await GetWithRawAsync(created.Id!.Value);
+        string storedContent = await GetContentStringAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(storedContent, Is.EqualTo("alpha\nBRAVO\ncharlie\n"),
                 "precondition: the edit must actually have changed the stored content");
@@ -347,13 +347,13 @@ public class NodeSubstanceHttpTests
     public async Task PatchContent_Response_OmitsClearedSubstance()
     {
         NodeDetails created = await CreateNodeAsync("C3_PatchContentResponse");
-        await UploadTextAsync(created.Id, "text/plain", "one\ntwo\nthree\n");
+        await UploadTextAsync(created.Id!.Value, "text/plain", "one\ntwo\nthree\n");
 
-        HttpResponseMessage setResp = await PatchAsync(created.Id,
+        HttpResponseMessage setResp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/substance", Value = "C3|reported-gone" });
         Assert.That((int) setResp.StatusCode, Is.EqualTo(200), "precondition: the substance write must succeed");
 
-        (NodeDetails before, string beforeJson) = await GetWithRawAsync(created.Id);
+        (NodeDetails before, string beforeJson) = await GetWithRawAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(before.Substance, Is.EqualTo("C3|reported-gone"),
                 "precondition: the node must carry a substance before the edit");
@@ -361,7 +361,7 @@ public class NodeSubstanceHttpTests
                 "precondition: the substance key must be present before the edit");
         });
 
-        HttpResponseMessage resp = await PatchContentAsync(created.Id,
+        HttpResponseMessage resp = await PatchContentAsync(created.Id!.Value,
             """[ { "unit": "line", "start": 1, "length": 1, "value": "TWO\n" } ]""");
         Assert.That((int) resp.StatusCode, Is.EqualTo(200), "the content edit must succeed");
 
@@ -385,13 +385,13 @@ public class NodeSubstanceHttpTests
         const string body = "# C4 identical body\n\nunchanged between the two uploads";
 
         NodeDetails created = await CreateNodeAsync("C4_IdenticalUpload");
-        await UploadTextAsync(created.Id, "text/markdown", body);
+        await UploadTextAsync(created.Id!.Value, "text/markdown", body);
 
-        HttpResponseMessage setResp = await PatchAsync(created.Id,
+        HttpResponseMessage setResp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/substance", Value = "C4|written-between-uploads" });
         Assert.That((int) setResp.StatusCode, Is.EqualTo(200), "precondition: the substance write must succeed");
 
-        (NodeDetails before, string beforeJson) = await GetWithRawAsync(created.Id);
+        (NodeDetails before, string beforeJson) = await GetWithRawAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(before.Substance, Is.EqualTo("C4|written-between-uploads"),
                 "precondition: the substance must be present after the first upload and before the second");
@@ -399,10 +399,10 @@ public class NodeSubstanceHttpTests
                 "precondition: the substance key must be present before the second upload");
         });
 
-        await UploadTextAsync(created.Id, "text/markdown", body);
+        await UploadTextAsync(created.Id!.Value, "text/markdown", body);
 
-        (NodeDetails after, string afterJson) = await GetWithRawAsync(created.Id);
-        string storedContent = await GetContentStringAsync(created.Id);
+        (NodeDetails after, string afterJson) = await GetWithRawAsync(created.Id!.Value);
+        string storedContent = await GetContentStringAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(storedContent, Is.EqualTo(body),
                 "precondition: the second upload must have stored the same bytes");
@@ -420,13 +420,13 @@ public class NodeSubstanceHttpTests
         const string body = "alpha\nbravo\ncharlie\n";
 
         NodeDetails created = await CreateNodeAsync("C5_NoOpEdit");
-        await UploadTextAsync(created.Id, "text/plain", body);
+        await UploadTextAsync(created.Id!.Value, "text/plain", body);
 
-        HttpResponseMessage setResp = await PatchAsync(created.Id,
+        HttpResponseMessage setResp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/substance", Value = "C5|survives-nothing" });
         Assert.That((int) setResp.StatusCode, Is.EqualTo(200), "precondition: the substance write must succeed");
 
-        (NodeDetails before, string beforeJson) = await GetWithRawAsync(created.Id);
+        (NodeDetails before, string beforeJson) = await GetWithRawAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(before.Substance, Is.EqualTo("C5|survives-nothing"),
                 "precondition: the node must carry a substance before the no-op edit");
@@ -434,12 +434,12 @@ public class NodeSubstanceHttpTests
                 "precondition: the substance key must be present before the no-op edit");
         });
 
-        HttpResponseMessage resp = await PatchContentAsync(created.Id,
+        HttpResponseMessage resp = await PatchContentAsync(created.Id!.Value,
             """[ { "unit": "line", "start": 1, "length": 1, "value": "bravo\n" } ]""");
         Assert.That((int) resp.StatusCode, Is.EqualTo(200), "the no-op content edit must succeed");
 
-        (NodeDetails after, string afterJson) = await GetWithRawAsync(created.Id);
-        string storedContent = await GetContentStringAsync(created.Id);
+        (NodeDetails after, string afterJson) = await GetWithRawAsync(created.Id!.Value);
+        string storedContent = await GetContentStringAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(storedContent, Is.EqualTo(body),
                 "precondition: the edit must have produced byte-identical content, or this is not a no-op edit");
@@ -456,11 +456,11 @@ public class NodeSubstanceHttpTests
     {
         NodeDetails created = await CreateNodeAsync("C6_NamePatch", "C6|must-survive-a-rename");
 
-        HttpResponseMessage resp = await PatchAsync(created.Id,
+        HttpResponseMessage resp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/name", Value = "C6_NamePatch_Renamed" });
         Assert.That((int) resp.StatusCode, Is.EqualTo(200), "PATCH replace /name must return 200");
 
-        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id);
+        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(fetched.Name, Is.EqualTo("C6_NamePatch_Renamed"),
                 "precondition: the rename must actually have happened");
@@ -474,20 +474,20 @@ public class NodeSubstanceHttpTests
     public async Task Patch_ReplaceContent_IsRejected()
     {
         NodeDetails created = await CreateNodeAsync("C8_ContentNotPatchable");
-        await UploadTextAsync(created.Id, "text/plain", "C8 original body");
-        HttpResponseMessage setResp = await PatchAsync(created.Id,
+        await UploadTextAsync(created.Id!.Value, "text/plain", "C8 original body");
+        HttpResponseMessage setResp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/substance", Value = "C8|untouched" });
         Assert.That((int) setResp.StatusCode, Is.EqualTo(200),
             "precondition: the substance must be written after the content upload, which clears it");
 
-        HttpResponseMessage resp = await PatchAsync(created.Id,
+        HttpResponseMessage resp = await PatchAsync(created.Id!.Value,
             new PatchOperation { Op = "replace", Path = "/content", Value = "C8 smuggled body" });
 
         Assert.That((int) resp.StatusCode, Is.EqualTo(400),
             "PATCH replace /content must be rejected - a 200 means [AllowPatch] reached Node.Content and a third content-write path exists with no clear");
 
-        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id);
-        string storedContent = await GetContentStringAsync(created.Id);
+        (NodeDetails fetched, string _) = await GetWithRawAsync(created.Id!.Value);
+        string storedContent = await GetContentStringAsync(created.Id!.Value);
         Assert.Multiple(() => {
             Assert.That(storedContent, Is.EqualTo("C8 original body"),
                 "the rejected patch must leave the stored content untouched");

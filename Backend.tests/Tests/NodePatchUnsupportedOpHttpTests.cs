@@ -39,10 +39,10 @@ public class NodePatchUnsupportedOpHttpTests
             new NodeDetails { Type = "documentation", Name = "embed-op-target" },
             new HttpOptions());
 
-        HttpResponseMessage copy = await PatchAsync(node.Id, new PatchOperation { Op = "copy", Path = "/name", Value = "x" });
+        HttpResponseMessage copy = await PatchAsync(node.Id!.Value, new PatchOperation { Op = "copy", Path = "/name", Value = "x" });
         Assert.That(copy.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), "the reference unsupported op must be rejected");
 
-        HttpResponseMessage embed = await PatchAsync(node.Id, new PatchOperation { Op = "embed", Path = "/name", Value = "x" });
+        HttpResponseMessage embed = await PatchAsync(node.Id!.Value, new PatchOperation { Op = "embed", Path = "/name", Value = "x" });
 
         Assert.That(embed.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         Assert.That(

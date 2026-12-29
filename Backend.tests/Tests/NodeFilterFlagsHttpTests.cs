@@ -45,7 +45,7 @@ public class NodeFilterFlagsHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = "task", Name = tag, Status = status, Severity = severity, Refinement = refinement },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     async Task<long[]> ListIdsAsync(string tag, string flagsQuery)
@@ -55,7 +55,7 @@ public class NodeFilterFlagsHttpTests
         response.EnsureSuccessStatusCode();
         string json = await response.Content.ReadAsStringAsync();
         Page<NodeDetails> page = Json.Read<Page<NodeDetails>>(json);
-        return page.Result?.Select(n => n.Id).ToArray() ?? [];
+        return page.Result?.Select(n => n.Id!.Value).ToArray() ?? [];
     }
 
     async Task<long> CreateNamedNodeAsync(string? name)
@@ -64,7 +64,7 @@ public class NodeFilterFlagsHttpTests
             $"{TestSetup.BaseUrl}/api/nodes",
             new NodeDetails { Type = "task", Name = name },
             new HttpOptions());
-        return created.Id;
+        return created.Id!.Value;
     }
 
     async Task<Page<NodeDetails>> ListPageAsync(string query)
@@ -281,7 +281,7 @@ public class NodeFilterFlagsHttpTests
 
         Page<NodeDetails> page = await ListPageAsync($"{Scope(first, second, third)}&excludeId={second}");
 
-        long[] ids = page.Result.Select(n => n.Id).ToArray();
+        long[] ids = page.Result.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Not.Contain(second), "listed id must be omitted");
             Assert.That(ids, Does.Contain(first), "unlisted id before the excluded one must be returned");
@@ -298,7 +298,7 @@ public class NodeFilterFlagsHttpTests
 
         Page<NodeDetails> page = await ListPageAsync($"{Scope(exact, longer)}&excludeName={Escaped($"{tag}-alpha")}");
 
-        long[] ids = page.Result.Select(n => n.Id).ToArray();
+        long[] ids = page.Result.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Not.Contain(exact), "node named exactly like the value must be omitted");
             Assert.That(ids, Does.Contain(longer), "node whose name merely starts with the value must be returned");
@@ -316,7 +316,7 @@ public class NodeFilterFlagsHttpTests
 
         Page<NodeDetails> page = await ListPageAsync($"{Scope(runOne, runTwo, skip, other)}&excludeName={Escaped($"{tag}-run-%")}&excludeName={Escaped($"{tag}-skip-%")}");
 
-        long[] ids = page.Result.Select(n => n.Id).ToArray();
+        long[] ids = page.Result.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Not.Contain(runOne), "first node of the first pattern must be omitted");
             Assert.That(ids, Does.Not.Contain(runTwo), "second node of the first pattern must be omitted");
@@ -347,7 +347,7 @@ public class NodeFilterFlagsHttpTests
 
         Page<NodeDetails> page = await ListPageAsync($"{Scope(unnamed, named)}&excludeName={Escaped($"{tag}-x")}");
 
-        long[] ids = page.Result.Select(n => n.Id).ToArray();
+        long[] ids = page.Result.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(unnamed), "node without a name must survive an exact-value exclusion");
             Assert.That(ids, Does.Not.Contain(named), "node with the excluded name must be omitted");
@@ -363,7 +363,7 @@ public class NodeFilterFlagsHttpTests
 
         Page<NodeDetails> page = await ListPageAsync($"{Scope(unnamed, named)}&excludeName={Escaped($"{tag}-%")}");
 
-        long[] ids = page.Result.Select(n => n.Id).ToArray();
+        long[] ids = page.Result.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(unnamed), "node without a name must survive a wildcard exclusion");
             Assert.That(ids, Does.Not.Contain(named), "node matching the pattern must be omitted");

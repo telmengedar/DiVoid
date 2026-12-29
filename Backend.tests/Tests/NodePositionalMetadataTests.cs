@@ -11,6 +11,7 @@ using NUnit.Framework;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Patches;
 using Pooshit.Http;
+using Pooshit.Http.Paths;
 using Pooshit.Json;
 using Pooshit.Ocelot.Entities.Operations;
 using Pooshit.Ocelot.Expressions;
@@ -116,7 +117,7 @@ public class NodePositionalMetadataTests
     public async Task PatchX_RoundTrip_GetReturnsUpdatedValue()
     {
         NodeDetails node = await CreateNodeAsync(name: "PatchXRoundTrip");
-        await PatchPositionAsync(node.Id, 42.5, 99.1);
+        await PatchPositionAsync(node.Id!.Value, 42.5, 99.1);
 
         Page<NodeDetails> page = await GetNodesAsync($"id={node.Id}&fields=id,x,y");
 
@@ -171,9 +172,9 @@ public class NodePositionalMetadataTests
         NodeDetails b = await CreateNodeAsync(name: "BoundsB");
         NodeDetails c = await CreateNodeAsync(name: "BoundsC");
 
-        await PatchPositionAsync(a.Id, 5.0, 5.0);
-        await PatchPositionAsync(b.Id, 50.0, 50.0);
-        await PatchPositionAsync(c.Id, 200.0, 200.0);
+        await PatchPositionAsync(a.Id!.Value, 5.0, 5.0);
+        await PatchPositionAsync(b.Id!.Value, 50.0, 50.0);
+        await PatchPositionAsync(c.Id!.Value, 200.0, 200.0);
 
         // Query bounds [10,10,100,100] — should include only (50,50)
         Page<NodeDetails> page = await GetNodesAsync(
@@ -188,7 +189,7 @@ public class NodePositionalMetadataTests
     {
         // Node exactly on boundary — inclusive
         NodeDetails node = await CreateNodeAsync(name: "BoundsBoundary");
-        await PatchPositionAsync(node.Id, 10.0, 10.0);
+        await PatchPositionAsync(node.Id!.Value, 10.0, 10.0);
 
         Page<NodeDetails> page = await GetNodesAsync($"id={node.Id}&bounds=10,10,100,100&fields=id,x,y");
 
@@ -212,15 +213,15 @@ public class NodePositionalMetadataTests
         NodeDetails inside = await CreateNodeAsync(name: "BoundsLinkedInside");
         NodeDetails outside = await CreateNodeAsync(name: "BoundsLinkedOutside");
 
-        await PatchPositionAsync(inside.Id, 50.0, 50.0);
-        await PatchPositionAsync(outside.Id, 300.0, 300.0);
+        await PatchPositionAsync(inside.Id!.Value, 50.0, 50.0);
+        await PatchPositionAsync(outside.Id!.Value, 300.0, 300.0);
 
         // Link both to anchor via HTTP (POST /api/nodes/{id}/links)
         HttpResponseMessage r1 = await http.Post<long, HttpResponseMessage>(
-            $"{TestSetup.BaseUrl}/api/nodes/{anchor.Id}/links", inside.Id);
+            Rest.Path(TestSetup.BaseUrl, "api", "nodes", anchor.Id!.Value, "links"), inside.Id!.Value);
         Assert.That((int) r1.StatusCode, Is.EqualTo(200));
         HttpResponseMessage r2 = await http.Post<long, HttpResponseMessage>(
-            $"{TestSetup.BaseUrl}/api/nodes/{anchor.Id}/links", outside.Id);
+            Rest.Path(TestSetup.BaseUrl, "api", "nodes", anchor.Id!.Value, "links"), outside.Id!.Value);
         Assert.That((int) r2.StatusCode, Is.EqualTo(200));
 
         // Query: linkedto=anchor AND bounds=[10,10,100,100]
@@ -276,19 +277,19 @@ public class NodePositionalMetadataTests
         NodeDetails t4 = await Create("bptask", "Task4");
         NodeDetails t5 = await Create("bptask", "Task5");
 
-        await Patch(t1.Id, 50.0, 50.0);
-        await Patch(t2.Id, 100.0, 100.0);
-        await Patch(t3.Id, 150.0, 150.0);
-        await Patch(t4.Id, 500.0, 500.0);
-        await Patch(t5.Id, 600.0, 600.0);
+        await Patch(t1.Id!.Value, 50.0, 50.0);
+        await Patch(t2.Id!.Value, 100.0, 100.0);
+        await Patch(t3.Id!.Value, 150.0, 150.0);
+        await Patch(t4.Id!.Value, 500.0, 500.0);
+        await Patch(t5.Id!.Value, 600.0, 600.0);
 
         // Outsider: inside bounds but NOT linked to project.
         // If the path predicate is dropped, this node leaks into the result set.
         NodeDetails outsider = await Create("bptask", "OutsiderInsideBounds");
-        await Patch(outsider.Id, 50.0, 50.0);   // inside [10,10,200,200], no link to project
+        await Patch(outsider.Id!.Value, 50.0, 50.0);
 
         // Link all five task nodes to project (outsider intentionally excluded)
-        foreach (long taskId in new[] { t1.Id, t2.Id, t3.Id, t4.Id, t5.Id })
+        foreach (long taskId in new[] { t1.Id!.Value, t2.Id!.Value, t3.Id!.Value, t4.Id!.Value, t5.Id!.Value })
         {
             HttpResponseMessage r = await isolatedHttp.Post<long, HttpResponseMessage>(
                 $"{TestSetup.BaseUrl}/api/nodes/{project.Id}/links", taskId);
@@ -304,7 +305,7 @@ public class NodePositionalMetadataTests
         // Four nodes are inside bounds, but only three are linked to the project via path.
         // outsider is inside bounds but excluded by the path predicate.
         Assert.That(page.Result, Has.Length.EqualTo(3), "Only three tasks fall inside bounds [10,10,200,200] AND path");
-        long[] resultIds = page.Result.Select(n => n.Id).ToArray();
+        long[] resultIds = page.Result.Select(n => n.Id!.Value).ToArray();
         Assert.That(resultIds, Does.Contain(t1.Id));
         Assert.That(resultIds, Does.Contain(t2.Id));
         Assert.That(resultIds, Does.Contain(t3.Id));
@@ -328,10 +329,10 @@ public class NodePositionalMetadataTests
 
         // Seed link (n1→n2) and link (n3→n4)
         HttpResponseMessage r1 = await http.Post<long, HttpResponseMessage>(
-            $"{TestSetup.BaseUrl}/api/nodes/{n1.Id}/links", n2.Id);
+            Rest.Path(TestSetup.BaseUrl, "api", "nodes", n1.Id!.Value, "links"), n2.Id!.Value);
         Assert.That((int) r1.StatusCode, Is.EqualTo(200));
         HttpResponseMessage r2 = await http.Post<long, HttpResponseMessage>(
-            $"{TestSetup.BaseUrl}/api/nodes/{n3.Id}/links", n4.Id);
+            Rest.Path(TestSetup.BaseUrl, "api", "nodes", n3.Id!.Value, "links"), n4.Id!.Value);
         Assert.That((int) r2.StatusCode, Is.EqualTo(200));
 
         // Query links incident to {n1, n2, n3} — should return both link(n1,n2) and link(n3,n4)
@@ -357,7 +358,7 @@ public class NodePositionalMetadataTests
         NodeDetails target = await CreateNodeAsync(name: "LinkSelf2");
 
         await http.Post<long, HttpResponseMessage>(
-            $"{TestSetup.BaseUrl}/api/nodes/{source.Id}/links", target.Id);
+            Rest.Path(TestSetup.BaseUrl, "api", "nodes", source.Id!.Value, "links"), target.Id!.Value);
 
         // Query by source id only — link should come back (source is in ids)
         Page<LinkAdjacencyDto> page = await GetLinksAsync($"ids={source.Id}");
@@ -433,8 +434,8 @@ public class LayoutNodesCliTests
         NodeDetails a = await svc.CreateNode(new NodeDetails { Type = "task", Name = "LayoutA" }, callerId: 0);
         NodeDetails b = await svc.CreateNode(new NodeDetails { Type = "task", Name = "LayoutB" }, callerId: 0);
         NodeDetails c = await svc.CreateNode(new NodeDetails { Type = "task", Name = "LayoutC" }, callerId: 0);
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
-        await svc.LinkNodes(b.Id, c.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(b.Id!.Value, c.Id!.Value, callerId: 0, isAdmin: true);
 
         await layoutSvc.RunAsync();
 
@@ -461,7 +462,7 @@ public class LayoutNodesCliTests
 
         NodeDetails a = await svc.CreateNode(new NodeDetails { Type = "task", Name = "IdempotentA" }, callerId: 0);
         NodeDetails b = await svc.CreateNode(new NodeDetails { Type = "task", Name = "IdempotentB" }, callerId: 0);
-        await svc.LinkNodes(a.Id, b.Id, callerId: 0, isAdmin: true);
+        await svc.LinkNodes(a.Id!.Value, b.Id!.Value, callerId: 0, isAdmin: true);
 
         // First run — sets positions
         await layoutSvc.RunAsync();
@@ -502,7 +503,7 @@ public class LayoutNodesCliTests
 
         // Create a node and manually set its position to a known non-zero value
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "task", Name = "PrePositioned" }, callerId: 0);
-        await svc.Patch(node.Id,
+        await svc.Patch(node.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/X", Value = 123.45 }, new PatchOperation { Op = "replace", Path = "/Y", Value = 678.90 }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 

@@ -77,9 +77,9 @@ public class EmbeddingV2Tests
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "doc", Name = "ContentTest" }, callerId: 0);
         byte[] content = Encoding.UTF8.GetBytes("# v2 content");
 
-        await svc.UploadContent(node.Id, "text/markdown", new MemoryStream(content), callerId: 0, isAdmin: true);
+        await svc.UploadContent(node.Id!.Value, "text/markdown", new MemoryStream(content), callerId: 0, isAdmin: true);
 
-        (string ct, Stream stream) = await svc.GetNodeData(node.Id, callerId: 0, isAdmin: true);
+        (string ct, Stream stream) = await svc.GetNodeData(node.Id!.Value, callerId: 0, isAdmin: true);
         byte[] stored = new byte[content.Length];
         await stream.ReadExactlyAsync(stored);
 
@@ -98,7 +98,7 @@ public class EmbeddingV2Tests
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "asset", Name = "ImageNode" }, callerId: 0);
         byte[] content = [0x89, 0x50, 0x4E, 0x47]; // PNG magic bytes
 
-        await svc.UploadContent(node.Id, "image/png", new MemoryStream(content), callerId: 0, isAdmin: true);
+        await svc.UploadContent(node.Id!.Value, "image/png", new MemoryStream(content), callerId: 0, isAdmin: true);
 
         Node raw = await fixture.EntityManager.Load<Node>()
                                               .Where(n => n.Id == node.Id)
@@ -117,7 +117,7 @@ public class EmbeddingV2Tests
 
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "task", Name = "OldName" }, callerId: 0);
 
-        NodeDetails patched = await svc.Patch(node.Id,
+        NodeDetails patched = await svc.Patch(node.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/name", Value = "NewName" }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -141,7 +141,7 @@ public class EmbeddingV2Tests
 
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "task", Name = "StatusPatch", Status = "open" }, callerId: 0);
 
-        NodeDetails patched = await svc.Patch(node.Id,
+        NodeDetails patched = await svc.Patch(node.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/status", Value = "closed" }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -156,7 +156,7 @@ public class EmbeddingV2Tests
 
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "task", Name = "RefinementPatch" }, callerId: 0);
 
-        NodeDetails patched = await svc.Patch(node.Id,
+        NodeDetails patched = await svc.Patch(node.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/refinement", Value = "alpha" }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -192,7 +192,7 @@ public class EmbeddingV2Tests
 
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "task", Name = "OldName", Status = "open" }, callerId: 0);
 
-        NodeDetails patched = await svc.Patch(node.Id,
+        NodeDetails patched = await svc.Patch(node.Id!.Value,
             [
                 new PatchOperation { Op = "replace", Path = "/name", Value = "BrandNewName" },
                 new PatchOperation { Op = "replace", Path = "/status", Value = "in-progress" }
@@ -215,7 +215,7 @@ public class EmbeddingV2Tests
         NodeDetails node = await svc.CreateNode(new NodeDetails { Type = "asset", Name = "AssetNode" }, callerId: 0);
         byte[] img = [0xFF, 0xD8, 0xFF]; // JPEG magic
 
-        await svc.UploadContent(node.Id, "image/jpeg", new MemoryStream(img), callerId: 0, isAdmin: true);
+        await svc.UploadContent(node.Id!.Value, "image/jpeg", new MemoryStream(img), callerId: 0, isAdmin: true);
 
         Node raw = await fixture.EntityManager.Load<Node>()
                                               .Where(n => n.Id == node.Id)

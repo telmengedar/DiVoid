@@ -81,11 +81,11 @@ public class NodeRootNodeIdTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails root = await Create(svc, name: "RootNode");
-        NodeDetails child = await CreateWithRootNodeId(svc, root.Id, name: "ChildNode");
+        NodeDetails child = await CreateWithRootNodeId(svc, root.Id!.Value, name: "ChildNode");
 
         Assert.That(child.Id, Is.GreaterThan(0), "POST must return a valid id");
 
-        NodeDetails fetched = await svc.GetNodeById(child.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetched = await svc.GetNodeById(child.Id!.Value, callerId: 0, isAdmin: true);
 
         Assert.That(fetched.RootNodeId, Is.EqualTo(root.Id),
             "rootNodeId set on create must survive a subsequent GetNodeById (DB round-trip)");
@@ -108,7 +108,7 @@ public class NodeRootNodeIdTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails node = await Create(svc, name: "NoRootNode");
-        NodeDetails fetched = await svc.GetNodeById(node.Id, callerId: 0, isAdmin: true);
+        NodeDetails fetched = await svc.GetNodeById(node.Id!.Value, callerId: 0, isAdmin: true);
 
         Assert.That(fetched.RootNodeId, Is.Null,
             "nodes created without a rootNodeId must have null rootNodeId (no server-side default)");
@@ -133,7 +133,7 @@ public class NodeRootNodeIdTests
         NodeDetails child = await Create(svc, name: "Child");
 
         NodeDetails patched = await svc.Patch(
-            child.Id,
+            child.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/rootNodeId", Value = root.Id }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -157,11 +157,11 @@ public class NodeRootNodeIdTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails root = await Create(svc, name: "Root");
-        NodeDetails child = await CreateWithRootNodeId(svc, root.Id, name: "Child");
+        NodeDetails child = await CreateWithRootNodeId(svc, root.Id!.Value, name: "Child");
         Assert.That(child.RootNodeId, Is.EqualTo(root.Id), "precondition: child must start with rootNodeId set");
 
         NodeDetails cleared = await svc.Patch(
-            child.Id,
+            child.Id!.Value,
             [new PatchOperation { Op = "replace", Path = "/rootNodeId", Value = null }],
             callerId: 0, isAdmin: true, CancellationToken.None);
 
@@ -186,15 +186,15 @@ public class NodeRootNodeIdTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails root = await Create(svc, name: "Root");
-        NodeDetails child1 = await CreateWithRootNodeId(svc, root.Id, name: "Child1");
-        NodeDetails child2 = await CreateWithRootNodeId(svc, root.Id, name: "Child2");
+        NodeDetails child1 = await CreateWithRootNodeId(svc, root.Id!.Value, name: "Child1");
+        NodeDetails child2 = await CreateWithRootNodeId(svc, root.Id!.Value, name: "Child2");
         NodeDetails ungrouped = await Create(svc, name: "Ungrouped");
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(
-            new NodeFilter { RootNodeId = [root.Id], Count = 100 }, callerId: 0, isAdmin: true);
+            new NodeFilter { RootNodeId = [root.Id!.Value], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(child1.Id),      "child1 must be included (matches rootNodeId filter)");
             Assert.That(ids, Does.Contain(child2.Id),      "child2 must be included (matches rootNodeId filter)");
@@ -220,14 +220,14 @@ public class NodeRootNodeIdTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails root = await Create(svc, name: "Root");
-        NodeDetails child = await CreateWithRootNodeId(svc, root.Id, name: "Child");
+        NodeDetails child = await CreateWithRootNodeId(svc, root.Id!.Value, name: "Child");
         NodeDetails ungrouped = await Create(svc, name: "Ungrouped");
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(
             new NodeFilter { NoRootNodeId = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(ungrouped.Id),   "ungrouped node must be included (matches NoRootNodeId)");
             Assert.That(ids, Does.Contain(root.Id),        "root node itself must be included (it has no rootNodeId set)");
@@ -256,15 +256,15 @@ public class NodeRootNodeIdTests
 
         NodeDetails root1 = await Create(svc, name: "Root1");
         NodeDetails root2 = await Create(svc, name: "Root2");
-        NodeDetails childOfRoot1 = await CreateWithRootNodeId(svc, root1.Id, name: "ChildOfRoot1");
-        NodeDetails childOfRoot2 = await CreateWithRootNodeId(svc, root2.Id, name: "ChildOfRoot2");
+        NodeDetails childOfRoot1 = await CreateWithRootNodeId(svc, root1.Id!.Value, name: "ChildOfRoot1");
+        NodeDetails childOfRoot2 = await CreateWithRootNodeId(svc, root2.Id!.Value, name: "ChildOfRoot2");
         NodeDetails ungrouped = await Create(svc, name: "Ungrouped");
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(
-            new NodeFilter { RootNodeId = [root1.Id], NoRootNodeId = true, Count = 100 }, callerId: 0, isAdmin: true);
+            new NodeFilter { RootNodeId = [root1.Id!.Value], NoRootNodeId = true, Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(childOfRoot1.Id),     "child of root1 must be included (matches RootNodeId list)");
             Assert.That(ids, Does.Contain(ungrouped.Id),        "ungrouped node must be included (matches NoRootNodeId)");
@@ -289,14 +289,14 @@ public class NodeRootNodeIdTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails root = await Create(svc, name: "Root");
-        NodeDetails child = await CreateWithRootNodeId(svc, root.Id, name: "Child");
+        NodeDetails child = await CreateWithRootNodeId(svc, root.Id!.Value, name: "Child");
         NodeDetails ungrouped = await Create(svc, name: "Ungrouped");
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(
-            new NodeFilter { RootNodeId = [root.Id], Count = 100 }, callerId: 0, isAdmin: true);
+            new NodeFilter { RootNodeId = [root.Id!.Value], Count = 100 }, callerId: 0, isAdmin: true);
         List<NodeDetails> results = await CollectPage(writer);
 
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
         Assert.Multiple(() => {
             Assert.That(ids, Does.Contain(child.Id),         "child node must be included");
             Assert.That(ids, Does.Not.Contain(ungrouped.Id), "ungrouped node must be excluded when only rootNodeId filter is set");
@@ -322,7 +322,7 @@ public class NodeRootNodeIdTests
         NodeService svc = MakeService(fixture);
 
         NodeDetails root = await Create(svc, name: "Root");
-        await CreateWithRootNodeId(svc, root.Id, name: "Child");
+        await CreateWithRootNodeId(svc, root.Id!.Value, name: "Child");
 
         AsyncPageResponseWriter<NodeDetails> writer = await svc.ListPaged(
             new NodeFilter { Count = 10 }, callerId: 0, isAdmin: true);

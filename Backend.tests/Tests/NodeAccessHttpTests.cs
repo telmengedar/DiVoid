@@ -151,7 +151,7 @@ public class NodeAccessHttpTests
         NodeDetails created = await NoAuthCreateNodeAsync(
             new NodeDetails { Type = "task", Name = "NoAuthOwnerTest" });
 
-        NodeDetails fetched = await NoAuthGetNodeAsync(created.Id);
+        NodeDetails fetched = await NoAuthGetNodeAsync(created.Id!.Value);
 
         Assert.That(fetched.OwnerId, Is.EqualTo(0L),
             "OwnerId must be 0 when auth is disabled (admin-equivalent posture)");
@@ -191,7 +191,7 @@ public class NodeAccessHttpTests
 
         NodeDetails created = await PostNodeAsync(client, new NodeDetails { Type = "task", Name = "OwnershipTest" });
 
-        HttpResponseMessage getResp = await GetNodeRawAsync(client, created.Id);
+        HttpResponseMessage getResp = await GetNodeRawAsync(client, created.Id!.Value);
         getResp.EnsureSuccessStatusCode();
         NodeDetails fetched = Json.Read<NodeDetails>(await getResp.Content.ReadAsStringAsync())!;
 
@@ -208,7 +208,7 @@ public class NodeAccessHttpTests
         NodeDetails body = new() { Type = "task", Name = "IgnoreBodyOwner", OwnerId = 99999L };
         NodeDetails created = await PostNodeAsync(client, body);
 
-        HttpResponseMessage getResp = await GetNodeRawAsync(client, created.Id);
+        HttpResponseMessage getResp = await GetNodeRawAsync(client, created.Id!.Value);
         NodeDetails fetched = Json.Read<NodeDetails>(await getResp.Content.ReadAsStringAsync())!;
 
         Assert.That(fetched.OwnerId, Is.EqualTo(userId),
@@ -224,7 +224,7 @@ public class NodeAccessHttpTests
         NodeDetails node = await PostNodeAsync(ownerClient,
             new NodeDetails { Type = "task", Name = "PrivateOwner", Access = NodeAccess.None });
 
-        HttpResponseMessage resp = await GetNodeRawAsync(ownerClient, node.Id);
+        HttpResponseMessage resp = await GetNodeRawAsync(ownerClient, node.Id!.Value);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "owner must be able to read their own private node");
     }
@@ -240,7 +240,7 @@ public class NodeAccessHttpTests
         NodeDetails node = await PostNodeAsync(ownerClient,
             new NodeDetails { Type = "task", Name = "PrivateStranger", Access = NodeAccess.None });
 
-        HttpResponseMessage resp = await GetNodeRawAsync(strangerClient, node.Id);
+        HttpResponseMessage resp = await GetNodeRawAsync(strangerClient, node.Id!.Value);
         Assert.That((int)resp.StatusCode, Is.EqualTo(404),
             "stranger must get 404 on a private node (existence-leak avoidance)");
     }
@@ -256,7 +256,7 @@ public class NodeAccessHttpTests
         NodeDetails node = await PostNodeAsync(ownerClient,
             new NodeDetails { Type = "task", Name = "PrivateAdminRead", Access = NodeAccess.None });
 
-        HttpResponseMessage resp = await GetNodeRawAsync(adminClient, node.Id);
+        HttpResponseMessage resp = await GetNodeRawAsync(adminClient, node.Id!.Value);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "admin must be able to read any node regardless of Access flags");
     }
@@ -272,7 +272,7 @@ public class NodeAccessHttpTests
         NodeDetails node = await PostNodeAsync(ownerClient,
             new NodeDetails { Type = "task", Name = "PublicRead", Access = NodeAccess.Read });
 
-        HttpResponseMessage resp = await GetNodeRawAsync(strangerClient, node.Id);
+        HttpResponseMessage resp = await GetNodeRawAsync(strangerClient, node.Id!.Value);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "node with Access=Read must be visible to any authenticated caller");
     }
@@ -289,7 +289,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = $"HiddenFromStranger-{Guid.NewGuid():N}", Access = NodeAccess.None });
 
         List<NodeDetails> results = await GetListResultsAsync(strangerClient);
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
 
         Assert.That(ids, Does.Not.Contain(privateNode.Id),
             "private node must not appear in the stranger's list result");
@@ -307,7 +307,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = $"PublicVisible-{Guid.NewGuid():N}", Access = NodeAccess.Read });
 
         List<NodeDetails> results = await GetListResultsAsync(strangerClient);
-        long[] ids = results.Select(n => n.Id).ToArray();
+        long[] ids = results.Select(n => n.Id!.Value).ToArray();
 
         Assert.That(ids, Does.Contain(publicNode.Id),
             "node with Access=Read must appear in the stranger's list result");
@@ -323,7 +323,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "PatchOwnerTest", Access = NodeAccess.None });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/status", Value = "open" }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(ownerClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(ownerClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "owner must be able to patch their own node");
     }
@@ -340,7 +340,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "PatchStrangerTest", Access = NodeAccess.None });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/status", Value = "open" }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(404),
             "stranger patching a private node must receive 404");
     }
@@ -357,7 +357,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "PatchAdminTest", Access = NodeAccess.None });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/status", Value = "open" }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(adminClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(adminClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "admin must be able to patch any node");
     }
@@ -374,7 +374,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "WriteOpenTest", Access = NodeAccess.Write });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/status", Value = "open" }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "stranger must be able to patch a node with Access=Write");
     }
@@ -393,12 +393,12 @@ public class NodeAccessHttpTests
         NodeDetails node = await PostNodeAsync(ownerClient,
             new NodeDetails { Type = "task", Name = "PatchEmptyStrangerTest", Access = NodeAccess.None });
 
-        HttpResponseMessage beforeResp = await GetNodeRawAsync(ownerClient, node.Id);
+        HttpResponseMessage beforeResp = await GetNodeRawAsync(ownerClient, node.Id!.Value);
         NodeDetails before = Json.Read<NodeDetails>(await beforeResp.Content.ReadAsStringAsync())!;
 
-        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id, []);
+        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id!.Value, []);
 
-        HttpResponseMessage afterResp = await GetNodeRawAsync(ownerClient, node.Id);
+        HttpResponseMessage afterResp = await GetNodeRawAsync(ownerClient, node.Id!.Value);
         NodeDetails after = Json.Read<NodeDetails>(await afterResp.Content.ReadAsStringAsync())!;
 
         Assert.Multiple(() => {
@@ -421,7 +421,7 @@ public class NodeAccessHttpTests
         NodeDetails node = await PostNodeAsync(ownerClient,
             new NodeDetails { Type = "task", Name = "PatchEmptyOwnerTest", Access = NodeAccess.None });
 
-        HttpResponseMessage resp = await PatchNodeRawAsync(ownerClient, node.Id, []);
+        HttpResponseMessage resp = await PatchNodeRawAsync(ownerClient, node.Id!.Value, []);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "an empty patch array by a permitted caller stays a touch — 200, LastUpdate bumped");
     }
@@ -442,7 +442,7 @@ public class NodeAccessHttpTests
         HttpResponseMessage uploadResp = await ownerClient.PostAsync($"/api/nodes/{node.Id}/content", uploadBody);
         uploadResp.EnsureSuccessStatusCode();
 
-        HttpResponseMessage getResp = await GetNodeRawAsync(ownerClient, node.Id);
+        HttpResponseMessage getResp = await GetNodeRawAsync(ownerClient, node.Id!.Value);
         string rawJson = await getResp.Content.ReadAsStringAsync();
 
         Assert.That(rawJson.Contains("\"content\""), Is.False,
@@ -461,7 +461,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "WritePublicAccessGate", Access = NodeAccess.Read | NodeAccess.Write });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/access", Value = 0 }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(404),
             "write-public does not grant permission to flip /access — stranger gets 404");
     }
@@ -478,7 +478,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "WritePublicOwnerGate", Access = NodeAccess.Read | NodeAccess.Write });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/ownerId", Value = strangerId }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(404),
             "write-public does not grant ownership reassignment — stranger gets 404");
     }
@@ -496,7 +496,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "OwnerIdPatchAdmin", Access = NodeAccess.None });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/ownerId", Value = newOwnerId }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(adminClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(adminClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "admin must be able to patch /ownerId");
     }
@@ -512,7 +512,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "OwnerIdPatchOwner", Access = NodeAccess.None });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/ownerId", Value = strangerId }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(ownerClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(ownerClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(404),
             "non-admin attempting to patch /ownerId must receive 404");
     }
@@ -527,7 +527,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "AccessPatchOwner", Access = NodeAccess.None });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/access", Value = 1 }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(ownerClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(ownerClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "owner must be able to patch /access");
     }
@@ -544,7 +544,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "AccessPatchAdmin", Access = NodeAccess.None });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/access", Value = 1 }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(adminClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(adminClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "admin must be able to patch /access");
     }
@@ -561,7 +561,7 @@ public class NodeAccessHttpTests
             new NodeDetails { Type = "task", Name = "AccessPatchStranger", Access = NodeAccess.None });
 
         PatchOperation[] ops = [new() { Op = "replace", Path = "/access", Value = 1 }];
-        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id, ops);
+        HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(404),
             "stranger patching /access on a private node must receive 404");
     }
@@ -575,7 +575,7 @@ public class NodeAccessHttpTests
         NodeDetails node = await PostNodeAsync(ownerClient,
             new NodeDetails { Type = "task", Name = "DeleteOwner", Access = NodeAccess.None });
 
-        HttpResponseMessage resp = await DeleteNodeRawAsync(ownerClient, node.Id);
+        HttpResponseMessage resp = await DeleteNodeRawAsync(ownerClient, node.Id!.Value);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "owner must be able to delete their own node");
     }
@@ -591,7 +591,7 @@ public class NodeAccessHttpTests
         NodeDetails node = await PostNodeAsync(ownerClient,
             new NodeDetails { Type = "task", Name = "DeleteStranger", Access = NodeAccess.None });
 
-        HttpResponseMessage resp = await DeleteNodeRawAsync(strangerClient, node.Id);
+        HttpResponseMessage resp = await DeleteNodeRawAsync(strangerClient, node.Id!.Value);
         Assert.That((int)resp.StatusCode, Is.EqualTo(404),
             "stranger deleting a private node must receive 404");
     }
@@ -648,7 +648,7 @@ public class NodeAccessHttpTests
             "POST response wire shape must contain \"access\":\"Read, Write\" when access is omitted from body");
 
         NodeDetails created = Json.Read<NodeDetails>(postBody)!;
-        HttpResponseMessage getResp = await GetNodeRawAsync(client, created.Id);
+        HttpResponseMessage getResp = await GetNodeRawAsync(client, created.Id!.Value);
         getResp.EnsureSuccessStatusCode();
         string getBody = await getResp.Content.ReadAsStringAsync();
         NodeDetails fetched = Json.Read<NodeDetails>(getBody)!;
@@ -673,7 +673,7 @@ public class NodeAccessHttpTests
             "POST response wire shape must contain \"access\":\"None\" when access is explicitly set to None");
 
         NodeDetails created = Json.Read<NodeDetails>(postBody)!;
-        HttpResponseMessage getResp = await GetNodeRawAsync(client, created.Id);
+        HttpResponseMessage getResp = await GetNodeRawAsync(client, created.Id!.Value);
         getResp.EnsureSuccessStatusCode();
         NodeDetails fetched = Json.Read<NodeDetails>(await getResp.Content.ReadAsStringAsync())!;
 
@@ -689,7 +689,7 @@ public class NodeAccessHttpTests
     }
 
     static async Task<long> CreateNodeAsync(HttpClient client, string name, NodeAccess access)
-        => (await PostNodeAsync(client, new NodeDetails { Type = "task", Name = name, Access = access })).Id;
+        => (await PostNodeAsync(client, new NodeDetails { Type = "task", Name = name, Access = access })).Id!.Value;
 
     static async Task<(long[] Ids, long Total)> PathAsync(HttpClient client, string path)
     {
