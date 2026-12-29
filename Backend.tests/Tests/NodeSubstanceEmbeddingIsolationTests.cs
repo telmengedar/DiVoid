@@ -72,7 +72,7 @@ public class NodeSubstanceEmbeddingIsolationTests
                 + "null here means the embedding path is not live in this fixture and the assertion below proves nothing");
             Assert.That(substanceThrown, Is.Null,
                 "a substance PATCH must not enter the embedding-regeneration branch — "
-                + "an exception here means TouchesName (or its caller) was widened to /substance");
+                + "an exception here means the embedding trigger in NodeService.Patch was widened to /substance");
             Assert.That(live.Substance, Is.EqualTo("S9|after"),
                 "the substance write must have committed — an unchanged value means the PATCH was silently dropped rather than isolated");
         });
