@@ -3,6 +3,7 @@ import { useAuth } from '@/features/auth/AppSession';
 import { useWhoami } from '@/features/auth/useWhoami';
 import { isLastValidAdminKey, toApiKeyRows, type ApiKeyRow } from './apiKeyRows';
 import { ApiKeyTable } from './ApiKeyTable';
+import { CreateApiKeyDialog } from './CreateApiKeyDialog';
 import { EndApiKeyDialog } from './EndApiKeyDialog';
 import { useApiKeyList, useUserList } from './useApiKeys';
 import { useNow } from './useNow';
@@ -21,6 +22,7 @@ function ApiKeyList() {
   const users = useUserList();
   const now = useNow();
   const [ending, setEnding] = useState<ApiKeyRow>();
+  const [isCreating, setCreating] = useState(false);
 
   const error = keys.error ?? users.error;
   if (!keys.data || !users.data) {
@@ -39,6 +41,14 @@ function ApiKeyList() {
   return (
     <>
       {error && <Failure message={`The list could not be reloaded. ${error.message}`} />}
+      <button
+        type="button"
+        onClick={() => setCreating(true)}
+        className="mb-4 h-9 px-4 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-opacity"
+      >
+        Create key
+      </button>
+      {isCreating && <CreateApiKeyDialog users={users.data.result} onClose={() => setCreating(false)} />}
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">There are no API keys.</p>
       ) : (
@@ -70,7 +80,7 @@ function AdminOnly() {
   return <ApiKeyList />;
 }
 
-/** Lists all API keys for an administrator and lets them end one. */
+/** Lists all API keys for an administrator and lets them create and end keys. */
 export function ApiKeysPage() {
   return (
     <div className="mx-auto max-w-7xl px-4 py-6">

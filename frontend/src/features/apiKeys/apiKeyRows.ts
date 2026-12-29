@@ -32,6 +32,13 @@ export function formatApiTime(value: string | null | undefined): string {
   return value ? parseApiTime(value).toLocaleString() : 'never';
 }
 
+/** Names a user by name and id, since names can repeat.
+ * @param user User to name.
+ */
+export function userLabelOf(user: UserDetails): string {
+  return `${user.name} (id ${user.id})`;
+}
+
 function stateOf(key: ApiKeyDetails, user: UserDetails | undefined, now: number): ApiKeyState {
   if (key.enrollmentExpiresAt) {
     return parseApiTime(key.enrollmentExpiresAt).getTime() <= now ? 'token expired' : 'waiting for onboarding';
@@ -52,7 +59,7 @@ export function toApiKeyRows(keys: ApiKeyDetails[], users: UserDetails[], now: n
     const user = byId.get(key.userId);
     return {
       key,
-      userLabel: user ? `${user.name} (id ${user.id})` : `Unknown user (${key.userId})`,
+      userLabel: user ? userLabelOf(user) : `Unknown user (${key.userId})`,
       state: stateOf(key, user, now),
       isAdmin: key.permissions.includes('admin'),
     };
