@@ -41,12 +41,8 @@ import type { ApiClient } from '@/lib/api';
 import type { AppSession } from '@/features/auth/AppSession';
 
 /**
- * Returns a stable API client bound to the current OIDC session.
- *
- * The client object reference never changes after the first render.
- * Its internal closures always read the latest auth state via a ref,
- * so token rotation and callback identity remain correct across silent
- * refreshes.
+ * Returns an API client for the current session whose reference stays stable across renders.
+ * A renewal it triggers supplies the retry's token without waiting for a re-render.
  */
 export function useApiClient(): ApiClient {
   const auth = useAuth();
@@ -69,7 +65,11 @@ export function useApiClient(): ApiClient {
     () =>
       createApiClient(
         () => authRef.current.mode === 'api-key' ? undefined : authRef.current.user?.access_token,
-        () => authRef.current.mode === 'api-key' ? Promise.reject(new Error('Session ended')) : authRef.current.signinSilent(),
+        async () => {
+          if (authRef.current.mode === 'api-key') throw new Error('Session ended');
+          const user = await authRef.current.signinSilent();
+          if (user) authRef.current = { ...authRef.current, user };
+        },
         () => {
           // Short-circuit: when the session is conclusively dead, do not call
           // signinRedirect from each concurrent in-flight query. ProtectedRoute

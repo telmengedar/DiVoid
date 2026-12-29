@@ -1,7 +1,7 @@
 /**
  * ProtectedRoute — wraps any auth-gated route.
  *
- * While loading: shows a spinner.
+ * While loading: shows a spinner, except that an authenticated session keeps its page through a silent renewal.
  * Unauthenticated: initiates the Keycloak redirect (once — useEffect + useRef guard).
  * Authenticated: renders children.
  *
@@ -24,7 +24,7 @@ interface ProtectedRouteProps {
   children: ReactNode;
 }
 
-/** Renders protected content or the selected protocol's login flow.
+/** Renders protected content, kept mounted through a silent renewal, or the selected protocol's login flow.
  * @param children Content requiring a verified application session.
  */
 export function ProtectedRoute({ children }: ProtectedRouteProps) {
@@ -43,7 +43,8 @@ function OidcProtectedRoute({ auth, children }: ProtectedRouteProps & { auth: Ex
       void auth.signinRedirect();
     }
   }, [auth]);
-  if (auth.isLoading) {
+  const renewing = auth.isAuthenticated && auth.activeNavigator === 'signinSilent';
+  if (auth.isLoading && !renewing) {
     return <div className="flex h-screen items-center justify-center"><div className="text-muted-foreground text-sm">Loading…</div></div>;
   }
   return auth.isAuthenticated ? <>{children}</> : null;
