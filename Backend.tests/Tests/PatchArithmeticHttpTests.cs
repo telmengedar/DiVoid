@@ -41,7 +41,7 @@ public class PatchArithmeticHttpTests {
             case "LinkContext": {
                 NodeDetails source = await NodeAsync(graph);
                 NodeDetails other = await NodeAsync(graph);
-                using HttpResponseMessage linked = await graph.HttpService().Post<long, HttpResponseMessage>(Url("nodes", source.Id.ToString(), "links"), other.Id, options);
+                using HttpResponseMessage linked = await graph.HttpService().Post<long, HttpResponseMessage>(Url("nodes", source.Id.ToString(), "links"), (long)other.Id, options);
                 Assert.That(linked.IsSuccessStatusCode, Is.True);
                 string url = Url("nodes", source.Id.ToString(), "links", other.Id.ToString());
                 using HttpResponseMessage seeded = await PatchAsync(graph, options, url, "/context", "replace", "depends");
