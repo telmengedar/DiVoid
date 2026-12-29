@@ -46,7 +46,7 @@ public class MessageService : IMessageService {
         : InsertAsync(database, callerId, details, work);
 
     internal static async Task<long> InsertAsync(IEntityManager database, long callerId, MessageDetails details, UnitOfWork work) {
-        if (details.RecipientId <= 0)
+        if (details.RecipientId is null or <= 0)
             throw new ArgumentException("RecipientId must be a valid user id", nameof(details));
 
         string subject = details.Subject?.Trim() ?? "";
@@ -57,19 +57,20 @@ public class MessageService : IMessageService {
         if (string.IsNullOrEmpty(details.Body))
             throw new ArgumentException("Body must not be empty", nameof(details));
 
+        long recipientId = details.RecipientId.Value;
         long recipientExists = await database.Load<User>(DB.Count())
-                                              .Where(u => u.Id == details.RecipientId && u.Enabled)
+                                              .Where(u => u.Id == recipientId && u.Enabled)
                                               .ExecuteScalarAsync<long>(work.Transaction);
         if (recipientExists == 0)
-            throw new NotFoundException<User>(details.RecipientId);
+            throw new NotFoundException<User>(recipientId);
 
         DateTime now = DateTime.UtcNow;
         long id = await database.Insert<Message>()
                                 .Columns(m => m.AuthorId, m => m.RecipientId, m => m.Subject, m => m.Body, m => m.CreatedAt)
-                                .Values(callerId, details.RecipientId, subject, details.Body, now)
+                                .Values(callerId, recipientId, subject, details.Body, now)
                                 .ReturnID()
                                 .ExecuteAsync(work.Transaction);
-        work.RecordMessage(details.RecipientId);
+        work.RecordMessage(recipientId);
         return id;
     }
 

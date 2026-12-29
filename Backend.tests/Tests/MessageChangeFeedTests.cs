@@ -80,7 +80,7 @@ public class MessageChangeFeedTests {
         MessageDetails received = await fixture.Host.Services.GetRequiredService<MessageService>().Create(other,
             new MessageDetails { RecipientId = fixture.OwnerId, Subject = "[any-tag] own", Body = "private" });
         Assert.That(await pending, Is.EqualTo("event:invalidate\ndata:{}"));
-        await fixture.Host.Services.GetRequiredService<MessageService>().Delete(fixture.OwnerId, false, received.Id);
+        await fixture.Host.Services.GetRequiredService<MessageService>().Delete(fixture.OwnerId, false, received.Id!.Value);
         Assert.That(await stream.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
     }
 
@@ -98,7 +98,7 @@ public class MessageChangeFeedTests {
         await using NodeChangeFeedConnection recipient = await Open(fixture);
         await using NodeChangeFeedConnection administrator = await Open(fixture, adminKey);
         Task<string> pending = administrator.Frame();
-        await messages.Delete(admin, true, received.Id);
+        await messages.Delete(admin, true, received.Id!.Value);
         Assert.That(await recipient.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
         await Task.Delay(150);
         Assert.That(pending.IsCompleted, Is.False);

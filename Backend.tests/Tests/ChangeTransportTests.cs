@@ -48,7 +48,7 @@ public class ChangeTransportTests {
                 Assert.That(await inbox.Frame(), Is.EqualTo(Invalidate));
                 break;
             case "message-delete":
-                await other.Services.GetRequiredService<MessageService>().Delete(fixture.OwnerId, false, existing.Id);
+                await other.Services.GetRequiredService<MessageService>().Delete(fixture.OwnerId, false, existing.Id!.Value);
                 Assert.That(await inbox.Frame(), Is.EqualTo(Invalidate));
                 break;
             case "authority":

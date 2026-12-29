@@ -23,7 +23,7 @@ public class MessageListFieldTests {
             .Columns(user => user.Name, user => user.Email, user => user.Enabled, user => user.Permissions, user => user.CreatedAt)
             .Values("fields-" + Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N") + "@test.com", true, Json.WriteString(new[] { "read" }), DateTime.UtcNow).ReturnID().ExecuteAsync();
         MessageDetails created = await fixture.Services.GetRequiredService<IMessageService>().Create(userId, new MessageDetails { RecipientId = userId, Subject = "listed", Body = "listed body" });
-        return (fixture, userId, created.Id, new HttpOptions { TokenProvider = new NodeChangeTokenProvider(fixture.MintToken(userId: userId)) });
+        return (fixture, userId, created.Id!.Value, new HttpOptions { TokenProvider = new NodeChangeTokenProvider(fixture.MintToken(userId: userId)) });
     }
 
     static Task<HttpResponseMessage> List(JwtAuthFixture fixture, HttpOptions options, params string[] fields) {
@@ -41,6 +41,51 @@ public class MessageListFieldTests {
     }
 
     static string[] Warnings(LogCapture capture) => capture.Messages.Where(message => message.Contains("message.list.retiredfields")).ToArray();
+
+    /// <summary>Checks a list row carries the requested fields only.</summary>
+    /// <param name="field">The requested field.</param>
+    /// <param name="key">The key the row has to carry.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase("id", "id")]
+    [TestCase("authorid", "authorId")]
+    [TestCase("recipientid", "recipientId")]
+    [TestCase("subject", "subject")]
+    [TestCase("createdat", "createdAt")]
+    [Parallelizable]
+    public async Task ListPaged_FieldSubset_ReturnsOnlyLoadedFields(string field, string key) {
+        (JwtAuthFixture fixture, _, _, HttpOptions options) = await Seed(new LogCapture());
+        using (fixture) {
+            using HttpResponseMessage response = await List(fixture, options, field);
+
+            Dictionary<string, object> row = await Row(response);
+            Assert.That(row.Keys, Is.EquivalentTo(new[] { key }));
+        }
+    }
+
+    /// <summary>Checks a send without a positive recipient is refused as a bad request.</summary>
+    /// <param name="body">The request body.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase("{\"subject\":\"s\",\"body\":\"b\"}")]
+    [TestCase("{\"recipientId\":null,\"subject\":\"s\",\"body\":\"b\"}")]
+    [TestCase("{\"recipientId\":0,\"subject\":\"s\",\"body\":\"b\"}")]
+    [TestCase("{\"recipientId\":-1,\"subject\":\"s\",\"body\":\"b\"}")]
+    [Parallelizable]
+    public async Task Create_WithoutPositiveRecipient_Returns400(string body) {
+        (JwtAuthFixture fixture, _, _, _) = await Seed(new LogCapture());
+        using (fixture) {
+            long writerId = await fixture.EntityManager.Insert<User>()
+                .Columns(user => user.Name, user => user.Email, user => user.Enabled, user => user.Permissions, user => user.CreatedAt)
+                .Values("writer", "writer@test.com", true, Json.WriteString(new[] { "write" }), DateTime.UtcNow).ReturnID().ExecuteAsync();
+            HttpOptions writer = new() { TokenProvider = new NodeChangeTokenProvider(fixture.MintToken(userId: writerId)) };
+
+            using HttpResponseMessage response = await fixture.HttpService().Post<Dictionary<string, object>, HttpResponseMessage>(
+                Rest.Path(TestSetup.BaseUrl, "api", "messages"), Json.Read<Dictionary<string, object>>(body), writer);
+
+            string answer = await response.Content.ReadAsStringAsync();
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), answer);
+            Assert.That(answer, Does.Contain("RecipientId must be a valid user id"));
+        }
+    }
 
     /// <summary>Checks the exact request of an old client is served with every core field valued and logs the caller once.</summary>
     /// <returns>The asynchronous check.</returns>

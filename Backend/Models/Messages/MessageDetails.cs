@@ -11,19 +11,19 @@ namespace Backend.Models.Messages;
 public class MessageDetails {
 
     /// <summary>
-    /// id of the message
+    /// id of the message; absent when not projected
     /// </summary>
-    public long Id { get; set; }
+    public long? Id { get; set; }
 
     /// <summary>
-    /// sender user id; 0 identifies the system author
+    /// sender user id; 0 identifies the system author; absent when not projected
     /// </summary>
-    public long AuthorId { get; set; }
+    public long? AuthorId { get; set; }
 
     /// <summary>
-    /// id of the user who is the intended recipient of this message
+    /// id of the user who is the intended recipient of this message; absent when not projected
     /// </summary>
-    public long RecipientId { get; set; }
+    public long? RecipientId { get; set; }
 
     /// <summary>
     /// subject of the message; at most 256 characters
@@ -38,7 +38,7 @@ public class MessageDetails {
     public string Body { get; set; }
 
     /// <summary>
-    /// UTC timestamp when the message was created
+    /// UTC timestamp when the message was created; absent when not projected
     /// </summary>
-    public DateTime CreatedAt { get; set; }
+    public DateTime? CreatedAt { get; set; }
 }

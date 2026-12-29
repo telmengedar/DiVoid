@@ -3,6 +3,7 @@ using Backend.Models.Nodes;
 using Backend.Services.Nodes;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Pooshit.AspNetCore.Services.Patches;
 using Pooshit.Http;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
@@ -88,6 +89,38 @@ public class NodeListFieldsProjectionHttpTests {
         Dictionary<string, object> edge = (Dictionary<string, object>) ((object[]) row["linkDetails"]).Single();
         Assert.That(edge["sourceId"], Is.EqualTo(node));
         Assert.That(edge["targetId"], Is.EqualTo(neighbour));
+    }
+
+    /// <summary>Checks a field named in another letter case is answered like its canonical name.</summary>
+    /// <param name="selector">The query parameter which selects the node.</param>
+    /// <param name="field">The requested field.</param>
+    /// <param name="keys">The keys the row has to carry.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase("id", "Content", new[] { "content", "contentType" })]
+    [TestCase("id", "CONTENT", new[] { "content", "contentType" })]
+    [TestCase("id", "Links", new[] { "id", "links" })]
+    [TestCase("id", "LINKDETAILS", new[] { "id", "linkDetails" })]
+    [TestCase("id", "ContentType", new[] { "contentType" })]
+    [TestCase("id", "rootnodeid", new[] { "rootNodeId" })]
+    [TestCase("id", "OWNERID", new[] { "ownerId" })]
+    [TestCase("id", "skipembedding", new[] { "skipEmbedding" })]
+    [TestCase("id", "LastUpdate", new[] { "lastUpdate" })]
+    [TestCase("path", "Content", new[] { "content", "contentType" })]
+    [TestCase("path", "Links", new[] { "id", "links" })]
+    [TestCase("path", "linkdetails", new[] { "id", "linkDetails" })]
+    [TestCase("path", "ROOTNODEID", new[] { "rootNodeId" })]
+    [Parallelizable]
+    public async Task ListPaged_FieldInOtherCase_AnswersField(string selector, string field, string[] keys) {
+        using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory();
+        (long node, long neighbour) = await Seed(factory);
+        INodeService nodes = factory.Services.GetRequiredService<INodeService>();
+        using MemoryStream content = new("seeded"u8.ToArray());
+        await nodes.UploadContent(node, "text/plain", content, Owner, true);
+        await nodes.Patch(node, [new PatchOperation { Op = "replace", Path = "/rootNodeId", Value = neighbour }], Owner, true, CancellationToken.None);
+
+        Dictionary<string, object> row = await Row(factory, selector, Selector(selector, node), field);
+
+        Assert.That(row.Keys, Is.EquivalentTo(keys));
     }
 
     /// <summary>Checks the default projection carries the stored id and owner.</summary>
