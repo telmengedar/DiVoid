@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using Backend.Models.Users;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Pooshit.AspNetCore.Services.Errors.Exceptions;
@@ -26,7 +25,7 @@ public class KeycloakClaimsTransformation : IClaimsTransformation {
     readonly string userIdClaimName;
     readonly ILogger<KeycloakClaimsTransformation> logger;
 
-    const string AugmentedMarker = "divoid.augmented";
+    const string AugmentedIdentityType = "DiVoidAugmented";
 
     /// <summary>
     /// creates a new <see cref="KeycloakClaimsTransformation"/>
@@ -45,12 +44,13 @@ public class KeycloakClaimsTransformation : IClaimsTransformation {
 
     /// <inheritdoc />
     public async Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal) {
-        // Idempotency guard — avoid double-augmentation on retried requests
-        if (principal.HasClaim(AugmentedMarker, "1"))
+        if (principal.Identities.Any(identity => identity.AuthenticationType == AugmentedIdentityType))
             return principal;
 
         if (!principal.Identities.Any(identity => identity.AuthenticationType == DiVoidBearer.ValidatedJwtIdentityType))
             return principal;
+
+        principal = WithoutDivoidClaims(principal);
 
         string userIdClaim = principal.FindFirstValue(userIdClaimName);
         if (string.IsNullOrEmpty(userIdClaim)) {
@@ -87,9 +87,8 @@ public class KeycloakClaimsTransformation : IClaimsTransformation {
         // We publish divoid.user_id (not NameIdentifier) so that the claim type is
         // unambiguous: NameIdentifier remains the underlying-scheme principal id (the
         // JWT sub), and divoid.user_id is always the DiVoid row id regardless of scheme.
-        ClaimsIdentity identity = new(JwtBearerDefaults.AuthenticationScheme);
-        identity.AddClaim(new Claim("divoid.user_id", user.Id.ToString()));
-        identity.AddClaim(new Claim(AugmentedMarker, "1"));
+        ClaimsIdentity identity = new(AugmentedIdentityType);
+        identity.AddClaim(new Claim(ClaimsExtensions.DivoidUserIdClaimType, user.Id.ToString()));
 
         string[] permissions = string.IsNullOrEmpty(user.Permissions)
             ? []
@@ -104,4 +103,16 @@ public class KeycloakClaimsTransformation : IClaimsTransformation {
         augmented.AddIdentity(identity);
         return augmented;
     }
+
+    static ClaimsPrincipal WithoutDivoidClaims(ClaimsPrincipal principal) =>
+        new(principal.Identities.Select(identity => {
+            ClaimsIdentity copy = identity.Clone();
+            foreach (Claim claim in copy.Claims.Where(IsDivoidClaim).ToArray())
+                copy.RemoveClaim(claim);
+            return copy;
+        }).ToArray());
+
+    static bool IsDivoidClaim(Claim claim) =>
+        claim.Type.StartsWith("divoid.", StringComparison.OrdinalIgnoreCase) ||
+        claim.Type.Equals("permission", StringComparison.OrdinalIgnoreCase);
 }

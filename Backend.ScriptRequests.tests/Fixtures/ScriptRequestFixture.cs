@@ -1,0 +1,253 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using Backend.Models.Auth;
+using Backend.Models.Messages;
+using Backend.Models.ScriptRequests;
+using Backend.Models.Users;
+using Backend.Modules;
+using Backend.Services.Auth;
+using Backend.Services.ScriptRequests;
+using Backend.Services.Settings;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+using Pooshit.Http;
+using Pooshit.Http.Paths;
+using Pooshit.Json;
+using Pooshit.Ocelot.Entities;
+
+namespace Backend.tests.Fixtures;
+
+/// <summary>A host with script requests over an isolated database, with one releaser, one agent and its own scripts.</summary>
+public sealed class ScriptRequestFixture : IDisposable {
+    /// <summary>The script text of the promote script.</summary>
+    public const string Text = "#!/bin/sh\necho \"$1\"\n";
+
+    /// <summary>The declaration of the promote script.</summary>
+    public const string Declaration = """
+        {"parameters":[{"name":"repository","repository":true},{"name":"commit","pattern":"[0-9a-f]{40}"},{"name":"target","pattern":"master|main"}],
+         "timeLimitSeconds":600,"link":"https://example.org/{repository}/compare/{target}...{commit}"}
+        """;
+
+    /// <summary>A commit in the allowed form.</summary>
+    public const string Commit = "0123456789012345678901234567890123456789";
+
+    const string Authority = "https://test-keycloak.local/realms/master";
+    const string Audience = "divoid-test-client";
+
+    readonly IHost host;
+    readonly RSA rsa;
+    readonly RsaSecurityKey signingKey;
+    readonly EmbeddingPostgresDatabase? postgres;
+    readonly IHttpService http;
+
+    ScriptRequestFixture(IHost host, RSA rsa, RsaSecurityKey signingKey, EmbeddingPostgresDatabase? postgres, FakeTimeProvider clock, LogCapture logs, string scripts) {
+        this.host = host;
+        this.rsa = rsa;
+        this.signingKey = signingKey;
+        this.postgres = postgres;
+        Clock = clock;
+        Logs = logs;
+        Scripts = scripts;
+        http = new HttpService(host.GetTestServer().CreateHandler());
+    }
+
+    /// <summary>The clock of the requests.</summary>
+    public FakeTimeProvider Clock { get; }
+
+    /// <summary>The captured log.</summary>
+    public LogCapture Logs { get; }
+
+    /// <summary>The directory holding the known scripts.</summary>
+    public string Scripts { get; }
+
+    /// <summary>The application services.</summary>
+    public IServiceProvider Services => host.Services;
+
+    /// <summary>The application persistence.</summary>
+    public IEntityManager Database => host.Services.GetRequiredService<IEntityManager>();
+
+    /// <summary>The user on the release list.</summary>
+    public long ReleaserId { get; private set; }
+
+    /// <summary>The user who asks.</summary>
+    public long AgentId { get; private set; }
+
+    /// <summary>The write key of the agent.</summary>
+    public string AgentKey { get; private set; } = "";
+
+    /// <summary>Writes a script with its declaration.</summary>
+    /// <param name="directory">The script directory.</param>
+    /// <param name="name">The script name.</param>
+    /// <param name="declaration">The declaration.</param>
+    /// <param name="text">The script text.</param>
+    public static void WriteScript(string directory, string name, string declaration, string text = Text) {
+        File.WriteAllText(System.IO.Path.Combine(directory, name + ".sh"), text);
+        File.WriteAllText(System.IO.Path.Combine(directory, name + ".json"), declaration);
+    }
+
+    /// <summary>The configuration of a host on which the feature is on.</summary>
+    /// <returns>The settings.</returns>
+    public static Dictionary<string, string?> Configuration() => new() {
+        ["Database:Source"] = TestRunDirectory.DatabasePath("scripts-" + Guid.NewGuid().ToString("N")),
+        ["Auth:Enabled"] = "true",
+        ["Keycloak:Authority"] = Authority,
+        ["Keycloak:Audience"] = Audience,
+        ["DIVOID_KEY_PEPPER"] = "script-test-pepper-000000000000000000000000",
+        ["Scripts:Releasers:0"] = "1"
+    };
+
+    /// <summary>The name of the repository setting.</summary>
+    public const string RepositoriesSetting = "script-requests.repositories";
+
+    /// <summary>Starts a host.</summary>
+    /// <param name="onPostgres">Whether to run on PostgreSQL.</param>
+    /// <returns>The running fixture.</returns>
+    public static async Task<ScriptRequestFixture> CreateAsync(bool onPostgres = false) {
+        EmbeddingPostgresDatabase? pg = null;
+        if (onPostgres) {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("POSTGRES_CONNECTION")))
+                Assert.Ignore("POSTGRES_CONNECTION is required for the PostgreSQL checks.");
+            pg = new EmbeddingPostgresDatabase();
+        }
+
+        string scripts = TestRunDirectory.DatabasePath("known-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scripts);
+        WriteScript(scripts, "promote", Declaration);
+
+        RSA rsa = RSA.Create(2048);
+        RsaSecurityKey signingKey = new(rsa) { KeyId = "script-key" };
+        FakeTimeProvider clock = new(new DateTimeOffset(DateTime.UtcNow.Date.AddHours(DateTime.UtcNow.Hour), TimeSpan.Zero));
+        LogCapture logs = new();
+
+        IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule()], services => {
+            if (pg != null) {
+                services.RemoveAll<IEntityManager>();
+                services.AddSingleton(pg.Entities);
+            }
+
+            services.RemoveAll<ScriptCatalog>();
+            services.AddSingleton(new ScriptCatalog(scripts));
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddSingleton<ILoggerProvider>(logs);
+            services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options => {
+                OpenIdConnectConfiguration metadata = new() { Issuer = Authority };
+                metadata.SigningKeys.Add(signingKey);
+                options.Configuration = metadata;
+            });
+        }, Configuration());
+        await host.StartAsync();
+
+        ScriptRequestFixture fixture = new(host, rsa, signingKey, pg, clock, logs, scripts);
+        fixture.ReleaserId = await fixture.AddUserAsync("releaser");
+        Assert.That(fixture.ReleaserId, Is.EqualTo(1));
+        fixture.AgentId = await fixture.AddUserAsync("agent", "write");
+        fixture.AgentKey = await fixture.AddKeyAsync(fixture.AgentId, "write");
+        await fixture.Services.GetRequiredService<ISettingStore>().Set(RepositoriesSetting, new object[] { "owner/name" }, null);
+        return fixture;
+    }
+
+    /// <summary>Adds a user.</summary>
+    /// <param name="name">The name.</param>
+    /// <param name="permissions">The permissions.</param>
+    /// <returns>The user id.</returns>
+    public Task<long> AddUserAsync(string name, params string[] permissions) => Database.Insert<User>()
+        .Columns(user => user.Name, user => user.Enabled, user => user.Permissions, user => user.CreatedAt)
+        .Values(name, true, Json.WriteString(permissions), DateTime.UtcNow).ReturnID().ExecuteAsync();
+
+    /// <summary>Adds an API key.</summary>
+    /// <param name="userId">The owner.</param>
+    /// <param name="permissions">The permissions.</param>
+    /// <returns>The plaintext key.</returns>
+    public async Task<string> AddKeyAsync(long userId, params string[] permissions) =>
+        (await Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = permissions })).PlaintextKey;
+
+    /// <summary>Mints a browser token.</summary>
+    /// <param name="userId">The user id of the token.</param>
+    /// <param name="claims">Further claims of the issuer.</param>
+    /// <returns>The token.</returns>
+    public string Token(long userId, params Claim[] claims) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+        Authority, Audience, claims.Append(new Claim("userId", userId.ToString())), DateTime.UtcNow.AddSeconds(-5),
+        DateTime.UtcNow.AddMinutes(5), new SigningCredentials(signingKey, SecurityAlgorithms.RsaSha256)));
+
+    /// <summary>Sends a request.</summary>
+    /// <param name="method">The verb.</param>
+    /// <param name="url">The address.</param>
+    /// <param name="bearer">The key or token.</param>
+    /// <param name="body">The JSON body.</param>
+    /// <returns>Status and text of the answer.</returns>
+    public async Task<(HttpStatusCode Status, string Body)> SendAsync(HttpMethod method, string url, string bearer, string? body = null) {
+        using HttpRequestMessage request = new(method, url);
+        request.Headers.Authorization = new("Bearer", bearer);
+        if (body != null)
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await http.Send<HttpResponseMessage>(request, null);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>The address of the requests or of one of them.</summary>
+    /// <param name="segments">Further segments.</param>
+    /// <returns>The address.</returns>
+    public static string Url(params string[] segments) =>
+        segments.Aggregate(Rest.Path(TestSetup.BaseUrl, "api/script-requests"), (url, segment) => Rest.Path(url, segment));
+
+    /// <summary>The body of a request to promote.</summary>
+    /// <param name="subject">The subject of the answer.</param>
+    /// <returns>The JSON body.</returns>
+    public static string Promote(string? subject = null) => Json.WriteString(new ScriptRequestParameters {
+        Script = "promote", Reason = "release", Subject = subject,
+        Parameters = new() { ["repository"] = "owner/name", ["commit"] = Commit, ["target"] = "master" }
+    });
+
+    /// <summary>Stores a request of the agent.</summary>
+    /// <param name="subject">The subject of the answer.</param>
+    /// <returns>The stored request.</returns>
+    public Task<ScriptRequestDetails> RequestAsync(string? subject = null) => Services.GetRequiredService<IScriptRequestService>()
+        .CreateAsync(AgentId, Json.Read<ScriptRequestParameters>(Promote(subject)));
+
+    /// <summary>Says No over HTTP.</summary>
+    /// <param name="id">The request.</param>
+    /// <param name="bearer">The key or token.</param>
+    /// <returns>Status and text of the answer.</returns>
+    public Task<(HttpStatusCode Status, string Body)> RefuseAsync(long id, string bearer) =>
+        SendAsync(HttpMethod.Post, Url(id.ToString(), "refusal"), bearer, "{\"reason\":\"not today\"}");
+
+    /// <summary>The stored row of a request.</summary>
+    /// <param name="id">The request.</param>
+    /// <returns>The row.</returns>
+    public Task<ScriptRequest> RowAsync(long id) => Database.Load<ScriptRequest>().Where(row => row.Id == id).ExecuteEntityAsync();
+
+    /// <summary>Moves the deadline of a request to now without waking the expiry worker.</summary>
+    /// <param name="id">The request.</param>
+    /// <returns>Task to await.</returns>
+    public async Task MakeDueAsync(long id) {
+        DateTime now = Clock.GetUtcNow().UtcDateTime;
+        await Database.Update<ScriptRequest>().Set(row => row.ExpiresAt == now).Where(row => row.Id == id).ExecuteAsync();
+    }
+
+    /// <summary>The stored messages.</summary>
+    /// <returns>The messages.</returns>
+    public async Task<List<Message>> MessagesAsync() {
+        List<Message> messages = [];
+        await foreach (Message message in Database.Load<Message>().ExecuteEntitiesAsync())
+            messages.Add(message);
+        return messages;
+    }
+
+    /// <inheritdoc />
+    public void Dispose() {
+        host.StopAsync().GetAwaiter().GetResult();
+        host.Dispose();
+        rsa.Dispose();
+        postgres?.Dispose();
+    }
+}

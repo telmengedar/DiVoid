@@ -14,6 +14,7 @@
     <ProjectReference Include="..\Backend.Teams\Backend.Teams.csproj" />
     <ProjectReference Include="..\Backend.Slack\Backend.Slack.csproj" />
     <ProjectReference Include="..\Backend.GoogleCloudAlerts\Backend.GoogleCloudAlerts.csproj" />
+    <ProjectReference Include="..\Backend.ScriptRequests\Backend.ScriptRequests.csproj" />
   </ItemGroup>
 
   <ItemGroup>
