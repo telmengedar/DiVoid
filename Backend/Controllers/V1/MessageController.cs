@@ -26,6 +26,7 @@ public class MessageController(ILogger<MessageController> logger, IMessageServic
     /// supplied in the request body — clients cannot impersonate another sender.
     /// </summary>
     /// <param name="details">message to send; recipientId, subject, and body are required</param>
+    /// <param name="ct">cancellation token bound to the HTTP request lifetime</param>
     /// <returns>persisted message details including server-assigned id and createdAt</returns>
     [HttpPost]
     [Authorize(Policy = "write")]
@@ -33,10 +34,10 @@ public class MessageController(ILogger<MessageController> logger, IMessageServic
     [ProducesResponseType(400)]
     [ProducesResponseType(401)]
     [ProducesResponseType(404)]
-    public Task<MessageDetails> Create([FromBody] MessageDetails details) {
+    public Task<MessageDetails> Create([FromBody] MessageDetails details, CancellationToken ct) {
         long callerId = User.GetDivoidUserId();
         logger.LogInformation("event=message.create author={CallerId} recipient={RecipientId}", callerId, details.RecipientId);
-        return messageService.Create(callerId, details);
+        return messageService.Create(callerId, details, ct);
     }
 
 
@@ -93,15 +94,16 @@ public class MessageController(ILogger<MessageController> logger, IMessageServic
     /// (existence is not revealed to unauthorized callers).
     /// </summary>
     /// <param name="id">id of the message to delete</param>
+    /// <param name="ct">cancellation token bound to the HTTP request lifetime</param>
     [HttpDelete("{id:long}")]
     [Authorize(Policy = "write")]
     [ProducesResponseType(200)]
     [ProducesResponseType(401)]
     [ProducesResponseType(404)]
-    public Task DeleteById(long id) {
+    public Task DeleteById(long id, CancellationToken ct) {
         long callerId = User.GetDivoidUserId();
         bool isAdmin = User.HasClaim("permission", "admin");
         logger.LogInformation("event=message.delete by={CallerId} id={MessageId}", callerId, id);
-        return messageService.Delete(callerId, isAdmin, id);
+        return messageService.Delete(callerId, isAdmin, id, ct);
     }
 }

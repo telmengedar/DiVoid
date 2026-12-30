@@ -1,3 +1,4 @@
+using Backend.Errors.Exceptions;
 using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using System.Text;
@@ -178,7 +179,7 @@ public class NodeMutationPostgresTests {
         using CancellationTokenSource cancellation = new();
         cancellation.Cancel();
 
-        Assert.ThrowsAsync<OperationCanceledException>(() => service.UploadContent(nodeId, "text/plain", data, 0, true, cancellation.Token));
+        Assert.ThrowsAsync<CallerGoneException>(() => service.UploadContent(nodeId, "text/plain", data, 0, true, cancellation.Token));
 
         Assert.That(database.Scalar<bool>("SELECT content IS NULL FROM node WHERE id = @id", ("id", nodeId)), Is.True);
     }

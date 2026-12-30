@@ -39,14 +39,14 @@ public class UserService : IUserService {
     /// <inheritdoc />
     public async Task<UserDetails> CreateUser(UserParameters parameters) {
         DateTime now = DateTime.UtcNow;
-        using Transaction transaction = database.Transaction();
-        await OrganizationService.ValidateReference(database, parameters.OrganizationId, transaction);
-        long id = await database.Insert<User>()
-                                .Columns(u => u.Name, u => u.Email, u => u.Enabled, u => u.CreatedAt, u => u.OrganizationId)
-                                .Values(parameters.Name, parameters.Email, true, now, parameters.OrganizationId)
-                                .ReturnID()
-                                .ExecuteAsync(transaction);
-        transaction.Commit();
+        long id = await units.RunAsync(async transaction => {
+            await OrganizationService.ValidateReference(database, parameters.OrganizationId, transaction);
+            return await database.Insert<User>()
+                                 .Columns(u => u.Name, u => u.Email, u => u.Enabled, u => u.CreatedAt, u => u.OrganizationId)
+                                 .Values(parameters.Name, parameters.Email, true, now, parameters.OrganizationId)
+                                 .ReturnID()
+                                 .ExecuteAsync(transaction);
+        });
         return await GetUserById(id);
     }
 

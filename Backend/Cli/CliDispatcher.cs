@@ -368,7 +368,7 @@ public static class CliDispatcher {
         IServiceCollection services = new ServiceCollection();
         services.AddSingleton<ChangeHub>();
         services.AddTransient<INodeChangeObserver, NodeHookNotifier>();
-        services.AddTransient<UnitOfWorkRunner>();
+        services.AddSingleton<UnitOfWorkRunner>();
 
         IConfiguration configuration = new ConfigurationBuilder()
             .AddJsonFile("appsettings.json", optional: true)

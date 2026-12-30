@@ -116,12 +116,12 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     }
 
     /// <inheritdoc />
-    public async Task<NodeDetails> CreateNode(NodeDetails node, long callerId, bool isAdmin = false) {
+    public async Task<NodeDetails> CreateNode(NodeDetails node, long callerId, bool isAdmin = false, CancellationToken ct = default) {
         if (node.OrganizationIdSpecified)
             throw new ArgumentException("OrganizationId is inherited on create; administrators may reassign it with PATCH.");
         if (node.Content != null)
             throw new ArgumentException("Content is not stored by create; write it afterwards with POST /api/nodes/{id}/content.");
-        long nodeId = await units.RunAsync(work => Insert(node, callerId, isAdmin, work), serializable: true);
+        long nodeId = await units.RunAsync(work => Insert(node, callerId, isAdmin, work), serializable: true, ct);
         return await GetNodeById(nodeId, callerId, isAdmin: true);
     }
 
@@ -192,7 +192,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
 
     /// <inheritdoc />
-    public async Task Delete(long nodeId, long callerId, bool isAdmin)
+    public async Task Delete(long nodeId, long callerId, bool isAdmin, CancellationToken ct = default)
     {
         PredicateExpression<Node> gate = NodeAuthorization.BuildVisibilityPredicate(database, callerId, isAdmin, write: true);
         PredicateExpression<Node> predicate = new PredicateExpression<Node>(n => n.Id == nodeId);
@@ -218,7 +218,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
                 Node neighbor = await Snapshot(work.Transaction, neighborId);
                 await work.RecordAsync(neighbor, neighbor, "Link removed");
             }
-        }, serializable: true);
+        }, serializable: true, ct);
     }
 
     /// <inheritdoc />
@@ -242,7 +242,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     }
 
     /// <inheritdoc />
-    public async Task LinkNodes(long sourceNodeId, long targetNodeId, long callerId, bool isAdmin, LinkType linkType = LinkType.None, string context = null)
+    public async Task LinkNodes(long sourceNodeId, long targetNodeId, long callerId, bool isAdmin, LinkType linkType = LinkType.None, string context = null, CancellationToken ct = default)
     {
         if (sourceNodeId == targetNodeId)
             throw new NotSupportedException("Unable to link node to itself");
@@ -270,7 +270,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             await TryAnchorOrphanToPositioned(work.Transaction, targetNodeId, [sourceNodeId]);
             await work.RecordAsync(sourceBefore, await Snapshot(work.Transaction, sourceNodeId), "Link added");
             await work.RecordAsync(targetBefore, await Snapshot(work.Transaction, targetNodeId), "Link added");
-        }, serializable: true);
+        }, serializable: true, ct);
     }
 
     /// <summary>
@@ -1142,7 +1142,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     }
 
     /// <inheritdoc />
-    public async Task UnlinkNodes(long sourceNodeId, long targetNodeId, long callerId, bool isAdmin)
+    public async Task UnlinkNodes(long sourceNodeId, long targetNodeId, long callerId, bool isAdmin, CancellationToken ct = default)
     {
         PredicateExpression<Node> gate = NodeAuthorization.BuildVisibilityPredicate(database, callerId, isAdmin, write: true);
         PredicateExpression<Node> sourcePredicate = new PredicateExpression<Node>(n => n.Id == sourceNodeId);
@@ -1164,7 +1164,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
                 await work.RecordAsync(source, source, "Link removed");
                 await work.RecordAsync(target, target, "Link removed");
             }
-        }, serializable: true);
+        }, serializable: true, ct);
     }
 
     /// <inheritdoc />
@@ -1393,7 +1393,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
 
     /// <inheritdoc />
-    public async Task<NodeHook> RegisterHook(NodeHook hook, long callerId, bool isAdmin) {
+    public async Task<NodeHook> RegisterHook(NodeHook hook, long callerId, bool isAdmin, CancellationToken ct = default) {
         ValidateHook(hook, callerId, isAdmin);
         if (((int)hook.Events & ~(int)NodeHookEvents.All) != 0) throw new ArgumentException("events contains unknown flags");
         if (hook.Events == 0) hook.Events = NodeHookEvents.All;
@@ -1410,7 +1410,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             else
                 await database.Update<NodeHook>().Set(h => h.Events == hook.Events)
                               .Where(h => h.NodeId == hook.NodeId && h.UserId == hook.UserId && h.Tag == hook.Tag).ExecuteAsync(work.Transaction);
-        }, serializable: true);
+        }, serializable: true, ct);
         return hook;
     }
 
@@ -1429,13 +1429,13 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
 
     /// <inheritdoc />
-    public async Task DeleteHook(NodeHook hook, long callerId, bool isAdmin) {
+    public async Task DeleteHook(NodeHook hook, long callerId, bool isAdmin, CancellationToken ct = default) {
         ValidateHook(hook, callerId, isAdmin);
         await units.RunAsync(async work => {
             await LockNodes(work.Transaction, hook.NodeId);
             await database.Delete<NodeHook>().Where(h => h.NodeId == hook.NodeId && h.UserId == hook.UserId && h.Tag == hook.Tag)
                           .ExecuteAsync(work.Transaction);
-        }, serializable: true);
+        }, serializable: true, ct);
     }
 
 

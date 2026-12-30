@@ -1,3 +1,4 @@
+using Backend.Errors.Exceptions;
 using Backend.Services.ChangeStreams;
 using Backend.Services.NodeChanges;
 using Microsoft.Data.Sqlite;
@@ -8,8 +9,14 @@ using Pooshit.Ocelot.Info;
 
 namespace Backend.Services.Transactions;
 
-/// <summary>Runs database work as units of work with retry, observation and change publication.</summary>
+/// <summary>Runs database work as units of work with a concurrency limit, retry, observation and change publication.</summary>
 public sealed class UnitOfWorkRunner {
+    /// <summary>The number of units of work one runner executes at once.</summary>
+    public const int ConcurrentUnits = 16;
+
+    static readonly TimeSpan SlotWait = TimeSpan.FromSeconds(15);
+
+    readonly SemaphoreSlim slots = new(ConcurrentUnits);
     readonly IEntityManager database;
     readonly ChangeHub hub;
     readonly IEnumerable<INodeChangeObserver> observers;
@@ -37,6 +44,7 @@ public sealed class UnitOfWorkRunner {
     /// <param name="serializable">Whether PostgreSQL runs the transaction with serializable isolation.</param>
     /// <param name="ct">The cancellation of the work.</param>
     /// <returns>The result of the action.</returns>
+    /// <exception cref="CallerGoneException">the caller was gone before the work was committed</exception>
     public Task<T> RunAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, CancellationToken ct = default) =>
         ExecuteAsync(action, serializable, ct);
 
@@ -65,11 +73,37 @@ public sealed class UnitOfWorkRunner {
     }
 
     async Task<T> ExecuteAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, CancellationToken ct) {
+        await EnterAsync(ct);
+        try {
+            return await AttemptAsync(action, serializable, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            throw new CallerGoneException(ct);
+        }
+        finally {
+            slots.Release();
+        }
+    }
+
+    async Task EnterAsync(CancellationToken ct) {
+        bool entered;
+        try {
+            entered = await slots.WaitAsync(SlotWait, ct);
+        }
+        catch (OperationCanceledException) {
+            throw new CallerGoneException(ct);
+        }
+
+        if (!entered)
+            throw new DatabaseBusyException();
+    }
+
+    async Task<T> AttemptAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, CancellationToken ct) {
         for (int attempt = 0; ; attempt++) {
             ct.ThrowIfCancellationRequested();
             bool commitConfirmed = false;
             try {
-                Transaction transaction = Open(serializable);
+                Transaction transaction = await OpenAsync(serializable);
                 NpgsqlConnection connection = transaction.DbTransaction.Connection as NpgsqlConnection;
                 Exception failure = null;
                 try {
@@ -94,11 +128,11 @@ public sealed class UnitOfWorkRunner {
         }
     }
 
-    Transaction Open(bool serializable) {
+    async Task<Transaction> OpenAsync(bool serializable) {
         Transaction transaction = database.Transaction();
         try {
             if (serializable && database.DBClient.DBInfo is PostgreInfo)
-                database.DBClient.NonQuery(transaction, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
+                await database.DBClient.NonQueryAsync(transaction, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
             return transaction;
         }
         catch {

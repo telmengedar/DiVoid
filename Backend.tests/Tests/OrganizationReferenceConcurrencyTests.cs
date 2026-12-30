@@ -27,7 +27,7 @@ public class OrganizationReferenceConcurrencyTests {
         long user = await environment.User(null);
         NodeDetails node = await environment.Graph.Nodes.CreateNode(new NodeDetails { Name = "unassigned" }, user);
         IEntityManager heldDatabase = new EntityManager(OrganizationReferenceBarrier.Wrap(environment.Database.DBClient, out OrganizationReferenceBarrier barrier));
-        OrganizationService heldOrganizations = new(heldDatabase);
+        OrganizationService heldOrganizations = new(heldDatabase, new UnitOfWorkRunner(heldDatabase, environment.Graph.Hub, []));
         UserService heldUsers = new(heldDatabase, new UnitOfWorkRunner(heldDatabase, environment.Graph.Hub, []));
         NodeService heldNodes = new(heldDatabase, new EmbeddingCapability(false), new UnitOfWorkRunner(heldDatabase, environment.Graph.Hub, []));
         Func<Task> heldAssign = nodeAssignment

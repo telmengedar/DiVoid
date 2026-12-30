@@ -12,10 +12,11 @@ namespace Backend.Controllers.V1;
 public class NodeHookController(INodeService nodeService) : ControllerBase {
     /// <summary>registers a subscription</summary>
     /// <param name="hook">subscription tuple</param>
+    /// <param name="ct">cancellation token bound to the HTTP request lifetime</param>
     /// <returns>registered subscription</returns>
     [HttpPost, Authorize(Policy = "write")]
-    public Task<NodeHook> Register([FromBody] NodeHook hook) =>
-        nodeService.RegisterHook(hook, User.GetDivoidUserId(), User.HasClaim("permission", "admin"));
+    public Task<NodeHook> Register([FromBody] NodeHook hook, CancellationToken ct) =>
+        nodeService.RegisterHook(hook, User.GetDivoidUserId(), User.HasClaim("permission", "admin"), ct);
 
 
     /// <summary>lists subscriptions</summary>
@@ -29,7 +30,8 @@ public class NodeHookController(INodeService nodeService) : ControllerBase {
 
     /// <summary>removes a subscription</summary>
     /// <param name="hook">subscription tuple</param>
+    /// <param name="ct">cancellation token bound to the HTTP request lifetime</param>
     [HttpDelete, Authorize(Policy = "write")]
-    public Task Delete([FromBody] NodeHook hook) =>
-        nodeService.DeleteHook(hook, User.GetDivoidUserId(), User.HasClaim("permission", "admin"));
+    public Task Delete([FromBody] NodeHook hook, CancellationToken ct) =>
+        nodeService.DeleteHook(hook, User.GetDivoidUserId(), User.HasClaim("permission", "admin"), ct);
 }

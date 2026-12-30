@@ -2,6 +2,7 @@ using Backend.Extensions;
 using Backend.Models.Nodes;
 using Backend.Models.Organizations;
 using Backend.Models.Users;
+using Backend.Services.Transactions;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Errors.Exceptions;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
@@ -14,14 +15,14 @@ using Pooshit.Ocelot.Tokens;
 namespace Backend.Services.Organizations;
 
 /// <summary>Manages organizations and assignment references.</summary>
-public class OrganizationService(IEntityManager database) : IOrganizationService {
+public class OrganizationService(IEntityManager database, UnitOfWorkRunner units) : IOrganizationService {
     /// <inheritdoc />
     public async Task<Organization> Create(Organization organization) {
-        using Transaction transaction = database.Transaction();
-        await ValidateHomeNode(database, organization.HomeNodeId, transaction);
-        long id = await database.Insert<Organization>().Columns(o => o.Name, o => o.HomeNodeId)
-            .Values(organization.Name, organization.HomeNodeId).ReturnID().ExecuteAsync(transaction);
-        transaction.Commit();
+        long id = await units.RunAsync(async transaction => {
+            await ValidateHomeNode(database, organization.HomeNodeId, transaction);
+            return await database.Insert<Organization>().Columns(o => o.Name, o => o.HomeNodeId)
+                .Values(organization.Name, organization.HomeNodeId).ReturnID().ExecuteAsync(transaction);
+        });
         return await Get(id);
     }
 
@@ -43,25 +44,23 @@ public class OrganizationService(IEntityManager database) : IOrganizationService
 
     /// <inheritdoc />
     public async Task<Organization> Patch(long id, PatchOperation[] patches) {
-        using Transaction transaction = database.Transaction();
-        await ValidatePatchReference(database, patches, "/homeNodeId", transaction, homeNode: true);
-        if (await database.Update<Organization>().Patch(patches).Where(o => o.Id == id).ExecuteAsync(transaction) == 0)
-            throw new NotFoundException<Organization>(id);
-        transaction.Commit();
+        await units.RunAsync(async work => {
+            await ValidatePatchReference(database, patches, "/homeNodeId", work.Transaction, homeNode: true);
+            if (await database.Update<Organization>().Patch(patches).Where(o => o.Id == id).ExecuteAsync(work.Transaction) == 0)
+                throw new NotFoundException<Organization>(id);
+        }, serializable: false);
         return await Get(id);
     }
 
     /// <inheritdoc />
-    public async Task Delete(long id) {
-        using Transaction transaction = database.Transaction();
-        await ValidateReference(database, id, transaction);
-        if (await database.Load<User>(DB.Count()).Where(u => u.OrganizationId == id).ExecuteScalarAsync<long>(transaction) != 0 ||
-            await database.Load<Node>(DB.Count()).Where(n => n.OrganizationId == id).ExecuteScalarAsync<long>(transaction) != 0)
+    public Task Delete(long id) => units.RunAsync(async work => {
+        await ValidateReference(database, id, work.Transaction);
+        if (await database.Load<User>(DB.Count()).Where(u => u.OrganizationId == id).ExecuteScalarAsync<long>(work.Transaction) != 0 ||
+            await database.Load<Node>(DB.Count()).Where(n => n.OrganizationId == id).ExecuteScalarAsync<long>(work.Transaction) != 0)
             throw new ArgumentException("The organization is still referenced by users or nodes.");
-        if (await database.Delete<Organization>().Where(o => o.Id == id).ExecuteAsync(transaction) == 0)
+        if (await database.Delete<Organization>().Where(o => o.Id == id).ExecuteAsync(work.Transaction) == 0)
             throw new NotFoundException<Organization>(id);
-        transaction.Commit();
-    }
+    }, serializable: false);
 
     internal static async Task ValidateReference(IEntityManager database, long? id, Transaction transaction) {
         if (!id.HasValue)

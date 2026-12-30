@@ -18,17 +18,18 @@ public interface IMessageService {
     /// </summary>
     /// <param name="callerId">id of the authenticated user sending the message</param>
     /// <param name="details">message data; only RecipientId, Subject, and Body are used</param>
+    /// <param name="ct">ends the wait and the write when the caller is gone</param>
     /// <returns>details of the persisted message including server-assigned Id and CreatedAt</returns>
-    Task<MessageDetails> Create(long callerId, MessageDetails details);
+    Task<MessageDetails> Create(long callerId, MessageDetails details, CancellationToken ct = default);
 
     /// <summary>
-    /// validates and inserts a message, optionally inside a caller-supplied unit of work
+    /// validates and inserts a message inside a caller-supplied unit of work
     /// </summary>
     /// <param name="callerId">id of the author</param>
     /// <param name="details">message data; only RecipientId, Subject, and Body are used</param>
-    /// <param name="work">optional unit of work the insert joins</param>
+    /// <param name="work">unit of work the insert joins</param>
     /// <returns>id of the persisted message</returns>
-    Task<long> Insert(long callerId, MessageDetails details, UnitOfWork work = null);
+    Task<long> Insert(long callerId, MessageDetails details, UnitOfWork work);
 
     /// <summary>
     /// gets a single message by id.
@@ -62,7 +63,8 @@ public interface IMessageService {
     /// <param name="callerId">id of the authenticated caller</param>
     /// <param name="isAdmin">whether the caller holds the admin permission</param>
     /// <param name="id">id of the message to delete</param>
-    Task Delete(long callerId, bool isAdmin, long id);
+    /// <param name="ct">ends the wait and the write when the caller is gone</param>
+    Task Delete(long callerId, bool isAdmin, long id, CancellationToken ct = default);
 
     /// <summary>
     /// returns the subset of the given message ids whose messages still exist.
