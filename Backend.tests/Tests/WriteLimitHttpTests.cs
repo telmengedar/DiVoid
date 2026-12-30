@@ -7,11 +7,15 @@ using Backend.Models.Nodes;
 using Backend.Models.Organizations;
 using Backend.Models.Users;
 using Backend.Services.Messages;
+using Backend.Services.NodeChanges;
 using Backend.Services.Organizations;
 using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Pooshit.AspNetCore.Services.Errors;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
@@ -23,6 +27,19 @@ namespace Backend.tests.Tests;
 [TestFixture, Parallelizable]
 public class WriteLimitHttpTests {
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    sealed class LeavingCaller(IHttpContextAccessor requests, CancellationTokenSource caller) : INodeChangeObserver {
+        public async Task ObserveAsync(UnitOfWork work, NodeChange change) {
+            HttpContext? request = requests.HttpContext;
+            if (request == null)
+                return;
+
+            TaskCompletionSource gone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            using CancellationTokenRegistration aborted = request.RequestAborted.Register(gone.SetResult);
+            caller.Cancel();
+            await gone.Task.WaitAsync(Patience);
+        }
+    }
 
     static string Url(params string[] path) => Rest.Path(new[] { TestSetup.BaseUrl, "api" }.Concat(path).ToArray());
 
@@ -89,7 +106,7 @@ public class WriteLimitHttpTests {
         await held.ReleaseAsync();
 
         Assert.That(left, Is.True);
-        Assert.CatchAsync<OperationCanceledException>(async () => await sent);
+        Assert.CatchAsync<OperationCanceledException>(() => sent);
         Assert.That(await Rows(environment), Is.EqualTo(before));
         using HttpRequestMessage repeated = Request(environment, method, url, json);
         using HttpResponseMessage served = await client.SendAsync(repeated).WaitAsync(Patience);
@@ -112,6 +129,33 @@ public class WriteLimitHttpTests {
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
         Assert.That(Json.Read<ErrorResponse>(await response.Content.ReadAsStringAsync()).Code, Is.EqualTo("database_busy"));
         Assert.That(await Rows(environment), Is.EqualTo(before));
+    }
+
+    [Test, Parallelizable]
+    [Description("A caller which leaves while its write runs is recorded as gone, not as a failure of the service")]
+    public async Task CreateNode_CallerGoneWhileRunning_RecordedAsAbandoned() {
+        using CancellationTokenSource caller = new();
+        using LogCapture logs = new();
+        ActionSignal action = new();
+        using NodeChangeFeedFixture graph = await NodeChangeFeedFixture.CreateAsync(configureServices: services => {
+            services.AddSingleton<ILoggerProvider>(logs);
+            services.AddHttpContextAccessor();
+            services.AddSingleton<INodeChangeObserver>(provider => new LeavingCaller(provider.GetRequiredService<IHttpContextAccessor>(), caller));
+            services.Configure<MvcOptions>(options => options.Filters.Add(action));
+        });
+        long before = await graph.Database.Load<Node>(DB.Count()).ExecuteScalarAsync<long>();
+        using HttpClient client = graph.Host.CreateClient();
+        using HttpRequestMessage request = new(HttpMethod.Post, Url("nodes"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", graph.Key.PlaintextKey);
+        request.Content = new StringContent("""{"name":"abandoned"}""", Encoding.UTF8, "application/json");
+
+        Assert.CatchAsync<OperationCanceledException>(() => client.SendAsync(request, caller.Token).WaitAsync(Patience));
+        await action.Ended.WaitAsync(Patience);
+        bool recorded = SpinWait.SpinUntil(() => logs.Messages.Any(message => message.Contains("event=request.abandoned")), Patience);
+
+        Assert.That(recorded, Is.True);
+        Assert.That(logs.Entries.Where(entry => entry.Level >= LogLevel.Error), Is.Empty);
+        Assert.That(await graph.Database.Load<Node>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(before));
     }
 
     [Test, Parallelizable]

@@ -44,6 +44,7 @@ public sealed class UnitOfWorkRunner {
     /// <param name="serializable">Whether PostgreSQL runs the transaction with serializable isolation.</param>
     /// <param name="ct">The cancellation of the work.</param>
     /// <returns>The result of the action.</returns>
+    /// <exception cref="CallerGoneException">the caller was gone before the work was committed</exception>
     public Task<T> RunAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, CancellationToken ct = default) =>
         ExecuteAsync(action, serializable, ct);
 
@@ -75,6 +76,9 @@ public sealed class UnitOfWorkRunner {
         await EnterAsync(ct);
         try {
             return await AttemptAsync(action, serializable, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            throw new CallerGoneException(ct);
         }
         finally {
             slots.Release();

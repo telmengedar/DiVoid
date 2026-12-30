@@ -1,10 +1,16 @@
 #nullable enable
+using System.Data;
+using System.Data.Common;
 using Backend.Errors.Exceptions;
 using Backend.Services.ChangeStreams;
 using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
+using Moq;
+using Moq.Protected;
 using Npgsql;
+using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
+using Pooshit.Ocelot.Info;
 
 namespace Backend.tests.Tests;
 
@@ -107,5 +113,49 @@ public class UnitOfWorkLimitTests {
         Assert.ThrowsAsync<CallerGoneException>(() => waiting.WaitAsync(Patience));
         await held.ReleaseAsync();
         Assert.That(ran, Is.False);
+    }
+
+    [Test, Parallelizable]
+    [Description("A caller which leaves while its work runs ends as gone")]
+    public void RunAsync_CallerGoneWhileRunning_ThrowsCallerGone() {
+        using DatabaseFixture database = new();
+        (UnitOfWorkRunner runner, _) = CreateRunner(database);
+        using CancellationTokenSource caller = new();
+
+        Task<bool> running = runner.RunAsync(_ => {
+            caller.Cancel();
+            return Task.FromResult(true);
+        }, false, caller.Token);
+
+        Assert.ThrowsAsync<CallerGoneException>(() => running.WaitAsync(Patience));
+    }
+
+    [Test, Parallelizable]
+    [Description("A cancellation of the work itself is not taken for a caller which left")]
+    public void RunAsync_CancellationOfTheWork_IsNotACallerGone() {
+        using DatabaseFixture database = new();
+        (UnitOfWorkRunner runner, _) = CreateRunner(database);
+        using CancellationTokenSource caller = new();
+
+        Task<bool> running = runner.RunAsync(_ => Task.FromException<bool>(new OperationCanceledException()), false, caller.Token);
+
+        Assert.ThrowsAsync<OperationCanceledException>(() => running.WaitAsync(Patience));
+    }
+
+    [Test, Parallelizable]
+    [Description("A caller which leaves during the commit gets the result of its committed work")]
+    public async Task RunAsync_CallerGoneDuringCommit_ReturnsResult() {
+        using CancellationTokenSource caller = new();
+        Mock<DbTransaction> transaction = new();
+        transaction.Setup(t => t.Commit()).Callback(caller.Cancel);
+        Mock<DbConnection> connection = new();
+        connection.Protected().Setup<DbTransaction>("BeginDbTransaction", ItExpr.IsAny<IsolationLevel>()).Returns(transaction.Object);
+        EntityManager entities = new(ClientFactory.Create(connection.Object, new SQLiteInfo()));
+        UnitOfWorkRunner runner = new(entities, new ChangeHub(), []);
+
+        bool result = await runner.RunAsync(_ => Task.FromResult(true), false, caller.Token).WaitAsync(Patience);
+
+        Assert.That(caller.IsCancellationRequested, Is.True);
+        Assert.That(result, Is.True);
     }
 }
