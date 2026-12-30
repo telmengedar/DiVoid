@@ -1,0 +1,236 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text.RegularExpressions;
+using Backend.Auth;
+using Backend.Errors.Exceptions;
+using Backend.Extensions;
+using Backend.Models.Messages;
+using Backend.Models.ScriptRequests;
+using Backend.Models.Users;
+using Backend.Services.Messages;
+using Backend.Services.Settings;
+using Backend.Services.Transactions;
+using Pooshit.AspNetCore.Services.Errors.Exceptions;
+using Pooshit.AspNetCore.Services.Formatters.DataStream;
+using Pooshit.Json;
+using Pooshit.Ocelot.Entities;
+using Pooshit.Ocelot.Entities.Operations;
+using Pooshit.Ocelot.Expressions;
+using Pooshit.Ocelot.Fields;
+using Pooshit.Ocelot.Tokens;
+
+namespace Backend.Services.ScriptRequests;
+
+/// <inheritdoc />
+public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog catalog, ScriptRequestOptions options, IMessageService messages,
+    UnitOfWorkRunner units, TimeProvider clock, ISettingStore settings, ScriptRepositoriesSetting repositoriesSetting,
+    ILogger<ScriptRequestService> logger) : IScriptRequestService {
+    const int MaximumWaiting = 10;
+    const int MaximumSubjectLength = 200;
+    static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
+
+    DateTime Now => clock.GetUtcNow().UtcDateTime;
+
+    /// <inheritdoc />
+    public async Task<ScriptRequestDetails> CreateAsync(long requesterId, ScriptRequestParameters request) {
+        if (string.IsNullOrWhiteSpace(request.Reason))
+            throw new ArgumentException("A reason is required");
+        if (request.Subject?.Length > MaximumSubjectLength)
+            throw new ArgumentException($"Subject must not exceed {MaximumSubjectLength} characters");
+
+        KnownScript script = await catalog.FindAsync(request.Script)
+                             ?? throw new ArgumentException($"Unknown script '{request.Script}'");
+        string[] repositories = await settings.Read(repositoriesSetting) ?? [];
+        Dictionary<string, string> parameters = Check(script.Checks, request.Parameters ?? [], repositories);
+
+        DateTime now = Now;
+        ScriptRequest row = new() {
+            Script = request.Script,
+            Text = script.Text,
+            Declaration = script.Declaration,
+            Parameters = Json.WriteString(parameters),
+            Link = Fill(script.Checks.Link, parameters),
+            Reason = request.Reason,
+            RequesterId = requesterId,
+            Subject = request.Subject,
+            CreatedAt = now,
+            ExpiresAt = now + Lifetime,
+            State = ScriptRequestState.Waiting
+        };
+
+        row.Id = await units.RunAsync(async work => {
+            long waiting = await database.Load<ScriptRequest>(DB.Count())
+                                         .Where(r => r.State == ScriptRequestState.Waiting && r.ExpiresAt > now)
+                                         .ExecuteScalarAsync<long>(work.Transaction);
+            if (waiting >= MaximumWaiting)
+                throw new MessageReplyException(HttpStatusCode.Conflict, "script_requests_waiting",
+                    $"{MaximumWaiting} script requests already wait for a decision.");
+
+            return await database.Insert<ScriptRequest>()
+                                 .Columns(r => r.Script, r => r.Text, r => r.Declaration, r => r.Parameters, r => r.Link, r => r.Reason,
+                                     r => r.RequesterId, r => r.Subject, r => r.CreatedAt, r => r.ExpiresAt, r => r.State)
+                                 .Values(row.Script, row.Text, row.Declaration, row.Parameters, row.Link, row.Reason,
+                                     row.RequesterId, row.Subject, row.CreatedAt, row.ExpiresAt, row.State)
+                                 .ReturnID()
+                                 .ExecuteAsync(work.Transaction);
+        }, true);
+
+        return Details(row);
+    }
+
+    /// <inheritdoc />
+    public async Task<ScriptRequestDetails> GetAsync(long id) =>
+        Details(await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync()
+                ?? throw new NotFoundException<ScriptRequest>(id));
+
+    /// <inheritdoc />
+    public AsyncPageResponseWriter<ScriptRequestDetails> List(ScriptRequestFilter filter) {
+        filter ??= new();
+        DateTime now = Now;
+
+        PredicateExpression<ScriptRequest> predicate = null;
+        foreach (ScriptRequestState state in filter.State ?? []) {
+            ScriptRequestState wanted = state;
+            if (wanted == ScriptRequestState.Waiting)
+                predicate |= r => r.State == ScriptRequestState.Waiting && r.ExpiresAt > now;
+            else if (wanted == ScriptRequestState.Expired)
+                predicate |= r => r.State == ScriptRequestState.Expired || r.State == ScriptRequestState.Waiting && r.ExpiresAt <= now;
+            else
+                predicate |= r => r.State == wanted;
+        }
+
+        LoadOperation<ScriptRequest> operation = database.Load<ScriptRequest>();
+        operation.ApplyFilter(filter, new ScriptRequestMapper());
+        if (string.IsNullOrEmpty(filter.Sort))
+            operation.OrderBy(new OrderByCriteria(DB.Property<ScriptRequest>(r => r.Id), false));
+
+        return new(ReadAsync(operation.Where(predicate?.Content)),
+            () => database.Load<ScriptRequest>(DB.Count()).Where(predicate?.Content).ExecuteScalarAsync<long>(), filter.Continue);
+    }
+
+    /// <inheritdoc />
+    public async Task<ScriptRequestDetails> RefuseAsync(ClaimsPrincipal caller, long id, string reason) {
+        long deciderId = await RequireReleaserAsync(caller);
+        return await units.RunAsync(async work => {
+            DateTime now = Now;
+            long changed = await database.Update<ScriptRequest>()
+                                         .Set(r => r.State == ScriptRequestState.Refused, r => r.Refusal == reason,
+                                             r => r.DecidedBy == deciderId, r => r.DecidedAt == now)
+                                         .Where(r => r.Id == id && r.State == ScriptRequestState.Waiting && r.ExpiresAt > now)
+                                         .ExecuteAsync(work.Transaction);
+            ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync(work.Transaction)
+                                ?? throw new NotFoundException<ScriptRequest>(id);
+            if (changed == 0)
+                throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_not_waiting",
+                    "The script request no longer waits for a decision.");
+
+            await TellAsync(row, deciderId, work);
+            return Details(row);
+        }, false);
+    }
+
+    /// <inheritdoc />
+    public async Task ExpireAsync(CancellationToken ct) {
+        DateTime now = Now;
+        List<long> due = [];
+        await foreach (ScriptRequest row in database.Load<ScriptRequest>()
+                                                    .Where(r => r.State == ScriptRequestState.Waiting && r.ExpiresAt <= now)
+                                                    .ExecuteEntitiesAsync())
+            due.Add(row.Id);
+
+        foreach (long id in due)
+            await units.RunAsync(async work => {
+                long changed = await database.Update<ScriptRequest>()
+                                             .Set(r => r.State == ScriptRequestState.Expired)
+                                             .Where(r => r.Id == id && r.State == ScriptRequestState.Waiting)
+                                             .ExecuteAsync(work.Transaction);
+                if (changed > 0) {
+                    ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync(work.Transaction);
+                    await TellAsync(row, row.RequesterId, work);
+                }
+
+                return changed;
+            }, false, ct);
+    }
+
+    async Task<long> RequireReleaserAsync(ClaimsPrincipal caller) {
+        if (caller.Identities.All(identity => identity.AuthenticationType != DiVoidBearer.ValidatedJwtIdentityType))
+            throw new AuthorizationFailedException("Only a browser login decides script requests");
+
+        long userId = caller.GetDivoidUserId();
+        if (!options.Releasers.Contains(userId))
+            throw new AuthorizationFailedException("The user is not on the release list");
+
+        long enabled = await database.Load<User>(DB.Count()).Where(u => u.Id == userId && u.Enabled).ExecuteScalarAsync<long>();
+        if (enabled == 0)
+            throw new AuthorizationFailedException("The user is disabled");
+
+        return userId;
+    }
+
+    async Task TellAsync(ScriptRequest row, long authorId, UnitOfWork work) {
+        string state = row.State.ToString().ToLowerInvariant();
+        string body = $"Script request {row.Id} ({row.Script}) was not run.\nState: {state}";
+        if (!string.IsNullOrEmpty(row.Refusal))
+            body += $"\nReason: {row.Refusal}";
+
+        try {
+            await messages.Insert(authorId, new MessageDetails {
+                RecipientId = row.RequesterId,
+                Subject = $"{row.Subject} script request {row.Id}: {state}".TrimStart(),
+                Body = body
+            }, work);
+        } catch (NotFoundException<User> exception) {
+            logger.LogWarning(exception, "event=script-request.untold id={Id} requester={RequesterId}", row.Id, row.RequesterId);
+        }
+    }
+
+    static Dictionary<string, string> Check(ScriptDeclaration declaration, Dictionary<string, string> supplied, string[] repositories) {
+        string unknown = supplied.Keys.FirstOrDefault(key => declaration.Parameters.All(p => p.Name != key));
+        if (unknown != null)
+            throw new ArgumentException($"Unknown parameter '{unknown}'");
+
+        foreach (ScriptParameterDeclaration parameter in declaration.Parameters) {
+            if (!supplied.TryGetValue(parameter.Name, out string value) || value == null)
+                throw new ArgumentException($"Parameter '{parameter.Name}' is missing");
+
+            bool allowed = parameter.Repository
+                ? repositories.Contains(value)
+                : Regex.IsMatch(value, $@"^(?:{parameter.Pattern})\z", RegexOptions.None, TimeSpan.FromSeconds(1));
+            if (!allowed)
+                throw new ArgumentException($"Value of parameter '{parameter.Name}' is not allowed");
+        }
+
+        return supplied;
+    }
+
+    static string Fill(string link, Dictionary<string, string> parameters) =>
+        link == null
+            ? null
+            : parameters.Aggregate(link, (filled, parameter) => filled.Replace($"{{{parameter.Key}}}",
+                string.Join('/', parameter.Value.Split('/').Select(Uri.EscapeDataString))));
+
+    async IAsyncEnumerable<ScriptRequestDetails> ReadAsync(LoadOperation<ScriptRequest> operation) {
+        await foreach (ScriptRequest row in operation.ExecuteEntitiesAsync())
+            yield return Details(row);
+    }
+
+    ScriptRequestDetails Details(ScriptRequest row) => new() {
+        Id = row.Id,
+        Script = row.Script,
+        Text = row.Text,
+        Declaration = row.Declaration,
+        Parameters = Json.Read<Dictionary<string, string>>(row.Parameters),
+        Link = row.Link,
+        Reason = row.Reason,
+        RequesterId = row.RequesterId,
+        Subject = row.Subject,
+        CreatedAt = row.CreatedAt,
+        ExpiresAt = row.ExpiresAt,
+        State = row.State == ScriptRequestState.Waiting && row.ExpiresAt <= Now ? ScriptRequestState.Expired : row.State,
+        DecidedBy = row.DecidedBy,
+        DecidedAt = row.DecidedAt,
+        Refusal = row.Refusal,
+        Path = $"/script-requests/{row.Id}"
+    };
+}

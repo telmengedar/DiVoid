@@ -68,6 +68,28 @@ public class KeycloakClaimsTransformationTests {
     }
 
 
+    [TestCase(true), Parallelizable, Category("Unit")]
+    [TestCase(false)]
+    [Description("DiVoid #44213: identity and permissions come from the database only, whatever the token carries and whether or not the user is known.")]
+    public async Task TransformAsync_TokenCarriesDivoidClaims_DropsThem(bool known) {
+        using DatabaseFixture db = new();
+        long userId = known ? await InsertEnabledUserAsync(db.EntityManager, "transform-forged") : 4711;
+        KeycloakClaimsTransformation t = new(db.EntityManager, BuildConfig(), NullLogger<KeycloakClaimsTransformation>.Instance);
+        ClaimsPrincipal principal = BuildJwtPrincipal(sub: "some-sub", divoidUserId: userId);
+        ClaimsIdentity token = principal.Identities.First();
+        token.AddClaim(new Claim("divoid.augmented", "1"));
+        token.AddClaim(new Claim("divoid.user_id", "1234"));
+        token.AddClaim(new Claim("DiVoid.User_Id", "1234"));
+        token.AddClaim(new Claim("Permission", "admin"));
+
+        ClaimsPrincipal augmented = await t.TransformAsync(principal);
+
+        Assert.That(augmented.FindAll(ClaimsExtensions.DivoidUserIdClaimType).Select(c => c.Value),
+            Is.EqualTo(known ? new[] { userId.ToString() } : Array.Empty<string>()));
+        Assert.That(augmented.HasClaim(c => c.Type.Equals("permission", StringComparison.OrdinalIgnoreCase)), Is.False);
+    }
+
+
     [Test, Parallelizable]
     public async Task TransformAsync_EnabledUser_DoesNotAddExtraNameIdentifierClaim() {
         using DatabaseFixture db = new();
@@ -110,6 +132,7 @@ public class KeycloakClaimsTransformationTests {
         IEnumerable<Claim> claims = second.FindAll(ClaimsExtensions.DivoidUserIdClaimType);
         Assert.That(claims, Has.Exactly(1).Items,
             "Calling transformation twice must not duplicate divoid.user_id");
+        Assert.That(second, Is.SameAs(first));
     }
 
 

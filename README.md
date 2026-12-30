@@ -72,6 +72,7 @@ dotnet test Backend.tests/Backend.tests.csproj -c Release --filter TestCategory=
 dotnet test Backend.Teams.tests/Backend.Teams.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Slack.tests/Backend.Slack.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.GoogleCloudAlerts.tests/Backend.GoogleCloudAlerts.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
+dotnet test Backend.ScriptRequests.tests/Backend.ScriptRequests.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Embeddings.PostgresFunction.tests/Backend.Embeddings.PostgresFunction.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 dotnet test Backend.Embeddings.Local.tests/Backend.Embeddings.Local.tests.csproj -c Release --filter TestCategory=Unit -- RunConfiguration.TreatNoTestsAsError=true
 ```
@@ -257,6 +258,22 @@ curl -X PUT <API address>/settings/teams.allowed-senders \
 ```
 
 A listed user must still be enabled to send. A stored value which can not be read, for example after a change by hand in the database, fails the requests which need it with 500, the alert address with 503; it does not count as not set. While `teams.allowed-senders` can not be read, nobody may send freely to Teams, and file transfers which need the right do not go on: most are marked failed and have to be sent again, one already being uploaded or confirmed ends as unknown, and one waiting for consent keeps waiting.
+
+### Script requests
+
+`Backend.ScriptRequests` is an optional module of the `Backend.Host` distribution. An agent asks to run a known script, a person decides. A known script is a file `scripts/<name>.sh` with its declaration `scripts/<name>.json` next to the binaries; none ships yet, and nothing is run yet.
+
+| Route | Who | What |
+|---|---|---|
+| `POST api/script-requests` | `write` | `script`, `parameters`, `reason`, optional `subject` |
+| `GET api/script-requests`, `GET api/script-requests/{id}` | `read` | list (`state`, `sort`, `count`, `continue`) and read |
+| `POST api/script-requests/{id}/refusal` | a browser login of a user on the release list; never an API key | No, with an optional `reason` |
+
+A request waits 24 hours, at most ten wait at a time, and the requester gets a message when it is refused or expires.
+
+The module has its endpoints only with authentication enabled, `Keycloak:Authority` set and a release list; otherwise the log says why (`event=script-requests.off`). The release list is deployment configuration: `Scripts:Releasers`, the DiVoid user ids which may decide (`Scripts__Releasers__0=1`).
+
+Which repositories a request may name is the setting `script-requests.repositories`, a list of `owner/name` which an administrator changes while DiVoid runs (`PUT /api/settings/script-requests.repositories`). Unset or empty allows none. It is read when a request is created; stored requests keep theirs.
 
 ### Optional Google Cloud Monitoring alerts
 

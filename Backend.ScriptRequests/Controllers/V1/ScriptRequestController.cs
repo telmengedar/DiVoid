@@ -1,0 +1,69 @@
+using Backend.Auth;
+using Backend.Models.ScriptRequests;
+using Backend.Services.ScriptRequests;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Pooshit.AspNetCore.Services.Formatters.DataStream;
+
+namespace Backend.Controllers.V1;
+
+/// <summary>Takes and decides requests to run known scripts.</summary>
+[Route("api/script-requests")]
+[ApiController]
+public class ScriptRequestController(ILogger<ScriptRequestController> logger, IScriptRequestService requests) : ControllerBase {
+
+    /// <summary>Asks to run a known script.</summary>
+    /// <param name="request">Script, parameters, reason and optional subject.</param>
+    /// <returns>The waiting request with the path of its page.</returns>
+    [HttpPost]
+    [Authorize(Policy = "write")]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(409)]
+    public Task<ScriptRequestDetails> Create([FromBody] ScriptRequestParameters request) {
+        long callerId = User.GetDivoidUserId();
+        logger.LogInformation("event=script-request.create requester={CallerId}", callerId);
+        return requests.CreateAsync(callerId, request);
+    }
+
+    /// <summary>Lists script requests.</summary>
+    /// <param name="filter">States, paging and sorting.</param>
+    /// <returns>The page of requests.</returns>
+    [HttpGet]
+    [Authorize(Policy = "read")]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    public AsyncPageResponseWriter<ScriptRequestDetails> List([FromQuery] ScriptRequestFilter filter) => requests.List(filter);
+
+    /// <summary>Gets one script request.</summary>
+    /// <param name="id">The identifier.</param>
+    /// <returns>The request.</returns>
+    [HttpGet("{id:long}")]
+    [Authorize(Policy = "read")]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    public Task<ScriptRequestDetails> Get(long id) => requests.GetAsync(id);
+
+    /// <summary>Says No to a waiting request; only a browser login on the release list may.</summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="refusal">The optional reason.</param>
+    /// <returns>The refused request.</returns>
+    [HttpPost("{id:long}/refusal")]
+    [Authorize]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    public Task<ScriptRequestDetails> Refuse(long id, [FromBody] ScriptRefusal refusal) {
+        logger.LogInformation("event=script-request.refuse id={Id}", id);
+        return requests.RefuseAsync(User, id, refusal.Reason);
+    }
+}
