@@ -634,8 +634,54 @@ const altered = (alter: (steps: Record<string, unknown>[]) => void) => {
   alter(steps);
   return JSON.stringify(steps);
 };
+const patching = (body: string) => altered((steps) => {
+  steps[0].Body = body;
+  steps[0].Conditions = [{ Path: steps[0].Path, Field: ['amount'], Expect: 'value', Value: '100', OldValue: false }];
+});
 const declaredAs = (values: Record<string, unknown>) =>
   JSON.stringify({ ...JSON.parse(CHANGE_DECLARATION), ...values });
+
+describe('ScriptRequestPage of a JSON Patch body', () => {
+  const warnings = () =>
+    within(step(1)).queryAllByText((_, node) => node?.tagName === 'P' && /not a replacement/.test(node.textContent ?? ''))
+      .map((warning) => warning.textContent);
+  const warning = (operation: string) =>
+    `Operation ${operation}, not a replacement: the value in the body is not the new value.`;
+
+  it.each(['add', 'remove'])('says that %s does not set the shown value', async (operation) => {
+    await openChange({ text: patching(`[{"op":"${operation}","path":"/amount","value":10}]`) });
+
+    expect(warnings()).toEqual([warning(`"${operation}" on "/amount"`)]);
+    expect(within(step(1)).getByText('Old value is not checked')).toBeInTheDocument();
+    expect(rows(1)).toContain('Other condition: amount is 100read from /v1/feedsources/148');
+    expect(codes(1)).toContain(`"${operation}"`);
+  });
+
+  it('warns only for the entries which do not replace, whatever the case of the names', async () => {
+    await openChange({
+      text: patching('[{"op":"Replace","path":"/a","value":1},{"OP":"flag","Path":"/b","value":2},{"op":5},{"op":"remove"}]'),
+    });
+
+    expect(warnings()).toEqual([warning('"flag" on "/b"'), warning('5'), warning('"remove"')]);
+  });
+
+  it.each([
+    ['a replacement', '[{"op":"replace","path":"/amount","value":10}]'],
+    ['a list without operations', '[{"path":"/amount"},7]'],
+    ['a record with an op of its own', '{"op":"add"}'],
+  ])('does not warn for %s', async (_, body) => {
+    await openChange({ text: patching(body) });
+
+    expect(within(step(1)).getByText('Body:')).toBeInTheDocument();
+    expect(warnings()).toEqual([]);
+  });
+
+  it('names an operation which is no text', async () => {
+    await openChange({ text: patching('[{"op":["add"]}]') });
+
+    expect(warnings()).toEqual([warning('not a text')]);
+  });
+});
 
 describe('ScriptRequestPage of a request it does not know', () => {
   it.each([

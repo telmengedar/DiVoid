@@ -1,6 +1,6 @@
 import { FieldName, JsonValue } from './JsonValue';
 import { PlainText } from './PlainText';
-import type { ScriptStep, ScriptStepCondition } from './requestContent';
+import { otherOperationsOf, type ScriptStep, type ScriptStepCondition } from './requestContent';
 
 function writtenName(name: string): string {
   return JSON.stringify(name).slice(1, -1);
@@ -55,6 +55,11 @@ function CallContent({ step }: { step: Extract<ScriptStep, { form: 'call' }> }) 
       {old.length === 0 && <p className="font-semibold text-amber-800 dark:text-amber-300">Old value is not checked</p>}
       {old.map((condition, index) => <Condition key={index} label="Old value" condition={condition} />)}
       {others.map((condition, index) => <Condition key={index} label="Other condition" condition={condition} />)}
+      {step.body && otherOperationsOf(step.body).map(({ operation, path }, index) => (
+        <p key={index} className="rounded border border-amber-600 p-2 font-semibold break-all text-amber-800 dark:text-amber-300">
+          <PlainText text={`Operation ${operation}${path ? ` on ${path}` : ''}, not a replacement: the value in the body is not the new value.`} />
+        </p>
+      ))}
       {step.body ? (
         <div>
           <span className="font-semibold">Body:</span> <JsonValue node={step.body} />

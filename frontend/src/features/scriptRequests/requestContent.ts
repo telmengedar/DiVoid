@@ -59,6 +59,34 @@ export type RequestContent =
   | { kind: 'calls'; description?: string | null; address: string; steps: ScriptStep[] }
   | { kind: 'unknown' };
 
+/** A JSON Patch entry of a body which does something else than replace, with its parts as written. */
+export interface OtherOperation {
+  operation: string;
+  path?: string;
+}
+
+/** Finds the entries of a JSON Patch body whose value is not simply the new value.
+ * @param body The body of a call.
+ * @returns One per entry whose `op` is not `replace`; names and `replace` are matched whatever their case.
+ */
+export function otherOperationsOf(body: JsonNode): OtherOperation[] {
+  if (body.kind !== 'array') return [];
+
+  return body.entries.flatMap((entry) => {
+    const operation = memberOf(entry, 'op');
+    if (!operation || operation.kind === 'string' && /^"replace"$/i.test(operation.written)) return [];
+    const path = memberOf(entry, 'path');
+    return [{
+      operation: 'written' in operation ? operation.written : 'not a text',
+      path: path && 'written' in path ? path.written : undefined,
+    }];
+  });
+}
+
+function memberOf(node: JsonNode, name: string): JsonNode | undefined {
+  return node.kind === 'object' ? node.members.find((member) => member.name.toLowerCase() === name)?.value : undefined;
+}
+
 /** Reads what a request runs from its frozen strings; anything not fully understood is `unknown`.
  * @param declarationText The frozen declaration as JSON text.
  * @param text The script, or the steps of a free change as JSON text.
