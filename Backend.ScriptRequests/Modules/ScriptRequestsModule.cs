@@ -48,7 +48,8 @@ public sealed class ScriptRequestsModule(IScriptRunner runner, GitHubAddresses a
             new HttpService(provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(ScriptCallRunner.ClientName)) {
                 Timeout = Timeout.InfiniteTimeSpan
             }, provider.GetRequiredService<CallLimits>(), provider.GetRequiredService<ILogger<ScriptCallRunner>>()));
-        services.AddSingleton<ScriptAccessList>();
+        services.AddSingleton(provider => new ScriptAccessList(options, configuration.GetSection("Scripts:Access"),
+            provider.GetRequiredService<ScriptCatalog>(), provider.GetRequiredService<ILogger<ScriptAccessList>>()));
         services.AddSingleton<ScriptRunHost>();
         services.AddSingleton<IScriptRunHost>(provider => provider.GetRequiredService<ScriptRunHost>());
         services.AddHostedService(provider => provider.GetRequiredService<ScriptRunHost>());

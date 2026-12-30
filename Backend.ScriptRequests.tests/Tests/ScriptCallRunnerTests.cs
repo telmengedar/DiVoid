@@ -1,7 +1,7 @@
 using Backend.Models.ScriptRequests;
 using Backend.Services.ScriptRequests;
 using Backend.tests.Fixtures;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Pooshit.Http;
 using static Backend.tests.Fixtures.ApiAccesses;
 
@@ -11,11 +11,11 @@ namespace Backend.tests.Tests;
 [TestFixture, Parallelizable]
 public sealed class ScriptCallRunnerTests {
     static Task<ScriptOutcome> RunAsync(ApiStandIn api, ScriptStepParameters[] steps, CallLimits? limits = null,
-        Func<string, Task<bool>>? save = null, CancellationToken ct = default, ScriptAccess? access = null) {
+        Func<string, Task<bool>>? save = null, CancellationToken ct = default, ScriptAccess? access = null, LogCapture? logs = null) {
         access ??= For(api);
         ScriptCallRunner runner = new(new HttpService(new CancellableCallHandler { InnerHandler = api.Handler() }) {
             Timeout = Timeout.InfiniteTimeSpan
-        }, limits ?? new CallLimits(), NullLogger<ScriptCallRunner>.Instance);
+        }, limits ?? new CallLimits(), new Logger<ScriptCallRunner>(new LoggerFactory([logs ?? new LogCapture()])));
         return runner.RunAsync(1, new(access, ScriptStepCheck.Freeze(steps, access)), save ?? (_ => Task.FromResult(true)), ct);
     }
 
@@ -323,6 +323,140 @@ public sealed class ScriptCallRunnerTests {
         Assert.That(whole.Accepted, Is.True);
         Assert.That(cut.Output, Does.Contain("nothing sent"));
         Assert.That(api.Writes, Has.Length.EqualTo(1));
+    }
+
+    [TestCase("{\"a\":[]}", "missing", null), Parallelizable, Category("Unit")]
+    [TestCase("{\"a\":[{\"c\":1}]}", "missing", null)]
+    [TestCase("{\"a\":[{\"b\":1}]}", "value", "1")]
+    [TestCase("{\"a\":[{\"b\":null}]}", "empty", null)]
+    [TestCase("{\"a\":[{\"b\":[]}]}", "count", "0")]
+    [TestCase("{\"a\":1}", "missing", null)]
+    [TestCase("{\"a\":\"b\"}", "missing", null)]
+    public async Task RunAsync_ConditionThroughAListOrAValue_NeverFits(string record, string expect, string? value) {
+        using ApiStandIn api = new();
+        api.Records["/v1/items/1"] = record;
+
+        ScriptOutcome outcome = await RunAsync(api, [Call("POST", "/v1/items", null, When("/v1/items/1", expect, value, "a", "b"))]);
+
+        Assert.That(api.Requests.Any(request => request.Method == "GET"), Is.True);
+        Assert.That(api.Writes, Is.Empty);
+        Assert.That(outcome.Output, Does.Contain("nothing sent"));
+    }
+
+    static readonly string[] Unreadable = [
+        "{\"a\":\"\\ud800\"}", "{\"a\":1,\"x\":[\"\\udc00\"]}", "{\"a\":1,\"\\ud800\":2}", "{\"a\":1,\"x\":{\"y\":1,\"y\":2}}"
+    ];
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_UnreadableTextBeforeTheRun_SendsNothing([ValueSource(nameof(Unreadable))] string record) {
+        using ApiStandIn api = new();
+        api.Records["/v1/specs/11"] = record;
+
+        ScriptOutcome call = await RunAsync(api, [Call("POST", "/v1/items", null, When("/v1/specs/11", "value", "1", "a"))]);
+        ScriptOutcome change = await RunAsync(api, [Change("/v1/specs/11", "1", "2", "a")]);
+
+        Assert.That(api.Writes, Is.Empty);
+        Assert.That(call.Output, Does.Contain("nothing sent"));
+        Assert.That(change.Output, Does.Contain("nothing sent"));
+        Assert.That(call.Interrupted || change.Interrupted, Is.False);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_UnreadableTextDuringTheRun_KeepsTheProgress([ValueSource(nameof(Unreadable))] string record) {
+        using ApiStandIn api = new();
+        api.Records["/v1/specs/11"] = "{\"a\":1}";
+        api.Behaviour = request => {
+            if (request.Target == "/v1/items/1")
+                api.Records["/v1/specs/11"] = record;
+            return null;
+        };
+
+        ScriptOutcome outcome = await RunAsync(api, [
+            Call("POST", "/v1/items/1"), Call("POST", "/v1/items/2", null, When("/v1/specs/11", "value", "1", "a"))
+        ]);
+
+        Assert.That(outcome.Output, Is.EqualTo("step 1: accepted with 200\nstep 2: the condition does not fit or could not be read"));
+        Assert.That(api.Writes, Has.Length.EqualTo(1));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_UnreadableTextAfterTheChange_IsNotConfirmed([ValueSource(nameof(Unreadable))] string record) {
+        using ApiStandIn api = new();
+        api.Records["/v1/specs/11"] = "{\"a\":1}";
+        api.Behaviour = request => {
+            if (request.Method != "PUT")
+                return null;
+            api.Records["/v1/specs/11"] = record;
+            return new();
+        };
+
+        ScriptOutcome outcome = await RunAsync(api, [Change("/v1/specs/11", "1", "2", "a")]);
+
+        Assert.That(outcome.Output, Is.EqualTo("step 1: accepted with 200, but not confirmed"));
+        Assert.That(outcome.Interrupted, Is.True);
+    }
+
+    static string Logged(LogCapture logs) => string.Join('\n', logs.Messages);
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_FailedLogin_LogsItsCause() {
+        LogCapture refused = new();
+        LogCapture untrusted = new();
+        using ApiStandIn api = new();
+        using ApiStandIn other = new();
+        ScriptAccess unreachable = For(api);
+        unreachable.TokenAddress = "https://localhost:1/token";
+        ScriptAccess untrustworthy = For(api);
+        untrustworthy.TokenAddress = other.TokenAddress;
+
+        await RunAsync(api, [Call("POST", "/v1/items")], access: unreachable, logs: refused);
+        await RunAsync(api, [Call("POST", "/v1/items")], access: untrustworthy, logs: untrusted);
+
+        Assert.That(Logged(refused), Does.Contain("login.failed").And.Contain("Connection refused"));
+        Assert.That(Logged(untrusted), Does.Contain("login.failed").And.Contain("AuthenticationException"));
+        Assert.That(Logged(refused) + Logged(untrusted), Does.Not.Contain("password-value").And.Not.Contain("client-secret-value"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_FailedReadAndCall_LogTheirCause() {
+        LogCapture read = new();
+        LogCapture call = new();
+        using ApiStandIn api = new();
+        api.Behaviour = request => request.Method == "GET" || request.Target == "/v1/items" ? new(Drop: true) : null;
+
+        await RunAsync(api, [Call("POST", "/v1/items", null, When("/v1/items/1", "empty", null, "a"))], logs: read);
+        await RunAsync(api, [Call("POST", "/v1/items")], logs: call);
+
+        Assert.That(read.Entries.Single(entry => entry.Exception != null).Exception, Is.InstanceOf<HttpRequestException>());
+        Assert.That(call.Entries.Single(entry => entry.Exception != null).Exception, Is.InstanceOf<HttpRequestException>());
+        Assert.That(Logged(read) + Logged(call), Does.Not.Contain(ApiStandIn.AccessToken));
+    }
+
+    [TestCase(404, "{}"), Parallelizable, Category("Unit")]
+    [TestCase(200, "{\"a\":\"0123456789012345678901234567890123456789012345678901234567890123456789\"}")]
+    public async Task RunAsync_ReadRefused_LogsItsStatus(int status, string body) {
+        LogCapture logs = new();
+        using ApiStandIn api = new();
+        api.Behaviour = request => request.Method == "GET" ? new(status, body) : null;
+
+        await RunAsync(api, [Call("POST", "/v1/items", null, When("/v1/items/1", "empty", null, "a"))],
+            new CallLimits { AnswerBytes = 64 }, logs: logs);
+
+        Assert.That(Logged(logs), Does.Contain($"read.refused id=1 status={status}"));
+    }
+
+    [TestCase("{\"secret-content\":1,\"secret-content\":2}"), Parallelizable, Category("Unit")]
+    [TestCase("{\"access_token\":\"secret-content")]
+    [TestCase("secret-content")]
+    public async Task RunAsync_UnreadableAnswer_LogsItsKindWithoutItsContent(string answer) {
+        LogCapture logs = new();
+        using ApiStandIn api = new();
+        api.Behaviour = request => request.Target == "/token" ? new(Body: answer) : null;
+
+        await RunAsync(api, [Call("POST", "/v1/items")], logs: logs);
+
+        Assert.That(Logged(logs), Does.Contain("login.failed").And.Contain("Exception").And.Contain(" at "));
+        Assert.That(Logged(logs), Does.Not.Contain("secret-content"));
     }
 
     [Test, Parallelizable, Category("Unit")]

@@ -19,7 +19,10 @@ public static class ApiAccesses {
             Line("POST", "/v1/items/*"), Line("POST", "/v1/items"), Line("PUT", "/v1/items/*"), Line("DELETE", "/v1/items/*"),
             new() { Method = "PUT", Path = "/v1/specs/*", ChangeField = true, KeepsWorking = true },
             new() { Method = "POST", Path = "/v1/tickets", ValueField = "topic", Values = ["pool.evaluate", "feed.import"] },
-            new() { Method = "PATCH", Path = "/v1/accounts/*", PatchPaths = ["/monthlybudget", "/autorefill"], Note = RefillNote },
+            new() {
+                Method = "PATCH", Path = "/v1/accounts/*", PatchPaths = ["/monthlybudget", "/autorefill"],
+                RequireOldValue = true, Note = RefillNote
+            },
             new() {
                 Method = "POST", Path = "/v1/accounts/transactions", Require = ["bookingKey"],
                 NegativeField = "amount", NegativeRequiresTrue = "exact", Note = "Books money"
@@ -45,6 +48,7 @@ public static class ApiAccesses {
             settings[path + "Method"] = line.Method;
             settings[path + "Path"] = line.Path;
             settings[path + "ChangeField"] = line.ChangeField.ToString();
+            settings[path + "RequireOldValue"] = line.RequireOldValue.ToString();
             settings[path + "KeepsWorking"] = line.KeepsWorking.ToString();
             settings[path + "Note"] = line.Note;
             settings[path + "ValueField"] = line.ValueField;

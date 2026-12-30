@@ -47,7 +47,7 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
                     body == null ? new ByteArrayContent([]) : new StringContent(body, Encoding.UTF8, "application/json"), call.Token);
                 status = (int)response.StatusCode;
             } catch (Exception exception) {
-                logger.LogError("event=script-request.call.unanswered id={Id} step={Step} error={Error}", id, number, exception.GetType().Name);
+                LogFailure(LogLevel.Error, "call.unanswered", id, exception, number);
                 return Unknown([.. lines, $"step {number}: no answer, it may have been done", .. NotSent(number + 1, run)]);
             }
 
@@ -85,41 +85,41 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
     static Uri Address(ScriptAccess access, string path) => new(new Uri(access.Address), path);
 
     static bool HoldsOld(ScriptStep step, JsonNode record, out JsonObject holder) {
-        holder = null;
-        try {
-            holder = ScriptFields.Find(record, step.Field).Holder;
-            return holder != null && Holds(record, step.Field, step.Old == null ? "missing" : "value", step.Old);
-        } catch (ArgumentException) {
-            return false;
-        }
+        holder = ScriptFields.Find(record, step.Field).Holder;
+        return holder != null && Holds(record, step.Field, step.Old == null ? "missing" : "value", step.Old);
     }
 
     static bool Holds(JsonNode answer, string[] field, string expect, string value) {
-        try {
-            (bool decided, bool there, JsonNode found, _) = ScriptFields.Find(answer, field);
-            return decided && expect switch {
-                "missing" => !there,
-                "empty" => there && found == null,
-                "value" => there && JsonNode.DeepEquals(found, JsonNode.Parse(value)),
-                "count" => there && found is JsonArray list && list.Count == int.Parse(value),
-                _ => false
-            };
-        } catch (ArgumentException) {
-            return false;
-        }
+        (bool decided, bool there, JsonNode found, _) = ScriptFields.Find(answer, field);
+        return decided && expect switch {
+            "missing" => !there,
+            "empty" => there && found == null,
+            "value" => there && JsonNode.DeepEquals(found, JsonNode.Parse(value)),
+            "count" => there && found is JsonArray list && list.Count == int.Parse(value),
+            _ => false
+        };
     }
 
     static bool AsExpected(ScriptStep step, JsonNode sent, JsonNode after) {
-        try {
-            (_, bool there, JsonNode value, JsonObject holder) = ScriptFields.Find(after, step.Field);
-            if (!there || !JsonNode.DeepEquals(value, JsonNode.Parse(step.New)))
-                return false;
-
-            holder[step.Field[^1]] = JsonNode.Parse(step.New);
-            return ScriptJson.Written(after) == ScriptJson.Written(sent);
-        } catch (ArgumentException) {
+        (_, bool there, JsonNode value, JsonObject holder) = ScriptFields.Find(after, step.Field);
+        if (!there || !JsonNode.DeepEquals(value, JsonNode.Parse(step.New)))
             return false;
-        }
+
+        holder[step.Field[^1]] = JsonNode.Parse(step.New);
+        return ScriptJson.Written(after) == ScriptJson.Written(sent);
+    }
+
+    static bool QuotesAnswer(Exception exception) => exception switch {
+        JsonException or ArgumentException or InvalidOperationException or FormatException => true,
+        HttpRequestException { HttpRequestError: HttpRequestError.InvalidResponse } => true,
+        HttpIOException { HttpRequestError: HttpRequestError.InvalidResponse } => true,
+        _ => exception.InnerException != null && QuotesAnswer(exception.InnerException)
+    };
+
+    void LogFailure(LogLevel level, string what, long id, Exception exception, int? step = null) {
+        bool quotes = QuotesAnswer(exception);
+        logger.Log(level, quotes ? null : exception, "event=script-request.{What} id={Id} step={Step} error={Error} trace={Trace}", what, id,
+            step, exception.GetType().Name, quotes ? exception.StackTrace : null);
     }
 
     async Task<bool> SaveAsync(long id, Func<string, Task<bool>> save, IEnumerable<string> lines) {
@@ -180,7 +180,7 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
 
             logger.LogError("event=script-request.login.refused id={Id} status={Status}", id, (int)response.StatusCode);
         } catch (Exception exception) {
-            logger.LogError("event=script-request.login.failed id={Id} error={Error}", id, exception.GetType().Name);
+            LogFailure(LogLevel.Error, "login.failed", id, exception);
         }
 
         return null;
@@ -190,9 +190,12 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
         try {
             using CancellationTokenSource call = Budget(ct);
             using HttpResponseMessage response = await SendAsync(HttpMethod.Get, Address(access, path), token, null, call.Token);
-            return await AnswerAsync(response, call.Token);
+            (bool read, JsonNode answer) = await AnswerAsync(response, call.Token);
+            if (!read)
+                logger.LogWarning("event=script-request.read.refused id={Id} status={Status}", id, (int)response.StatusCode);
+            return (read, answer);
         } catch (Exception exception) {
-            logger.LogWarning("event=script-request.read.failed id={Id} error={Error}", id, exception.GetType().Name);
+            LogFailure(LogLevel.Warning, "read.failed", id, exception);
             return default;
         }
     }
@@ -212,7 +215,7 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
         }
 
         answer.Position = 0;
-        return (true, JsonNode.Parse(answer));
+        return (true, ScriptJson.ReadAnswer(answer));
     }
 
     CancellationTokenSource Budget(CancellationToken ct) {
