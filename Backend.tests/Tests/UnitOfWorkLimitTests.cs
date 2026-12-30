@@ -24,6 +24,14 @@ public class UnitOfWorkLimitTests {
         return (new UnitOfWorkRunner(entities, new ChangeHub(), []), client);
     }
 
+    static UnitOfWorkRunner CreateRunnerCommitting(Action commit) {
+        Mock<DbTransaction> transaction = new();
+        transaction.Setup(t => t.Commit()).Callback(commit);
+        Mock<DbConnection> connection = new();
+        connection.Protected().Setup<DbTransaction>("BeginDbTransaction", ItExpr.IsAny<IsolationLevel>()).Returns(transaction.Object);
+        return new(new EntityManager(ClientFactory.Create(connection.Object, new SQLiteInfo())), new ChangeHub(), []);
+    }
+
     [Test, Parallelizable]
     [Description("A unit which has to wait gets a pending task back and has not started")]
     public async Task RunAsync_AllSlotsTaken_ReturnsPendingTask() {
@@ -146,16 +154,26 @@ public class UnitOfWorkLimitTests {
     [Description("A caller which leaves during the commit gets the result of its committed work")]
     public async Task RunAsync_CallerGoneDuringCommit_ReturnsResult() {
         using CancellationTokenSource caller = new();
-        Mock<DbTransaction> transaction = new();
-        transaction.Setup(t => t.Commit()).Callback(caller.Cancel);
-        Mock<DbConnection> connection = new();
-        connection.Protected().Setup<DbTransaction>("BeginDbTransaction", ItExpr.IsAny<IsolationLevel>()).Returns(transaction.Object);
-        EntityManager entities = new(ClientFactory.Create(connection.Object, new SQLiteInfo()));
-        UnitOfWorkRunner runner = new(entities, new ChangeHub(), []);
+        UnitOfWorkRunner runner = CreateRunnerCommitting(caller.Cancel);
 
         bool result = await runner.RunAsync(_ => Task.FromResult(true), false, caller.Token).WaitAsync(Patience);
 
         Assert.That(caller.IsCancellationRequested, Is.True);
         Assert.That(result, Is.True);
+    }
+
+    [Test, Parallelizable]
+    [Description("A commit which fails after the caller left is reported as that failure")]
+    public void RunAsync_CommitFailsAfterCallerGone_KeepsTheFailure() {
+        using CancellationTokenSource caller = new();
+        UnitOfWorkRunner runner = CreateRunnerCommitting(() => {
+            caller.Cancel();
+            throw new IOException("commit outcome unknown");
+        });
+
+        Task<bool> committing = runner.RunAsync(_ => Task.FromResult(true), false, caller.Token);
+
+        Assert.ThrowsAsync<IOException>(() => committing.WaitAsync(Patience));
+        Assert.That(caller.IsCancellationRequested, Is.True);
     }
 }

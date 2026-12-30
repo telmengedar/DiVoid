@@ -28,19 +28,6 @@ namespace Backend.tests.Tests;
 public class WriteLimitHttpTests {
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
-    sealed class LeavingCaller(IHttpContextAccessor requests, CancellationTokenSource caller) : INodeChangeObserver {
-        public async Task ObserveAsync(UnitOfWork work, NodeChange change) {
-            HttpContext? request = requests.HttpContext;
-            if (request == null)
-                return;
-
-            TaskCompletionSource gone = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            using CancellationTokenRegistration aborted = request.RequestAborted.Register(gone.SetResult);
-            caller.Cancel();
-            await gone.Task.WaitAsync(Patience);
-        }
-    }
-
     static string Url(params string[] path) => Rest.Path(new[] { TestSetup.BaseUrl, "api" }.Concat(path).ToArray());
 
     static HttpRequestMessage Request(LimitedEnvironment environment, HttpMethod method, string url, string? json = null) {
@@ -140,7 +127,7 @@ public class WriteLimitHttpTests {
         using NodeChangeFeedFixture graph = await NodeChangeFeedFixture.CreateAsync(configureServices: services => {
             services.AddSingleton<ILoggerProvider>(logs);
             services.AddHttpContextAccessor();
-            services.AddSingleton<INodeChangeObserver>(provider => new LeavingCaller(provider.GetRequiredService<IHttpContextAccessor>(), caller));
+            services.AddSingleton<INodeChangeObserver>(provider => new LeavingCaller(provider.GetRequiredService<IHttpContextAccessor>(), caller, Patience));
             services.Configure<MvcOptions>(options => options.Filters.Add(action));
         });
         long before = await graph.Database.Load<Node>(DB.Count()).ExecuteScalarAsync<long>();
