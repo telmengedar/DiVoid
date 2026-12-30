@@ -15,6 +15,7 @@
  */
 
 import { type ReactNode, useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AppSession';
 
 import { ApiKeyLogin } from './ApiKeyLogin';
@@ -37,12 +38,13 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
 
 function OidcProtectedRoute({ auth, children }: ProtectedRouteProps & { auth: Exclude<AppSession, { mode: 'api-key' }> }) {
   const hasRedirectedRef = useRef(false);
+  const { pathname, search } = useLocation();
   useEffect(() => {
     if (!auth.isLoading && !auth.isAuthenticated && !hasRedirectedRef.current) {
       hasRedirectedRef.current = true;
-      void auth.signinRedirect();
+      void auth.signinRedirect({ state: { returnTo: `${pathname}${search}` } });
     }
-  }, [auth]);
+  }, [auth, pathname, search]);
   const renewing = auth.isAuthenticated && auth.activeNavigator === 'signinSilent';
   if (auth.isLoading && !renewing) {
     return <div className="flex h-screen items-center justify-center"><div className="text-muted-foreground text-sm">Loading…</div></div>;
