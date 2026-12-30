@@ -124,6 +124,7 @@ public sealed class PromoteScriptTests {
         Assert.That(hotfix, Is.Not.Empty, row.Output);
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
         Assert.That(row.Output, Does.Contain("[rejected]"));
+        Assert.That(row.Output, Does.EndWith("refused before it was sent, master was not moved\n").And.Not.Contain("\nDone\n"));
         Assert.That(repository.Head("master"), Is.EqualTo(hotfix));
     }
 
@@ -198,7 +199,7 @@ public sealed class PromoteScriptTests {
     }
 
     [Test, Category("Unit")]
-    public async Task ApproveAsync_TargetElsewhereAfterThePush_DoesNotReportSuccess() {
+    public async Task ApproveAsync_TargetElsewhereAfterThePush_IsUnknown() {
         await using GitHubStandIn github = await GitHubStandIn.StartAsync();
         PromoteRepository repository = PromoteRepository.Create(github.Root);
         github.AfterPush = () => repository.SetRef("refs/heads/master", repository.Last);
@@ -207,8 +208,91 @@ public sealed class PromoteScriptTests {
 
         ScriptRequest row = await RunAsync(fixture, repository.Next);
 
-        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
         Assert.That(row.Output, Does.Contain("after the push master is at").And.Not.Contain("Done:"));
+    }
+
+    [TestCase(1), Category("Unit")]
+    [TestCase(int.MaxValue)]
+    public async Task ApproveAsync_AnswerToThePushLost_IsUnknown(int lost) {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        PromoteRepository repository = PromoteRepository.Create(github.Root);
+        github.LostPushAnswers = lost;
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        fixture.UseShippedPromote();
+
+        ScriptRequest row = await RunAsync(fixture, repository.Next);
+
+        Assert.That(github.Pushes, Is.EqualTo(2), row.Output);
+        Assert.That(repository.Head("master"), Is.EqualTo(repository.Next), row.Output);
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
+        Assert.That(row.Output, Does.EndWith("the push to master was not confirmed\n").And.Not.Contain("\nDone\n"));
+        Assert.That((await fixture.MessagesAsync()).Single().Body,
+            Does.Contain("State: unknown").And.Contain("Look at the target before asking again."));
+    }
+
+    [Test, Category("Unit")]
+    public async Task ApproveAsync_LookAtTheServerFailingAfterThePush_IsUnknown() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        PromoteRepository repository = PromoteRepository.Create(github.Root);
+        github.AfterPush = github.Live.Clear;
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        fixture.UseShippedPromote();
+
+        ScriptRequest row = await RunAsync(fixture, repository.Next);
+
+        Assert.That(repository.Head("master"), Is.EqualTo(repository.Next), row.Output);
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
+        Assert.That(row.Output, Does.Not.Contain("Done:"));
+    }
+
+    [Test, Category("Unit")]
+    public async Task ApproveAsync_TimeLimitAfterThePush_IsUnknown() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        PromoteRepository repository = PromoteRepository.Create(github.Root);
+        github.AfterPush = () => Thread.Sleep(TimeSpan.FromSeconds(15));
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        fixture.UseShippedPromote();
+        string declaration = File.ReadAllText(Path.Combine(fixture.Scripts, "promote.json"));
+        ScriptRequestFixture.WriteScript(fixture.Scripts, "promote", "{\"timeLimitSeconds\":10," + declaration.TrimStart()[1..],
+            File.ReadAllText(Path.Combine(fixture.Scripts, "promote.sh")));
+
+        ScriptRequest row = await RunAsync(fixture, repository.Next);
+
+        Assert.That(repository.Head("master"), Is.EqualTo(repository.Next), row.Output);
+        Assert.That(row.Output, Does.Contain("time limit"));
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
+    }
+
+    [Test, Category("Unit")]
+    public async Task ApproveAsync_PushDeclinedByTheServer_IsUnknown() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        PromoteRepository repository = PromoteRepository.Create(github.Root);
+        repository.DeclinePushes();
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        fixture.UseShippedPromote();
+
+        ScriptRequest row = await RunAsync(fixture, repository.Next);
+
+        Assert.That(row.Output, Does.Contain("[remote rejected]"));
+        Assert.That(row.Output, Does.EndWith("the push to master was not confirmed\n").And.Not.Contain("\nDone\n"));
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
+        Assert.That(repository.Head("master"), Is.EqualTo(repository.Released));
+    }
+
+    [TestCase("HEAD/x"), Category("Unit")]
+    [TestCase("HEAD/x/y")]
+    public async Task ApproveAsync_BranchBelowHead_StillMovesTheTarget(string branch) {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        PromoteRepository repository = PromoteRepository.Create(github.Root);
+        repository.SetRef("refs/heads/" + branch, repository.Foreign);
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        fixture.UseShippedPromote();
+
+        ScriptRequest row = await RunAsync(fixture, repository.Next);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(repository.Head("master"), Is.EqualTo(repository.Next));
     }
 
     [Test, Category("Unit")]

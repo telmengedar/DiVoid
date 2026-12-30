@@ -68,6 +68,14 @@ public sealed class PromoteRepository {
         Git(bare, "symbolic-ref", "HEAD", "refs/heads/" + branch);
     }
 
+    /// <summary>Makes the served repository decline every push.</summary>
+    public void DeclinePushes() {
+        string hook = Path.Combine(bare, "hooks", "pre-receive");
+        File.WriteAllText(hook, "#!/bin/sh\nexit 1\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+    }
+
     /// <summary>Creates an annotated tag.</summary>
     /// <param name="commit">The tagged commit.</param>
     /// <returns>The id of the tag object.</returns>

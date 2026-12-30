@@ -228,6 +228,30 @@ public sealed class ProcessScriptRunnerTests {
         Assert.That(ScriptProcesses(), Is.Empty);
     }
 
+    [TestCase("exit 1", false), Category("Unit")]
+    [TestCase(": > \"$DIVOID_UNCONFIRMED\"; exit 1", true)]
+    [TestCase(": > \"$DIVOID_UNCONFIRMED\"; exit 0", false)]
+    [TestCase(": > \"$DIVOID_UNCONFIRMED\"; rm \"$DIVOID_UNCONFIRMED\"; exit 1", false)]
+    public async Task RunAsync_ScriptEndingByItself_IsInterruptedWhenItFailsWithItsMarker(string text, bool interrupted) {
+        ScriptOutcome outcome = await RunAsync(text);
+
+        Assert.That(outcome.ExitCode, Is.Not.Null, outcome.Output);
+        Assert.That(outcome.Interrupted, Is.EqualTo(interrupted), outcome.Output);
+    }
+
+    [TestCase("sleep 300", "time limit", false), Category("Unit")]
+    [TestCase(": > \"$DIVOID_UNCONFIRMED\"; sleep 300", "time limit", true)]
+    [TestCase(": > \"$DIVOID_UNCONFIRMED\"; for i in 1 2 3 4 5 6; do bash -c 'x=$(head -c 15000000 /dev/zero | tr \"\\0\" a); sleep 30' & done; wait",
+        "memory limit", true)]
+    [TestCase(": > \"$DIVOID_UNCONFIRMED\"; for i in 1 2; do head -c 16000000 /dev/zero > big$i; done; sleep 30", "disk limit", true)]
+    public async Task RunAsync_EndedByALimit_IsInterruptedWithItsMarkerAlone(string text, string limit, bool interrupted) {
+        ScriptOutcome outcome = await RunAsync(text,
+            new ScriptLimits { MemoryBytes = 48 * Megabyte, DiskBytes = limit == "disk limit" ? 24 * Megabyte : 256 * Megabyte }, 5);
+
+        Assert.That(outcome.Output, Does.Contain(limit));
+        Assert.That(outcome.Interrupted, Is.EqualTo(interrupted), outcome.Output);
+    }
+
     [Test, Category("Unit")]
     public async Task RunAsync_Cancelled_EndsTheScriptAsInterrupted() {
         using CancellationTokenSource stop = new(TimeSpan.FromSeconds(1));
