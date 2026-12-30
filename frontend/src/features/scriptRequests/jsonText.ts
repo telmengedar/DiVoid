@@ -44,6 +44,26 @@ export function readJsonText(text: string): JsonNode {
   return value();
 }
 
+/** Writes a value back on one line, every string, number and name as it was read.
+ * @param node The value.
+ */
+export function writtenOf(node: JsonNode): string {
+  if (node.kind === 'object') {
+    return `{${node.members.map(({ name, value }) => `"${name}":${writtenOf(value)}`).join(',')}}`;
+  }
+  if (node.kind === 'array') return `[${node.entries.map(writtenOf).join(',')}]`;
+  return node.written;
+}
+
+/** Tells whether any string in a value holds a JSON object or list as its text.
+ * @param node The value.
+ */
+export function holdsJsonAnywhere(node: JsonNode): boolean {
+  if (node.kind === 'object') return node.members.some(({ value }) => holdsJsonAnywhere(value));
+  if (node.kind === 'array') return node.entries.some(holdsJsonAnywhere);
+  return node.kind === 'string' && holdsJson(node.written);
+}
+
 /** Tells whether a written JSON string holds a JSON object or list as its text.
  * @param written The string with its quotes and escapes.
  */

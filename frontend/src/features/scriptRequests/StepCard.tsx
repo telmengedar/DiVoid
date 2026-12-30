@@ -39,7 +39,7 @@ function Condition({ label, condition }: { label: string; condition: ScriptStepC
   return (
     <div>
       <span className="font-semibold">{label}:</span> <Expectation condition={condition} />
-      <span className="block text-xs text-muted-foreground break-all">
+      <span className="block text-xs text-muted-foreground break-words">
         read from <PlainText text={condition.path} />
       </span>
     </div>
@@ -54,10 +54,15 @@ function CallContent({ step }: { step: Extract<ScriptStep, { form: 'call' }> }) 
     <>
       {old.length === 0 && <p className="font-semibold text-amber-800 dark:text-amber-300">Old value is not checked</p>}
       {old.map((condition, index) => <Condition key={index} label="Old value" condition={condition} />)}
+      {old.length > 0 && (
+        <p className="text-amber-800 dark:text-amber-300">
+          Only the old values named here are checked. Anything else this call writes is not checked.
+        </p>
+      )}
       {others.map((condition, index) => <Condition key={index} label="Other condition" condition={condition} />)}
-      {step.body && otherOperationsOf(step.body).map(({ operation, path }, index) => (
-        <p key={index} className="rounded border border-amber-600 p-2 font-semibold break-all text-amber-800 dark:text-amber-300">
-          <PlainText text={`Operation ${operation}${path ? ` on ${path}` : ''}, not a replacement: the value in the body is not the new value.`} />
+      {step.body && otherOperationsOf(step.method, step.body).map(({ operation, path }, index) => (
+        <p key={index} className="rounded border border-amber-600 p-2 font-semibold break-words whitespace-break-spaces text-amber-800 dark:border-amber-400 dark:text-amber-300">
+          <PlainText text={`${operation ? `Operation ${operation}` : 'No operation'}${path ? ` on ${path}` : ''}, not a replacement: the value in the body is not the new value.`} />
         </p>
       ))}
       {step.body ? (
@@ -100,11 +105,11 @@ export function StepCard({ step, number }: { step: ScriptStep; number: number })
     <li>
       <section aria-label={`Step ${number}`} className="space-y-2 rounded-md border border-border p-3 text-sm">
         <div>
-          <h2 className="font-semibold break-all">
+          <h2 className="font-semibold break-words">
             {number}. <PlainText text={step.title ?? request} />
           </h2>
           {step.title && (
-            <p className="text-xs text-muted-foreground break-all">
+            <p className="text-xs text-muted-foreground break-words">
               <PlainText text={request} />
             </p>
           )}

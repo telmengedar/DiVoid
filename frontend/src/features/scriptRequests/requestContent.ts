@@ -61,23 +61,25 @@ export type RequestContent =
 
 /** A JSON Patch entry of a body which does something else than replace, with its parts as written. */
 export interface OtherOperation {
-  operation: string;
+  operation?: string;
   path?: string;
 }
 
 /** Finds the entries of a JSON Patch body whose value is not simply the new value.
- * @param body The body of a call.
- * @returns One per entry whose `op` is not `replace`; names and `replace` are matched whatever their case.
+ * @param method The method of the call.
+ * @param body The body of the call; a list is a patch when the method is `PATCH` or an entry names an `op`.
+ * @returns One per entry whose `op` is absent or not `replace`; names and `replace` are matched whatever their case.
  */
-export function otherOperationsOf(body: JsonNode): OtherOperation[] {
+export function otherOperationsOf(method: string, body: JsonNode): OtherOperation[] {
   if (body.kind !== 'array') return [];
+  if (method !== 'PATCH' && !body.entries.some((entry) => memberOf(entry, 'op'))) return [];
 
   return body.entries.flatMap((entry) => {
     const operation = memberOf(entry, 'op');
-    if (!operation || operation.kind === 'string' && /^"replace"$/i.test(operation.written)) return [];
+    if (operation?.kind === 'string' && /^"replace"$/i.test(operation.written)) return [];
     const path = memberOf(entry, 'path');
     return [{
-      operation: 'written' in operation ? operation.written : 'not a text',
+      operation: operation && ('written' in operation ? operation.written : 'not a text'),
       path: path && 'written' in path ? path.written : undefined,
     }];
   });

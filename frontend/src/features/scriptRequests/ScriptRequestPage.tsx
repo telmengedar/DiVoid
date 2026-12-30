@@ -124,8 +124,13 @@ function RequestView({ id }: { id: number }) {
       )}
 
       {!isScript && (
-        <section aria-label="The agent's words" className="rounded-md border-2 border-dashed border-border p-3">
-          <h2 className="mb-2 text-sm font-semibold">The agent&apos;s words, not checked by DiVoid</h2>
+        <section
+          aria-label="The agent's words"
+          className="rounded-md border-2 border-dashed border-amber-600 bg-amber-50 p-3 [&_dd]:whitespace-break-spaces dark:border-amber-400 dark:bg-amber-950"
+        >
+          <h2 className="sticky top-0 -mx-3 mb-2 bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950 dark:bg-amber-900 dark:text-amber-100">
+            The agent&apos;s words, not checked by DiVoid
+          </h2>
           <dl className="space-y-3">{asker}</dl>
         </section>
       )}

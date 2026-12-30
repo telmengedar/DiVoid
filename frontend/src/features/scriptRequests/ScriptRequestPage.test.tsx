@@ -517,8 +517,8 @@ describe('ScriptRequestPage of a free change', () => {
   it('shows the old value where the server says a condition states it', async () => {
     await openChange();
 
-    expect(rows(1)).toContain('Old value: companyId is there and empty (null)read from /v1/feedsources/148');
-    expect(rows(2)).toContain('Old value: monthlybudget is 100.0read from /v1/wallets/7');
+    expect(rows(1)).toContain('Old value: "companyId" is there and empty (null)read from /v1/feedsources/148');
+    expect(rows(2)).toContain('Old value: "monthlybudget" is 100.0read from /v1/wallets/7');
     expect(within(step(1)).queryByText('Old value is not checked')).not.toBeInTheDocument();
   });
 
@@ -534,8 +534,8 @@ describe('ScriptRequestPage of a free change', () => {
     await openChange();
 
     expect(rows(1)).toEqual(expect.arrayContaining([
-      'Other condition: name is "Fraö\\nx"read from /v1/feedsources/149',
-      'Other condition: gone is missingread from /v1/feedsources/149',
+      'Other condition: "name" is "Fraö\\nx"read from /v1/feedsources/149',
+      'Other condition: "gone" is missingread from /v1/feedsources/149',
       'Other condition: the answer has 0 entriesread from /v1/feedsources/149',
     ]));
   });
@@ -545,17 +545,17 @@ describe('ScriptRequestPage of a free change', () => {
     steps[0].Conditions[3].Field = ['feeds', 'a\nb'];
     await openChange({ text: JSON.stringify(steps) });
 
-    expect(rows(1)).toContain('Other condition: the list feeds › a\\nb has 0 entriesread from /v1/feedsources/149');
+    expect(rows(1)).toContain('Other condition: the list "feeds" › "a\\nb" has 0 entriesread from /v1/feedsources/149');
   });
 
   it('writes the body with one field per line and every number as it is sent', async () => {
     await openChange();
 
     expect(within(step(2)).getAllByRole('listitem').map((line) => line.textContent)).toEqual([
-      '- op: "replace"path: "/monthlybudget"value: 250.50',
-      'op: "replace"',
-      'path: "/monthlybudget"',
-      'value: 250.50',
+      '- "op": "replace""path": "/monthlybudget""value": 250.50',
+      '"op": "replace"',
+      '"path": "/monthlybudget"',
+      '"value": 250.50',
     ]);
     expect(codes(5)).toEqual(expect.arrayContaining(['1e3', 'null', 'true', '[]', '{}', '"<>&\'+\\"\\\\"']));
     expect(codes(3)).toEqual(expect.arrayContaining(['5.0', '123456789012345678901234567890', '0.10']));
@@ -564,7 +564,7 @@ describe('ScriptRequestPage of a free change', () => {
   it('shows field, old value, new value and that the rest is sent back as read', async () => {
     await openChange();
 
-    expect(rows(3)).toContain('Field: jobStructure › salary');
+    expect(rows(3)).toContain('Field: "jobStructure" › "salary"');
     expect(rows(3)).toContain('Old value: missing (the field is not there)');
     expect(within(step(3)).getByText('The rest of the record is sent back as read.')).toBeInTheDocument();
     expect(rows(4)).toContain('Old value: null');
@@ -634,6 +634,9 @@ const altered = (alter: (steps: Record<string, unknown>[]) => void) => {
   alter(steps);
   return JSON.stringify(steps);
 };
+const patchedCondition = (extra: Record<string, unknown>) => altered((steps) => {
+  steps[0].Conditions = [{ Path: '/a', Field: ['a'], Expect: 'missing', OldValue: false, ...extra }];
+});
 const patching = (body: string) => altered((steps) => {
   steps[0].Body = body;
   steps[0].Conditions = [{ Path: steps[0].Path, Field: ['amount'], Expect: 'value', Value: '100', OldValue: false }];
@@ -653,7 +656,7 @@ describe('ScriptRequestPage of a JSON Patch body', () => {
 
     expect(warnings()).toEqual([warning(`"${operation}" on "/amount"`)]);
     expect(within(step(1)).getByText('Old value is not checked')).toBeInTheDocument();
-    expect(rows(1)).toContain('Other condition: amount is 100read from /v1/feedsources/148');
+    expect(rows(1)).toContain('Other condition: "amount" is 100read from /v1/feedsources/148');
     expect(codes(1)).toContain(`"${operation}"`);
   });
 
@@ -667,13 +670,40 @@ describe('ScriptRequestPage of a JSON Patch body', () => {
 
   it.each([
     ['a replacement', '[{"op":"replace","path":"/amount","value":10}]'],
-    ['a list without operations', '[{"path":"/amount"},7]'],
     ['a record with an op of its own', '{"op":"add"}'],
   ])('does not warn for %s', async (_, body) => {
     await openChange({ text: patching(body) });
 
     expect(within(step(1)).getByText('Body:')).toBeInTheDocument();
     expect(warnings()).toEqual([]);
+  });
+
+  it('warns for an entry of a PATCH list which names no operation', async () => {
+    await openChange({ text: patching('[{"path":"/amount","value":10},7]') });
+
+    expect(warnings()).toEqual([
+      'No operation on "/amount", not a replacement: the value in the body is not the new value.',
+      'No operation, not a replacement: the value in the body is not the new value.',
+    ]);
+  });
+
+  it('takes a list of another method for a patch only when an entry names an operation', async () => {
+    const posted = (body: string) => altered((steps) => {
+      steps[0].Method = 'POST';
+      steps[0].Body = body;
+    });
+    await openChange({ text: posted('[{"path":"/amount"},7]') });
+
+    expect(within(step(1)).getByText('Body:')).toBeInTheDocument();
+    expect(warnings()).toEqual([]);
+
+    cleanup();
+    await openChange({ text: posted('[{"op":"add","path":"/a"},{"path":"/b"}]') });
+
+    expect(warnings()).toEqual([
+      warning('"add" on "/a"'),
+      'No operation on "/b", not a replacement: the value in the body is not the new value.',
+    ]);
   });
 
   it('names an operation which is no text', async () => {
@@ -688,7 +718,12 @@ describe('ScriptRequestPage of a request it does not know', () => {
     ['unknown kind', { declaration: declaredAs({ Kind: 'postgres' }) }],
     ['no target', { declaration: declaredAs({ Target: null }) }],
     ['unknown form', { text: altered((steps) => { steps[0].Form = 'statement'; }) }],
-    ['unknown part of a step', { text: altered((steps) => { steps[0].Headers = 'x'; }) }],
+    ['unknown part of a call', { text: altered((steps) => { steps[0].Headers = 'x'; }) }],
+    ['unknown part of a condition', { text: patchedCondition({ Within: 'x' }) }],
+    ['unknown part of a change', { text: altered((steps) => { steps[2].Headers = 'x'; }) }],
+    ['a change with a part of a call', { text: altered((steps) => { steps[2].Body = '{}'; }) }],
+    ['a call with a part of a change', { text: altered((steps) => { steps[0].New = '1'; }) }],
+    ['a change of no field', { text: altered((steps) => { steps[2].Field = []; }) }],
     ['unknown expectation', { text: altered((steps) => { steps[0].Conditions = [{ Path: '/a', Field: [], Expect: 'above', OldValue: false }]; }) }],
     ['expected value left out', { text: altered((steps) => { steps[0].Conditions = [{ Path: '/a', Field: ['a'], Expect: 'value', OldValue: true }]; }) }],
     ['body which is no JSON', { text: altered((steps) => { steps[0].Body = '{'; }) }],
@@ -708,6 +743,89 @@ describe('ScriptRequestPage of a request it does not know', () => {
     await user.click(no);
     await user.click(screen.getByRole('button', { name: 'Send No' }));
     await waitFor(() => expect(decisions.map(({ verb }) => verb)).toEqual(['refusal']));
+  });
+});
+
+const UNCHECKED_REST = 'Only the old values named here are checked. Anything else this call writes is not checked.';
+
+describe('ScriptRequestPage of a free change, what could be overlooked', () => {
+  it('says that only the named old values are checked', async () => {
+    await openChange({
+      text: altered((steps) => {
+        steps[0].Body = '[{"op":"replace","path":"/companyId","value":1},{"op":"replace","path":"/name","value":"n"}]';
+      }),
+    });
+
+    expect(within(step(1)).getByText(UNCHECKED_REST)).toBeInTheDocument();
+    expect(within(step(5)).getByText('Old value is not checked')).toBeInTheDocument();
+    expect(within(step(5)).queryByText(UNCHECKED_REST)).not.toBeInTheDocument();
+  });
+
+  const nested = (levels: number, inner: string) => '{"a":'.repeat(levels) + inner + '}'.repeat(levels);
+
+  it('writes what lies deeper than twelve indents on one wrapping line, as sent', async () => {
+    const inner = '{"companyId":615,"big":1.50,"l":[true,"x"]}';
+    await openChange({ text: altered((steps) => { steps[0].Body = nested(12, inner); }) });
+
+    expect(within(step(1)).getAllByRole('list')).toHaveLength(12);
+    expect(codes(1)).toContain(inner);
+    expect(within(step(1)).getByText(inner).closest('code')).toHaveClass('wrap-anywhere');
+    expect(within(step(1)).getByText('Nested too deep for one line each; written as sent.')).toBeInTheDocument();
+    expect(within(step(1)).queryByText(/This text is itself JSON/)).not.toBeInTheDocument();
+  });
+
+  it('keeps every level on its own line up to twelve indents', async () => {
+    await openChange({ text: altered((steps) => { steps[0].Body = nested(12, '615'); }) });
+
+    expect(within(step(1)).getAllByRole('list')).toHaveLength(12);
+    expect(within(step(1)).queryByText(/Nested too deep/)).not.toBeInTheDocument();
+  });
+
+  it('still marks JSON in a text which lies too deep', async () => {
+    await openChange({ text: altered((steps) => { steps[0].Body = nested(12, '[["{}"]]'); }) });
+
+    expect(within(step(1)).getByText(/This text is itself JSON/)).toBeInTheDocument();
+  });
+
+  it('heads the agent\'s words with a heading which stays on screen while they are read', async () => {
+    await openChange();
+
+    expect(screen.getByRole('heading', { name: 'The agent\'s words, not checked by DiVoid' })).toHaveClass('sticky', 'top-0');
+    expect(screen.getByRole('region', { name: 'The agent\'s words' })).toHaveClass('bg-amber-50', 'dark:bg-amber-950');
+  });
+
+  it('quotes field names, so that a name can not pose as a value', async () => {
+    await openChange({ text: altered((steps) => { steps[0].Body = '{"amount: 5, x ":1}'; }) });
+
+    expect(within(step(1)).getByRole('listitem').textContent).toBe('"amount: 5, x ": 1');
+  });
+
+  it('keeps every blank of values, names and the reason, and lets them wrap', async () => {
+    const blanks = ' '.repeat(120);
+    await openChange({
+      reason: `a${blanks}b`,
+      text: altered((steps) => { steps[0].Body = `{"n${blanks}":"v${blanks}w"}`; }),
+    });
+    const [name, value] = [`n${blanks}`, `"v${blanks}w"`].map((text) =>
+      within(step(1)).getByText(text, { normalizer: (drawn) => drawn }));
+
+    expect(name.parentElement).toHaveClass('whitespace-break-spaces');
+    expect(value.closest('code')).toHaveClass('whitespace-break-spaces', 'wrap-anywhere');
+    expect(screen.getByRole('region', { name: 'The agent\'s words' })).toHaveClass('[&_dd]:whitespace-break-spaces');
+    expect(screen.getByText(`a${blanks}b`, { normalizer: (drawn) => drawn })).toBeInTheDocument();
+  });
+
+  it('tells an empty record from an empty list', async () => {
+    await openChange({ text: altered((steps) => { steps[0].Body = '{"o":{},"l":[]}'; }) });
+
+    expect(within(step(1)).getAllByRole('listitem').map((line) => line.textContent)).toEqual(['"o": {}', '"l": []']);
+  });
+
+  it('does not mark a text which only looks like a number or null', async () => {
+    await openChange({ text: altered((steps) => { steps[0].Body = '{"a":"7","b":"null","c":"true"}'; }) });
+
+    expect(codes(1)).toEqual(expect.arrayContaining(['"7"', '"null"', '"true"']));
+    expect(within(step(1)).queryByText(/This text is itself JSON/)).not.toBeInTheDocument();
   });
 });
 
