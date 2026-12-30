@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Threading.Tasks;
+using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Backend.tests.Fixtures;
 using NUnit.Framework;
@@ -54,6 +55,15 @@ public class UserMeHomeNodeHttpTests
                        .Values(name, $"{name}@test.com", true, null, DateTime.UtcNow, homeNodeId)
                        .ReturnID()
                        .ExecuteAsync();
+    }
+
+    Task<long> InsertNodeAsync(long ownerId)
+    {
+        return db.Insert<Node>()
+                 .Columns(n => n.TypeId, n => n.OwnerId)
+                 .Values(0L, ownerId)
+                 .ReturnID()
+                 .ExecuteAsync();
     }
 
     HttpClient AuthedClient(string token)
@@ -142,8 +152,8 @@ public class UserMeHomeNodeHttpTests
         string token = fixture.MintToken(userId: userId);
         using HttpClient client = AuthedClient(token);
 
-        // PATCH homeNodeId to 10
-        string patchBody = "[{\"op\":\"replace\",\"path\":\"/homeNodeId\",\"value\":10}]";
+        long nodeId = await InsertNodeAsync(userId);
+        string patchBody = $"[{{\"op\":\"replace\",\"path\":\"/homeNodeId\",\"value\":{nodeId}}}]";
         HttpResponseMessage patchResp = await client.PatchAsync("/api/users/me", JsonPatch(patchBody));
         Assert.That((int)patchResp.StatusCode, Is.EqualTo(200),
             $"PATCH /me with homeNodeId must return 200; body: {await patchResp.Content.ReadAsStringAsync()}");
@@ -151,8 +161,8 @@ public class UserMeHomeNodeHttpTests
         // Confirm the value persisted
         HttpResponseMessage getResp = await client.GetAsync("/api/users/me");
         UserDetails user = await ReadUserDetailsAsync(getResp);
-        Assert.That(user.HomeNodeId, Is.EqualTo(10L),
-            "HomeNodeId must be 10 after the PATCH");
+        Assert.That(user.HomeNodeId, Is.EqualTo(nodeId),
+            "HomeNodeId must be the patched node after the PATCH");
     }
 
     // -----------------------------------------------------------------------
@@ -202,16 +212,16 @@ public class UserMeHomeNodeHttpTests
         string tokenA = fixture.MintToken(userId: userAId);
         using HttpClient clientA = AuthedClient(tokenA);
 
-        string patchBody = "[{\"op\":\"replace\",\"path\":\"/homeNodeId\",\"value\":99}]";
+        long nodeId = await InsertNodeAsync(userAId);
+        string patchBody = $"[{{\"op\":\"replace\",\"path\":\"/homeNodeId\",\"value\":{nodeId}}}]";
         HttpResponseMessage patchResp = await clientA.PatchAsync("/api/users/me", JsonPatch(patchBody));
         Assert.That((int)patchResp.StatusCode, Is.EqualTo(200),
             $"PATCH /me as user A must return 200; body: {await patchResp.Content.ReadAsStringAsync()}");
 
-        // User A must have HomeNodeId = 99
         HttpResponseMessage getA = await clientA.GetAsync("/api/users/me");
         UserDetails userA = await ReadUserDetailsAsync(getA);
-        Assert.That(userA.HomeNodeId, Is.EqualTo(99L),
-            "User A must have HomeNodeId = 99 after the PATCH");
+        Assert.That(userA.HomeNodeId, Is.EqualTo(nodeId),
+            "User A must have the patched home node after the PATCH");
 
         // User B must remain unaffected (HomeNodeId still null)
         // Use a direct DB read to avoid needing admin credentials for /api/users/{id}

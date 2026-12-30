@@ -79,7 +79,8 @@ public class UserController(ILogger<UserController> logger, IUserService userSer
     /// <summary>
     /// allows the currently authenticated user to patch their own profile.
     /// Only properties marked <c>[AllowPatch]</c> on <see cref="Backend.Models.Users.User"/>
-    /// are accepted (currently only <c>homeNodeId</c>).
+    /// are accepted (currently only <c>homeNodeId</c>). Without admin permission the home node
+    /// has to be a node the caller owns.
     /// </summary>
     /// <param name="patches">patches to apply</param>
     /// <returns>updated user details</returns>
@@ -90,7 +91,9 @@ public class UserController(ILogger<UserController> logger, IUserService userSer
             throw new AuthorizationFailedException("Security fields require administrator access.");
         long userId = User.GetDivoidUserId();
         logger.LogInformation("User {UserId} patching own profile", userId);
-        return userService.UpdateUser(userId, patches);
+        return User.HasClaim("permission", "admin")
+            ? userService.UpdateUser(userId, patches)
+            : userService.UpdateOwnProfile(userId, patches);
     }
 
 
