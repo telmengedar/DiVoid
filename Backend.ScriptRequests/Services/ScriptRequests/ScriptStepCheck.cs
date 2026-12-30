@@ -52,13 +52,17 @@ public static class ScriptStepCheck {
         foreach (ScriptAccessPath line in lines)
             title = Limit(line, body) ?? title;
 
+        ScriptCondition[] conditions = (step.Conditions ?? []).Select(condition => Condition(condition, step.Path, body, access)).ToArray();
+        foreach (ScriptAccessPath line in lines.Where(line => line.RequireOldValue))
+            RequireOldValues(line, body, conditions);
+
         return new() {
             Form = "call",
             Method = step.Method,
             Path = step.Path,
             Title = title,
             Body = step.Body == null ? null : ScriptJson.Write(body),
-            Conditions = (step.Conditions ?? []).Select(condition => Condition(condition, step.Path, body, access)).ToArray(),
+            Conditions = conditions,
             KeepsWorking = lines.Any(line => line.KeepsWorking),
             Notes = Notes(lines)
         };
@@ -126,11 +130,7 @@ public static class ScriptStepCheck {
 
     static bool Writes(JsonNode body, string[] field) {
         if (body is JsonArray operations)
-            return operations.Any(operation => ScriptFields.TryGetIgnoringCase(operation, "path", out JsonNode target) &&
-                                               target?.GetValueKind() == JsonValueKind.String &&
-                                               target.GetValue<string>().TrimStart('/').Split('/')
-                                                   .Select(segment => segment.Replace("~1", "/").Replace("~0", "~"))
-                                                   .SequenceEqual(field, StringComparer.OrdinalIgnoreCase));
+            return operations.Any(operation => Replaces(operation) && Target(operation) is { } target && Leads(target, field));
 
         JsonNode current = body;
         foreach (string name in field)
@@ -138,6 +138,26 @@ public static class ScriptStepCheck {
                 return false;
 
         return true;
+    }
+
+    static bool Replaces(JsonNode operation) =>
+        ScriptFields.TryGetIgnoringCase(operation, "op", out JsonNode op) && op?.GetValueKind() == JsonValueKind.String &&
+        op.GetValue<string>().Equals("replace", StringComparison.OrdinalIgnoreCase);
+
+    static string Target(JsonNode operation) =>
+        ScriptFields.TryGetIgnoringCase(operation, "path", out JsonNode target) && target?.GetValueKind() == JsonValueKind.String
+            ? target.GetValue<string>()
+            : null;
+
+    static bool Leads(string target, string[] field) => target.TrimStart('/').Split('/')
+        .Select(segment => segment.Replace("~1", "/").Replace("~0", "~"))
+        .SequenceEqual(field, StringComparer.OrdinalIgnoreCase);
+
+    static void RequireOldValues(ScriptAccessPath line, JsonNode body, ScriptCondition[] conditions) {
+        foreach (string target in body.AsArray().Select(Target))
+            if (!conditions.Any(condition => condition.OldValue && Leads(target, condition.Field)))
+                throw new ArgumentException(
+                    $"{line.Method} {line.Path} needs a condition on the old value of {target}, read from the path of the call");
     }
 
     static string Limit(ScriptAccessPath line, JsonNode body) {
@@ -154,8 +174,10 @@ public static class ScriptStepCheck {
                 throw new ArgumentException($"A negative '{line.NegativeField}' needs '{line.NegativeRequiresTrue}': true");
         }
 
-        if (line.PatchPaths != null && !(body is JsonArray operations && operations.All(operation => Patches(operation, line.PatchPaths))))
-            throw new ArgumentException($"{line.Method} {line.Path} takes a JSON Patch list of {string.Join(", ", line.PatchPaths)} only");
+        if (line.PatchPaths != null && !(body is JsonArray operations && operations.All(operation => Patches(operation, line.PatchPaths)) &&
+                                         operations.Select(Target).Distinct(StringComparer.OrdinalIgnoreCase).Count() == operations.Count))
+            throw new ArgumentException(
+                $"{line.Method} {line.Path} takes a JSON Patch list which replaces {string.Join(", ", line.PatchPaths)} only, each once");
 
         if (line.ValueField == null)
             return null;
@@ -169,8 +191,7 @@ public static class ScriptStepCheck {
 
     static bool Patches(JsonNode operation, string[] allowed) =>
         operation is JsonObject entry && entry.All(pair => PatchNames.Contains(pair.Key, StringComparer.OrdinalIgnoreCase)) &&
-        ScriptFields.TryGetIgnoringCase(entry, "path", out JsonNode target) && target?.GetValueKind() == JsonValueKind.String &&
-        allowed.Contains(target.GetValue<string>(), StringComparer.OrdinalIgnoreCase);
+        Replaces(entry) && allowed.Contains(Target(entry), StringComparer.OrdinalIgnoreCase);
 
     static ScriptAccessPath[] Lines(ScriptAccess access, string method, string path) {
         if (path == null || !Address.IsMatch(path) || PathOf(path).Split('/').Any(segment => segment is "." or ".."))

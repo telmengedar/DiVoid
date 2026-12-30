@@ -18,6 +18,93 @@ public sealed class ScriptStepCheckTests {
     static ScriptCondition Condition(string method, string path, string body, ScriptConditionParameters condition) =>
         Freeze(Call(method, path, body, condition)).Single().Conditions.Single();
 
+    [TestCase("//localhost:1/v1/items/1"), Parallelizable, Category("Unit")]
+    [TestCase("https://localhost:1/v1/items/1")]
+    [TestCase("\\\\localhost\\v1\\items\\1")]
+    [TestCase("v1/items/1")]
+    [TestCase("/v1/users/1")]
+    [TestCase("/v1/Items/1")]
+    [TestCase("/v1/items/1/secrets")]
+    [TestCase("/v1/items/..")]
+    [TestCase("/v1/items/%31")]
+    [TestCase("/v1/items/1#x")]
+    [TestCase("/v1/items/1 ")]
+    [TestCase("/v1/items/1\n")]
+    [TestCase("/v1/tickets")]
+    [TestCase(null)]
+    public void Freeze_ConditionReadingAnUnlistedOrDifferentlyFormedAddress_IsRefused(string? read) =>
+        Assert.That(() => Freeze(Call("POST", "/v1/items", null, When(read!, "empty", null, "a"))),
+            Throws.ArgumentException.With.Message.Contains("allowed"));
+
+    [TestCase("/v1/items/1\n"), Parallelizable, Category("Unit")]
+    [TestCase("/v1/items/1?a=1\n")]
+    public void Freeze_AddressEndingInALineBreak_IsRefused(string path) =>
+        Assert.That(Refused(Call("POST", path)), Does.Contain("no allowed address"));
+
+    [TestCase("add"), Parallelizable, Category("Unit")]
+    [TestCase("remove")]
+    [TestCase("flag")]
+    [TestCase("test")]
+    public void Freeze_PatchOtherThanReplace_IsRefusedOnARestrictedLine(string op) =>
+        Assert.That(Refused(Call("PATCH", "/v1/accounts/5", $"[{{\"op\":\"{op}\",\"path\":\"/monthlybudget\",\"value\":1}}]",
+            When("/v1/accounts/5", "value", "1", "monthlyBudget"))), Does.Contain("which replaces"));
+
+    [TestCase("add", false), Parallelizable, Category("Unit")]
+    [TestCase("remove", false)]
+    [TestCase("Replace", true)]
+    public void Freeze_OldValueOfAPatch_IsOnlyOfWhatIsReplaced(string op, bool oldValue) =>
+        Assert.That(Condition("PATCH", "/v1/items/1", $"[{{\"op\":\"{op}\",\"path\":\"/a\",\"value\":1}}]",
+            When("/v1/items/1", "value", "1", "a")).OldValue, Is.EqualTo(oldValue));
+
+    const string Budget = "{\"op\":\"replace\",\"path\":\"/monthlybudget\",\"value\":1}";
+    const string Refill = "{\"op\":\"replace\",\"path\":\"/autorefill\",\"value\":true}";
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Freeze_SamePatchTargetTwice_IsRefused() =>
+        Assert.That(Refused(Call("PATCH", "/v1/accounts/5", $"[{Budget},{Budget.Replace("budget", "Budget")}]",
+            When("/v1/accounts/5", "value", "1", "monthlyBudget"))), Does.Contain("each once"));
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Freeze_WalletPatchWithoutAnOldValueForEachPath_IsRefused() {
+        ScriptConditionParameters budget = When("/v1/accounts/5", "value", "1", "monthlyBudget");
+        ScriptConditionParameters refill = When("/v1/accounts/5", "value", "false", "autoRefill");
+        string both = $"[{Budget},{Refill}]";
+
+        Assert.That(Refused(Call("PATCH", "/v1/accounts/5", both)), Does.Contain("old value of /monthlybudget"));
+        Assert.That(Refused(Call("PATCH", "/v1/accounts/5", both, budget)), Does.Contain("old value of /autorefill"));
+        Assert.That(Refused(Call("PATCH", "/v1/accounts/5", both, refill)), Does.Contain("old value of /monthlybudget"));
+        Assert.That(Freeze(Call("PATCH", "/v1/accounts/5", both, budget, refill)).Single().Conditions, Has.Length.EqualTo(2));
+    }
+
+    [TestCase("/v1/accounts/6", "value", "monthlyBudget"), Parallelizable, Category("Unit")]
+    [TestCase("/v1/accounts/5?x=1", "value", "monthlyBudget")]
+    [TestCase("/v1/accounts/5", "value", "cap")]
+    [TestCase("/v1/accounts/5", "count", "monthlyBudget")]
+    public void Freeze_WalletPatchWithAnotherCondition_IsRefused(string read, string expect, string field) =>
+        Assert.That(Refused(Call("PATCH", "/v1/accounts/5", $"[{Budget}]", When(read, expect, "1", field))),
+            Does.Contain("old value of /monthlybudget"));
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Freeze_LimitsOfALaterMatchingLine_Apply() {
+        using ApiStandIn api = new(tls: false);
+        ScriptAccess access = For(api);
+        access.Paths = [.. access.Paths, new() { Method = "POST", Path = "/v1/items", Require = ["key"] }];
+
+        Assert.That(() => ScriptStepCheck.Freeze([Call("POST", "/v1/items", "{}")], access),
+            Throws.ArgumentException.With.Message.Contains("needs 'key'"));
+        Assert.That(ScriptStepCheck.Freeze([Call("POST", "/v1/items", "{\"key\":1}")], access), Has.Length.EqualTo(1));
+    }
+
+    [TestCase("\"\\ud800\""), Parallelizable, Category("Unit")]
+    [TestCase("{\"\\udc00\":1}")]
+    [TestCase("{\"a\":[\"x\\ud800y\"]}")]
+    public void Freeze_HalfASurrogatePair_IsRefused(string text) {
+        Assert.That(Refused(Call("POST", "/v1/items", text)), Does.Contain("surrogate"));
+        Assert.That(Refused(Change("/v1/specs/1", null, text, "a")), Does.Contain("surrogate"));
+        Assert.That(Refused(Change("/v1/specs/1", text, "1", "a")), Does.Contain("surrogate"));
+        Assert.That(Refused(Call("POST", "/v1/items", null, When("/v1/items/1", "value", text, "a"))), Does.Contain("surrogate"));
+    }
+
     [TestCase("/v1/items/1?a=1#&dryRun=true"), Parallelizable, Category("Unit")]
     [TestCase("/v1/items/1?a=b c")]
     [TestCase("/v1/items/1?a=%23")]
@@ -196,7 +283,8 @@ public sealed class ScriptStepCheckTests {
     [TestCase("/monthlyBudget", "250")]
     [TestCase("/AutoRefill", "true")]
     public void Freeze_ListedPatchPath_IsAllowedWithTheNote(string target, string value) {
-        ScriptStep step = Freeze(Call("PATCH", "/v1/accounts/5", $"[{{\"op\":\"replace\",\"path\":\"{target}\",\"value\":{value}}}]")).Single();
+        ScriptStep step = Freeze(Call("PATCH", "/v1/accounts/5", $"[{{\"op\":\"replace\",\"path\":\"{target}\",\"value\":{value}}}]",
+            When("/v1/accounts/5", "missing", null, target.TrimStart('/')))).Single();
 
         Assert.That(step.Notes, Is.EqualTo(new[] { RefillNote }));
     }
@@ -215,7 +303,8 @@ public sealed class ScriptStepCheckTests {
     [TestCase("{\"monthlybudget\":5}")]
     [TestCase(null)]
     public void Freeze_OtherPatchTarget_IsRefused(string? body) =>
-        Assert.That(Refused(Call("PATCH", "/v1/accounts/5", body)), Does.Contain("takes a JSON Patch list of /monthlybudget, /autorefill only"));
+        Assert.That(Refused(Call("PATCH", "/v1/accounts/5", body)),
+            Does.Contain("takes a JSON Patch list which replaces /monthlybudget, /autorefill only, each once"));
 
     [TestCase("{\"walletId\":5,\"amount\":10}"), Parallelizable, Category("Unit")]
     [TestCase("{\"amount\":10,\"bookingKey\":\"\"}")]

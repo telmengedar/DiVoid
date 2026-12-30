@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Net;
 using Backend.Models.Messages;
 using Backend.Models.ScriptRequests;
@@ -179,6 +180,66 @@ public sealed class ScriptFreeRequestTests {
         Assert.That(fixture.Logs.Entries.Where(entry => entry.Fields.TryGetValue("Reason", out object? reason) &&
                                                         Equals(reason, "name_of_a_known_script")), Is.Not.Empty);
         Assert.That((await CreateAsync(fixture, Body())).Status, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [TestCase("Paths:12:Requires:0", "bookingKey"), Parallelizable, Category("Unit")]
+    [TestCase("Paths:12:Require", "bookingKey")]
+    [TestCase("Paths:12:Require", "")]
+    [TestCase("Paths:12:Require:0:Name", "bookingKey")]
+    [TestCase("Paths:12:Note:0", "text")]
+    [TestCase("Paths:11:RequireOldValues", "true")]
+    [TestCase("Path:0:Method", "GET")]
+    public async Task CreateAsync_AccessWrittenInAWayNotUnderstood_IsLeftOut(string key, string value) {
+        using ApiStandIn api = new();
+        Dictionary<string, string?> settings = Settings(api);
+        settings.Remove("Scripts:Access:api:Paths:12:Require:0");
+        settings[$"Scripts:Access:api:{key}"] = value;
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings);
+
+        Assert.That(fixture.Logs.Entries.Where(entry => entry.Fields.TryGetValue("Reason", out object? logged) &&
+                                                        Equals(logged, "configuration_not_understood")), Is.Not.Empty);
+        Assert.That((await CreateAsync(fixture, Body())).Body, Does.Contain("Unknown access"));
+    }
+
+    [TestCase("Paths:0:ValueField", "topic"), Parallelizable, Category("Unit")]
+    [TestCase("Paths:0:Values:0", "a")]
+    [TestCase("Paths:0:NegativeField", "amount")]
+    [TestCase("Paths:0:NegativeRequiresTrue", "exact")]
+    [TestCase("Paths:0:RequireOldValue", "true")]
+    public async Task CreateAsync_AccessWithHalfALimit_IsLeftOut(string key, string value) {
+        using ApiStandIn api = new();
+        Dictionary<string, string?> settings = new() { [$"Scripts:Access:api:{key}"] = value };
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings, api: api);
+
+        Assert.That(fixture.Logs.Entries.Where(entry => entry.Fields.TryGetValue("Reason", out object? logged) &&
+                                                        Equals(logged, "limit_incomplete")), Is.Not.Empty);
+        Assert.That((await CreateAsync(fixture, Body())).Body, Does.Contain("Unknown access"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task GetAsync_ChecksumOfAFreeChange_CoversEverythingFrozen() {
+        using ApiStandIn api = new();
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
+        ScriptRequestDetails request = await WaitingAsync(fixture);
+        IScriptRequestService requests = fixture.Services.GetRequiredService<IScriptRequestService>();
+        long id = request.Id;
+        string declaration = request.Declaration.Replace("stand-in", "another target");
+        string text = request.Text.Replace("/v1/items", "/v1/other");
+        Assert.That(declaration, Is.Not.EqualTo(request.Declaration));
+        Assert.That(text, Is.Not.EqualTo(request.Text));
+        Expression<Func<ScriptRequest, bool>>[] changes = [
+            r => r.Script == "another", r => r.Text == text, r => r.Declaration == declaration, r => r.Parameters == "{\"a\":\"b\"}",
+            r => r.Link == "https://example.org", r => r.Reason == "another reason", r => r.RequesterId == 4711,
+            r => r.Subject == "another subject"
+        ];
+        List<string> checksums = [request.Checksum];
+
+        foreach (Expression<Func<ScriptRequest, bool>> change in changes) {
+            await fixture.Database.Update<ScriptRequest>().Set(change).Where(r => r.Id == id).ExecuteAsync();
+            checksums.Add((await requests.GetAsync(id)).Checksum);
+        }
+
+        Assert.That(checksums, Is.Unique.And.Count.EqualTo(9));
     }
 
     [TestCase("Kind", "postgres", "unknown_kind"), Parallelizable, Category("Unit")]

@@ -19,6 +19,36 @@ public static class ScriptJson {
             return JsonNode.Parse(text);
         } catch (JsonException) {
             throw new ArgumentException($"{what} is not JSON");
+        } catch (InvalidOperationException) {
+            throw new ArgumentException($"{what} holds half a surrogate pair");
+        }
+    }
+
+    /// <summary>Reads an answer of another system, so that a later look at it can not fail.</summary>
+    /// <param name="answer">The answer.</param>
+    /// <returns>The value, null for the JSON value null.</returns>
+    /// <exception cref="JsonException">The answer is not JSON.</exception>
+    /// <exception cref="ArgumentException">A record names a property twice.</exception>
+    /// <exception cref="InvalidOperationException">A text is no valid Unicode.</exception>
+    public static JsonNode ReadAnswer(Stream answer) {
+        JsonNode node = JsonNode.Parse(answer);
+        Decode(node);
+        return node;
+    }
+
+    static void Decode(JsonNode node) {
+        switch (node) {
+            case JsonObject record:
+                foreach (KeyValuePair<string, JsonNode> pair in record)
+                    Decode(pair.Value);
+                break;
+            case JsonArray list:
+                foreach (JsonNode entry in list)
+                    Decode(entry);
+                break;
+            case JsonValue value when value.GetValueKind() == JsonValueKind.String:
+                value.GetValue<string>();
+                break;
         }
     }
 

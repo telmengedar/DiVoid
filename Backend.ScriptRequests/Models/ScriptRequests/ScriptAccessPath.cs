@@ -34,4 +34,7 @@ public sealed class ScriptAccessPath {
 
     /// <summary>The only targets the JSON Patch list of the body may name.</summary>
     public string[] PatchPaths { get; set; }
+
+    /// <summary>Whether every target of the JSON Patch list needs a condition on its old value.</summary>
+    public bool RequireOldValue { get; set; }
 }

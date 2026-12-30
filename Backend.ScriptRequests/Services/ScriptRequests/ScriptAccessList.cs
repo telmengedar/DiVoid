@@ -1,3 +1,4 @@
+using System.Reflection;
 using Backend.Models.ScriptRequests;
 
 namespace Backend.Services.ScriptRequests;
@@ -9,12 +10,15 @@ public sealed class ScriptAccessList {
 
     /// <summary>Takes the accesses of the configuration and logs why one is left out.</summary>
     /// <param name="options">The configuration.</param>
+    /// <param name="written">The section the accesses were read from.</param>
     /// <param name="catalog">The known scripts, whose names no access may take.</param>
     /// <param name="logger">The log.</param>
-    public ScriptAccessList(ScriptRequestOptions options, ScriptCatalog catalog, ILogger<ScriptAccessList> logger) {
+    public ScriptAccessList(ScriptRequestOptions options, IConfiguration written, ScriptCatalog catalog, ILogger<ScriptAccessList> logger) {
         this.options = options;
         foreach ((string name, ScriptAccess access) in options.Access) {
-            string reason = Refusal(name, access, catalog);
+            string reason = Reads(written.GetSection(name), typeof(ScriptAccess))
+                ? Refusal(name, access, catalog)
+                : "configuration_not_understood";
             if (reason == null)
                 offered.Add(name);
             else
@@ -35,6 +39,23 @@ public sealed class ScriptAccessList {
         Name = name, Description = access.Description, Address = access.Address, User = access.User, Paths = access.Paths
     };
 
+    static bool Reads(IConfigurationSection section, Type type) => section.GetChildren().All(child => {
+        Type value = type.GetProperty(child.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)?.PropertyType;
+        if (value == null)
+            return false;
+        if (!value.IsArray)
+            return !child.GetChildren().Any();
+
+        Type entry = value.GetElementType();
+        return child.GetChildren().Any() && child.GetChildren()
+            .All(item => entry == typeof(string) ? item.Value != null : item.Value == null && Reads(item, entry));
+    });
+
+    static bool IsComplete(ScriptAccessPath line) =>
+        line.ValueField == null == (line.Values == null) &&
+        line.NegativeField == null == (line.NegativeRequiresTrue == null) &&
+        (!line.RequireOldValue || line.PatchPaths != null);
+
     static string Refusal(string name, ScriptAccess access, ScriptCatalog catalog) {
         if (catalog.Knows(name))
             return "name_of_a_known_script";
@@ -45,6 +66,8 @@ public sealed class ScriptAccessList {
             return "address_is_no_https_origin";
         if (!Uri.TryCreate(access.TokenAddress, UriKind.Absolute, out Uri token) || token.Scheme != Uri.UriSchemeHttps)
             return "token_address_is_not_https";
-        return string.IsNullOrEmpty(access.ClientId) || string.IsNullOrEmpty(access.ClientSecret) ? "client_missing" : null;
+        if (string.IsNullOrEmpty(access.ClientId) || string.IsNullOrEmpty(access.ClientSecret))
+            return "client_missing";
+        return access.Paths.All(IsComplete) ? null : "limit_incomplete";
     }
 }
