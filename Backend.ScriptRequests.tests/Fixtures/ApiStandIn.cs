@@ -111,6 +111,12 @@ public sealed class ApiStandIn : IDisposable {
                     return;
                 }
 
+                if (answer.Raw != null) {
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(answer.Raw), closing.Token);
+                    await stream.FlushAsync(closing.Token);
+                    return;
+                }
+
                 byte[] body = Encoding.UTF8.GetBytes(answer.Body);
                 string head = $"HTTP/1.1 {answer.Status} Stand-in\r\nContent-Length: {body.Length}\r\nContent-Type: application/json\r\n";
                 if (answer.Location != null)

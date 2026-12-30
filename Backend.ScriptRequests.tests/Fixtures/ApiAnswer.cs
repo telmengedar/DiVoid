@@ -6,4 +6,6 @@ namespace Backend.tests.Fixtures;
 /// <param name="Location">The redirect target.</param>
 /// <param name="Drop">Closes the connection without an answer.</param>
 /// <param name="Hang">Never answers and waits until the caller gives up.</param>
-public sealed record ApiAnswer(int Status = 200, string Body = "", string? Location = null, bool Drop = false, bool Hang = false);
+/// <param name="Raw">Sends this text as the whole answer and closes the connection.</param>
+public sealed record ApiAnswer(int Status = 200, string Body = "", string? Location = null, bool Drop = false, bool Hang = false,
+    string? Raw = null);

@@ -460,6 +460,71 @@ public sealed class ScriptCallRunnerTests {
     }
 
     [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_MalformedAnswer_DoesNotReachTheLog(
+        [Values("/token", "/v1/items/1", "/v1/items")] string target,
+        [Values("HTTP/1.1 secret-content\r\n\r\n", "HTTP/1.1 200 OK\r\nsecret-content\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nsecret-content\r\n",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nasecret-content\r\n")] string answer) {
+        LogCapture logs = new();
+        using ApiStandIn api = new();
+        api.Behaviour = request => request.Target == target ? new(Raw: answer) : null;
+        api.Records["/v1/items/1"] = "{}";
+
+        await RunAsync(api, [Call("POST", "/v1/items", null, When("/v1/items/1", "missing", null, "a"))], logs: logs);
+
+        Assert.That(api.Requests.Any(request => request.Target == target), Is.True);
+        Assert.That(Logged(logs), Does.Not.Contain("secret-content").And.Not.Contain("73-65-63-72-65-74"));
+    }
+
+    const string Huge = "{\"a\":77777e99999999999}";
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_NumberNoComparisonCanTake_KeepsTheProgress() {
+        using ApiStandIn api = new();
+        api.Records["/v1/specs/11"] = "{\"a\":1}";
+        api.Behaviour = request => {
+            if (request.Target == "/v1/items/1")
+                api.Records["/v1/specs/11"] = Huge;
+            return null;
+        };
+
+        ScriptOutcome outcome = await RunAsync(api, [
+            Call("POST", "/v1/items/1"), Call("POST", "/v1/items/2", null, When("/v1/specs/11", "value", "1", "a"))
+        ]);
+
+        Assert.That(outcome.Output, Is.EqualTo("step 1: accepted with 200\nstep 2: the condition does not fit or could not be read"));
+        Assert.That(api.Writes, Has.Length.EqualTo(1));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_NumberNoComparisonCanTakeInTheRecord_SendsNoChange() {
+        using ApiStandIn api = new();
+        api.Records["/v1/specs/11"] = Huge;
+
+        ScriptOutcome outcome = await RunAsync(api, [Change("/v1/specs/11", "1", "2", "a")]);
+
+        Assert.That(api.Writes, Is.Empty);
+        Assert.That(outcome.Output, Does.Contain("nothing sent"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_NumberNoComparisonCanTakeAfterTheChange_IsNotConfirmed() {
+        using ApiStandIn api = new();
+        api.Records["/v1/specs/11"] = "{\"a\":1}";
+        api.Behaviour = request => {
+            if (request.Method != "PUT")
+                return null;
+            api.Records["/v1/specs/11"] = Huge;
+            return new();
+        };
+
+        ScriptOutcome outcome = await RunAsync(api, [Change("/v1/specs/11", "1", "2", "a")]);
+
+        Assert.That(outcome.Output, Is.EqualTo("step 1: accepted with 200, but not confirmed"));
+        Assert.That(outcome.Interrupted, Is.True);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
     public async Task RunAsync_ChangeOneFieldSendsTheRestAsRead_AndSucceeds() {
         using ApiStandIn api = new();
         api.Records["/v1/specs/11"] = "{\"name\":\"a\",\"job\":{\"salary\":{\"from\":1},\"title\":\"G\\u00fcte\"},\"list\":[],\"none\":null}";

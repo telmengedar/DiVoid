@@ -187,7 +187,7 @@ public sealed class ScriptFreeRequestTests {
     [TestCase("Paths:12:Require", "")]
     [TestCase("Paths:12:Require:0:Name", "bookingKey")]
     [TestCase("Paths:12:Note:0", "text")]
-    [TestCase("Paths:11:RequireOldValues", "true")]
+    [TestCase("Paths:11:RequireOldValue", "true")]
     [TestCase("Path:0:Method", "GET")]
     public async Task CreateAsync_AccessWrittenInAWayNotUnderstood_IsLeftOut(string key, string value) {
         using ApiStandIn api = new();
@@ -205,7 +205,6 @@ public sealed class ScriptFreeRequestTests {
     [TestCase("Paths:0:Values:0", "a")]
     [TestCase("Paths:0:NegativeField", "amount")]
     [TestCase("Paths:0:NegativeRequiresTrue", "exact")]
-    [TestCase("Paths:0:RequireOldValue", "true")]
     public async Task CreateAsync_AccessWithHalfALimit_IsLeftOut(string key, string value) {
         using ApiStandIn api = new();
         Dictionary<string, string?> settings = new() { [$"Scripts:Access:api:{key}"] = value };

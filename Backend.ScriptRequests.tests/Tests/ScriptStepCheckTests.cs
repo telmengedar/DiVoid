@@ -304,7 +304,18 @@ public sealed class ScriptStepCheckTests {
     [TestCase(null)]
     public void Freeze_OtherPatchTarget_IsRefused(string? body) =>
         Assert.That(Refused(Call("PATCH", "/v1/accounts/5", body)),
-            Does.Contain("takes a JSON Patch list which replaces /monthlybudget, /autorefill only, each once"));
+            Does.Contain("takes a JSON Patch list which replaces /monthlybudget, /autorefill only, each once with its new value"));
+
+    [TestCase("[{\"op\":\"replace\",\"path\":\"/monthlybudget\"}]"), Parallelizable, Category("Unit")]
+    [TestCase("[]")]
+    public void Freeze_WalletPatchWithoutANewValue_IsRefused(string body) =>
+        Assert.That(Refused(Call("PATCH", "/v1/accounts/5", body, When("/v1/accounts/5", "value", "1", "monthlyBudget"))),
+            Does.Contain("with its new value"));
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Freeze_WalletPatchWritingNull_NamesItsNewValue() =>
+        Assert.That(Freeze(Call("PATCH", "/v1/accounts/5", "[{\"op\":\"replace\",\"path\":\"/monthlybudget\",\"value\":null}]",
+            When("/v1/accounts/5", "value", "1", "monthlyBudget"))), Has.Length.EqualTo(1));
 
     [TestCase("{\"walletId\":5,\"amount\":10}"), Parallelizable, Category("Unit")]
     [TestCase("{\"amount\":10,\"bookingKey\":\"\"}")]

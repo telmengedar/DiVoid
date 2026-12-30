@@ -59,9 +59,10 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
 
             if (record != null) {
                 (bool read, JsonNode after) = await ReadAsync(id, run.Access, token, step.Path, deadline.Token);
-                if (!read)
+                bool? expected = read ? Judge(id, () => AsExpected(step, record, after)) : null;
+                if (expected == null)
                     return Unknown([.. lines, $"step {number}: accepted with {status}, but not confirmed", .. NotSent(number + 1, run)]);
-                if (!AsExpected(step, record, after))
+                if (expected == false)
                     return Failed([.. lines, $"step {number}: sent and accepted with {status}, but the record is not as expected",
                         .. NotSent(number + 1, run)]);
             }
@@ -122,6 +123,15 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
             step, exception.GetType().Name, quotes ? exception.StackTrace : null);
     }
 
+    bool? Judge(long id, Func<bool> look) {
+        try {
+            return look();
+        } catch (Exception exception) {
+            LogFailure(LogLevel.Warning, "answer.unusable", id, exception);
+            return null;
+        }
+    }
+
     async Task<bool> SaveAsync(long id, Func<string, Task<bool>> save, IEnumerable<string> lines) {
         try {
             return await save(string.Join('\n', lines));
@@ -137,7 +147,8 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
             return (await FitsAsync(id, access, token, step, ct), step.Body, null);
 
         (bool read, JsonNode record) = await ReadAsync(id, access, token, step.Path, ct);
-        if (!read || !HoldsOld(step, record, out JsonObject holder))
+        JsonObject holder = null;
+        if (!read || Judge(id, () => HoldsOld(step, record, out holder)) != true)
             return default;
 
         holder[step.Field[^1]] = JsonNode.Parse(step.New);
@@ -147,12 +158,12 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
     async Task<bool> FitsAsync(long id, ScriptAccess access, string token, ScriptStep step, CancellationToken ct) {
         if (step.Form == "change") {
             (bool read, JsonNode record) = await ReadAsync(id, access, token, step.Path, ct);
-            return read && HoldsOld(step, record, out _);
+            return read && Judge(id, () => HoldsOld(step, record, out _)) == true;
         }
 
         foreach (ScriptCondition condition in step.Conditions) {
             (bool read, JsonNode answer) = await ReadAsync(id, access, token, condition.Path, ct);
-            if (!read || !Holds(answer, condition.Field, condition.Expect, condition.Value))
+            if (!read || Judge(id, () => Holds(answer, condition.Field, condition.Expect, condition.Value)) != true)
                 return false;
         }
 
