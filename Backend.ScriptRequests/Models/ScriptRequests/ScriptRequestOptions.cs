@@ -10,4 +10,7 @@ public sealed class ScriptRequestOptions {
 
     /// <summary>The private key of the GitHub app as PEM.</summary>
     public string GitHubPrivateKey { get; set; }
+
+    /// <summary>The APIs free changes are sent to, by name.</summary>
+    public Dictionary<string, ScriptAccess> Access { get; set; } = [];
 }

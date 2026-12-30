@@ -10,7 +10,7 @@ using Pooshit.Ocelot.Schemas;
 
 namespace Backend.Modules;
 
-/// <summary>Attaches script requests: an agent asks to run a known script, a person decides.</summary>
+/// <summary>Attaches script requests: an agent asks to run a known script or to send a free change, a person decides.</summary>
 public sealed class ScriptRequestsModule(IScriptRunner runner, GitHubAddresses addresses) : IServerModule {
     bool? canSwitchUser;
     bool? readsMountedSecrets;
@@ -39,6 +39,16 @@ public sealed class ScriptRequestsModule(IScriptRunner runner, GitHubAddresses a
             new HttpService(provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(GitHubApp.ClientName)));
         services.AddSingleton<IGitHubApp>(provider =>
             new GitHubApp(options, addresses, provider.GetRequiredKeyedService<IHttpService>(GitHubApp.ClientName)));
+        services.AddHttpClient(ScriptCallRunner.ClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+            .AddHttpMessageHandler(() => new CancellableCallHandler())
+            .RemoveAllLoggers();
+        services.AddSingleton(new CallLimits());
+        services.AddSingleton<IScriptCallRunner>(provider => new ScriptCallRunner(
+            new HttpService(provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(ScriptCallRunner.ClientName)) {
+                Timeout = Timeout.InfiniteTimeSpan
+            }, provider.GetRequiredService<CallLimits>(), provider.GetRequiredService<ILogger<ScriptCallRunner>>()));
+        services.AddSingleton<ScriptAccessList>();
         services.AddSingleton<ScriptRunHost>();
         services.AddSingleton<IScriptRunHost>(provider => provider.GetRequiredService<ScriptRunHost>());
         services.AddHostedService(provider => provider.GetRequiredService<ScriptRunHost>());
@@ -58,6 +68,8 @@ public sealed class ScriptRequestsModule(IScriptRunner runner, GitHubAddresses a
         if (reason != null)
             endpoints.ServiceProvider.GetRequiredService<ILogger<ScriptRequestsModule>>()
                 .LogInformation("event=script-requests.off reason={Reason}", reason);
+        else
+            endpoints.ServiceProvider.GetRequiredService<ScriptAccessList>();
     }
 
     static ScriptRequestOptions Options(IConfiguration configuration) =>

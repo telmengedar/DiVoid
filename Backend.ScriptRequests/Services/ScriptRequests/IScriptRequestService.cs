@@ -30,11 +30,18 @@ public interface IScriptRequestService {
     /// <returns>The refused request.</returns>
     Task<ScriptRequestDetails> RefuseAsync(ClaimsPrincipal caller, long id, string reason);
 
-    /// <summary>Says Yes to a waiting request and starts its script once.</summary>
+    /// <summary>Says Yes to a waiting request and starts its script or its calls once.</summary>
     /// <param name="caller">The principal of the request which decides.</param>
     /// <param name="id">The identifier.</param>
+    /// <param name="checksum">The checksum a free change was read with, not looked at for a known script.</param>
     /// <returns>The running request.</returns>
-    Task<ScriptRequestDetails> ApproveAsync(ClaimsPrincipal caller, long id);
+    Task<ScriptRequestDetails> ApproveAsync(ClaimsPrincipal caller, long id, string checksum);
+
+    /// <summary>Stores the progress of a running request.</summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="progress">What happened so far.</param>
+    /// <returns>False when the request does not run.</returns>
+    Task<bool> NoteAsync(long id, string progress);
 
     /// <summary>Stores how the run of a request ended and tells the requester.</summary>
     /// <param name="id">The identifier.</param>

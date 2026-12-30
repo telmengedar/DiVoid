@@ -139,9 +139,12 @@ public sealed class ScriptRequestFixture : IDisposable {
     /// <param name="github">The GitHub the app of the host belongs to, no app without one.</param>
     /// <param name="processes">A runner which starts processes, in place of the fake one.</param>
     /// <param name="settings">Further configuration.</param>
+    /// <param name="api">A stand-in API offered as the access <c>api</c>.</param>
+    /// <param name="limits">What a free change may use, null for the module's own.</param>
     /// <returns>The running fixture.</returns>
     public static async Task<ScriptRequestFixture> CreateAsync(bool onPostgres = false, bool expiryWorker = true, GitHubStandIn? github = null,
-        IScriptRunner? processes = null, Dictionary<string, string?>? settings = null) {
+        IScriptRunner? processes = null, Dictionary<string, string?>? settings = null, ApiStandIn? api = null,
+        CallLimits? limits = null) {
         EmbeddingPostgresDatabase? pg = null;
         if (onPostgres) {
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("POSTGRES_CONNECTION")))
@@ -165,6 +168,9 @@ public sealed class ScriptRequestFixture : IDisposable {
             configuration["Scripts:GitHubPrivateKey"] = github.PrivateKey;
         }
 
+        foreach ((string key, string? value) in api == null ? [] : ApiAccesses.Settings(api))
+            configuration[key] = value;
+
         foreach ((string key, string? value) in settings ?? [])
             configuration[key] = value;
 
@@ -176,6 +182,11 @@ public sealed class ScriptRequestFixture : IDisposable {
 
             if (!expiryWorker)
                 services.Remove(services.Single(service => service.ImplementationType == typeof(ScriptRequestExpiry)));
+            if (api != null)
+                services.AddHttpClient(ScriptCallRunner.ClientName)
+                    .ConfigurePrimaryHttpMessageHandler((handler, _) => api.Trust((SocketsHttpHandler)handler));
+            if (limits != null)
+                services.AddSingleton(limits);
             services.RemoveAll<ScriptCatalog>();
             services.AddSingleton(new ScriptCatalog(scripts));
             services.AddSingleton<TimeProvider>(clock);

@@ -8,17 +8,21 @@ namespace Backend.Services.ScriptRequests;
 /// <param name="directory">The directory holding the scripts.</param>
 public sealed class ScriptCatalog(string directory) {
 
+    /// <summary>Whether a script of that name is offered.</summary>
+    /// <param name="name">The name.</param>
+    /// <returns>True when it is.</returns>
+    public bool Knows(string name) => name != null && Regex.IsMatch(name, @"^[a-z0-9][a-z0-9-]*\z") &&
+                                      File.Exists(Path.Combine(directory, name + ".sh")) && File.Exists(Path.Combine(directory, name + ".json"));
+
     /// <summary>Finds a script which is offered.</summary>
     /// <param name="name">The name of the script.</param>
     /// <returns>The script, null when it is unknown.</returns>
     public async Task<KnownScript> FindAsync(string name) {
-        if (name == null || !Regex.IsMatch(name, @"^[a-z0-9][a-z0-9-]*\z"))
+        if (!Knows(name))
             return null;
 
         string script = Path.Combine(directory, name + ".sh");
         string declaration = Path.Combine(directory, name + ".json");
-        if (!File.Exists(script) || !File.Exists(declaration))
-            return null;
 
         string written = await File.ReadAllTextAsync(declaration);
         ScriptDeclaration checks = Json.Read<ScriptDeclaration>(written);
