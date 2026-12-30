@@ -24,12 +24,9 @@ namespace Backend.tests.Tests;
 
 /// <summary>
 /// regression tests for DiVoid bug #703 — semantic search (query=) discarded type/status/
-/// linkedto/id/name filters because <see cref="NodeService.ApplySemanticSearch"/> called
-/// <c>LoadOperation.Where()</c> a second time, which replaces the existing WHERE clause in
-/// Pooshit.Ocelot (replace-not-append semantics).
-///
-/// Fix: ApplySemanticSearch now accepts a <c>ref PredicateExpression&lt;Node&gt;</c> and ANDs
-/// its predicates into it, leaving the single <c>operation.Where()</c> call to the caller.
+/// linkedto/id/name filters. The semantic predicates are ANDed into the one predicate the
+/// caller passes to <c>operation.Where()</c>; these tests pin that the rendered WHERE clause
+/// holds the filter predicate and the semantic predicate together.
 ///
 /// Test strategy:
 /// <list type="bullet">
@@ -39,13 +36,7 @@ namespace Backend.tests.Tests;
 ///         as <see cref="NodeService.ListPaged"/>), pass it <c>ref</c> to
 ///         <c>ApplySemanticSearch</c>, then call <c>operation.Where(predicate?.Content)</c>
 ///         once.  Assert that the rendered WHERE clause contains BOTH the filter predicate AND
-///         the embedding IS NOT NULL predicate in a single clause.
-///
-///         Load-bearing proof (per DiVoid #275): reverting ApplySemanticSearch to issue a
-///         second <c>operation.Where(n =&gt; n.Embedding != null)</c> call causes the final
-///         caller <c>operation.Where(predicate?.Content)</c> to overwrite the IS NOT NULL
-///         clause, making SF1–SF6 fail on the IS NOT NULL assertion.  Restoring the fix
-///         makes them pass again.</item>
+///         the embedding IS NOT NULL predicate in a single clause.</item>
 ///
 ///   <item>SF7a–d (guard tests, capability disabled): verify the isSemantic guard fires before
 ///         predicate composition is reached.  These pin guard ordering, not the composition fix.
@@ -97,12 +88,6 @@ public class SemanticSearchFilterCompositionTests
 
     // -----------------------------------------------------------------------
     // SF1 — type filter + query: WHERE must contain both type subquery and IS NOT NULL
-    //
-    // Load-bearing proof:
-    //   Revert ApplySemanticSearch to call operation.Where(n => n.Embedding != null) directly.
-    //   The caller's final operation.Where(predicate?.Content) then overwrites that clause,
-    //   leaving only the type predicate in SQL — IS NOT NULL assertion fails.
-    //   Restoring the fix (AND into ref predicate) makes both assertions pass.
     // -----------------------------------------------------------------------
 
     [Test, Category("Unit")]
@@ -139,17 +124,16 @@ public class SemanticSearchFilterCompositionTests
         Assert.Multiple(() => {
             Assert.That(whereSection, Does.Contain("IS NOT NULL").IgnoreCase,
                 "SF1: WHERE clause must contain IS NOT NULL (embedding predicate) when query= is present; " +
-                "absent means ApplySemanticSearch issued a second Where() call (reverted bug)");
+                "absent means the semantic predicate is missing from the WHERE clause");
             Assert.That(whereSection, Does.Contain("nodetype").IgnoreCase.Or.Contain("type_id").IgnoreCase,
                 "SF1: WHERE clause must contain the type subquery; " +
-                "absent means the type filter was wiped by a second Where() call (bug #703)");
+                "absent means the type filter is missing from the WHERE clause (bug #703)");
         });
     }
 
     // -----------------------------------------------------------------------
     // SF2 — status filter + query: WHERE must contain both status predicate and IS NOT NULL
     //
-    // Load-bearing proof: same as SF1.
     // Expected failure on regression: status predicate absent from WHERE.
     // -----------------------------------------------------------------------
 
@@ -186,14 +170,13 @@ public class SemanticSearchFilterCompositionTests
                 "SF2: WHERE clause must contain IS NOT NULL (embedding predicate) when query= is present");
             Assert.That(whereSection, Does.Contain("status").IgnoreCase,
                 "SF2: WHERE clause must contain the status predicate; " +
-                "absent means the status filter was wiped by the second Where() call (bug #703)");
+                "absent means the status filter is missing from the WHERE clause (bug #703)");
         });
     }
 
     // -----------------------------------------------------------------------
     // SF3 — linkedto filter + query: WHERE must contain both link predicate and IS NOT NULL
     //
-    // Load-bearing proof: same as SF1.
     // Expected failure on regression: link subquery absent from WHERE.
     // -----------------------------------------------------------------------
 
@@ -236,14 +219,13 @@ public class SemanticSearchFilterCompositionTests
                 "SF3: WHERE clause must contain IS NOT NULL (embedding predicate) when query= is present");
             Assert.That(whereSection, Does.Contain("nodelink").IgnoreCase.Or.Contain("source_id").IgnoreCase,
                 "SF3: WHERE clause must contain the link subquery; " +
-                "absent means the linkedto filter was wiped by the second Where() call (bug #703)");
+                "absent means the linkedto filter is missing from the WHERE clause (bug #703)");
         });
     }
 
     // -----------------------------------------------------------------------
     // SF4 — id filter + query: WHERE must contain both id IN clause and IS NOT NULL
     //
-    // Load-bearing proof: same as SF1.
     // Expected failure on regression: id IN clause absent.
     // -----------------------------------------------------------------------
 
@@ -282,14 +264,13 @@ public class SemanticSearchFilterCompositionTests
             // id IN clause appears as = ANY( @p ) on Postgres
             Assert.That(whereSection, Does.Contain("= ANY(").IgnoreCase.Or.Contain("id").IgnoreCase,
                 "SF4: WHERE clause must contain the id predicate; " +
-                "absent means the id filter was wiped by the second Where() call (bug #703)");
+                "absent means the id filter is missing from the WHERE clause (bug #703)");
         });
     }
 
     // -----------------------------------------------------------------------
     // SF5 — name filter + query: WHERE must contain both name predicate and IS NOT NULL
     //
-    // Load-bearing proof: same as SF1.
     // Expected failure on regression: name IN clause absent.
     // -----------------------------------------------------------------------
 
@@ -327,7 +308,7 @@ public class SemanticSearchFilterCompositionTests
                 "SF5: WHERE clause must contain IS NOT NULL (embedding predicate) when query= is present");
             Assert.That(whereSection, Does.Contain("name").IgnoreCase,
                 "SF5: WHERE clause must contain the name predicate; " +
-                "absent means the name filter was wiped by the second Where() call (bug #703)");
+                "absent means the name filter is missing from the WHERE clause (bug #703)");
         });
     }
 
@@ -335,7 +316,6 @@ public class SemanticSearchFilterCompositionTests
     // SF6 — path-query + query: terminal WHERE must contain both path predicate
     //       and IS NOT NULL (exercises the ComposeHops fix path)
     //
-    // Load-bearing proof: same as SF1 but in ComposeHops.
     // Expected failure on regression: type predicate from the hop absent in terminal WHERE.
     // -----------------------------------------------------------------------
 
@@ -372,10 +352,10 @@ public class SemanticSearchFilterCompositionTests
         Assert.Multiple(() => {
             Assert.That(whereSection, Does.Contain("IS NOT NULL").IgnoreCase,
                 "SF6: terminal WHERE clause must contain IS NOT NULL when query= is present; " +
-                "absent means ApplySemanticSearch issued a second Where() (reverted ComposeHops bug)");
+                "absent means the semantic predicate is missing from the WHERE clause");
             Assert.That(whereSection, Does.Contain("nodetype").IgnoreCase.Or.Contain("type_id").IgnoreCase,
                 "SF6: terminal WHERE clause must contain the hop type subquery; " +
-                "absent means the path filter was wiped by a second Where() call in ComposeHops (bug #703)");
+                "absent means the path filter is missing from the WHERE clause (bug #703)");
         });
     }
 
