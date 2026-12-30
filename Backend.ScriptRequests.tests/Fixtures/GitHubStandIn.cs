@@ -53,6 +53,9 @@ public sealed class GitHubStandIn : IAsyncDisposable {
     /// <summary>Whether revoking a token answers with an error.</summary>
     public bool RefusesRevocation { get; set; }
 
+    /// <summary>Runs when a push asks for the branches, before it gets them.</summary>
+    public Action? BeforePush { get; set; }
+
     /// <summary>Starts a stand-in.</summary>
     /// <returns>The listening stand-in.</returns>
     public static async Task<GitHubStandIn> StartAsync() {
@@ -139,6 +142,9 @@ public sealed class GitHubStandIn : IAsyncDisposable {
             context.Response.StatusCode = 401;
             return;
         }
+
+        if (context.Request.Query["service"] == "git-receive-pack")
+            BeforePush?.Invoke();
 
         using MemoryStream body = new();
         await context.Request.Body.CopyToAsync(body);

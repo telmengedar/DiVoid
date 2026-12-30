@@ -64,8 +64,7 @@ public sealed class ScriptRunHost(IScriptRunner runner, IGitHubApp gitHub, IServ
         }
 
         try {
-            ScriptOutcome outcome = await runner.RunAsync(run with { Checkout = checkout }, stopping.Token);
-            return outcome with { Output = outcome.Output.Replace(checkout.Token, "***") };
+            return await runner.RunAsync(run with { Checkout = checkout }, stopping.Token);
         } finally {
             await RevokeAsync(id, checkout);
         }

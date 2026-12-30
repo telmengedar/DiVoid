@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace Backend.tests.Fixtures;
 
-/// <summary>A repository with <c>master</c>, two further commits on <c>dev</c> and one commit on neither.</summary>
+/// <summary>A repository with <c>master</c> and <c>main</c>, two further commits on <c>dev</c> and one commit on none of them.</summary>
 public sealed class PromoteRepository {
     readonly string bare;
     readonly string work;
@@ -12,7 +12,7 @@ public sealed class PromoteRepository {
         this.work = work;
     }
 
-    /// <summary>The commit <c>master</c> starts at.</summary>
+    /// <summary>The commit <c>master</c> and <c>main</c> start at.</summary>
     public string Released { get; private set; } = "";
 
     /// <summary>The first commit of <c>dev</c> which is not on <c>master</c>.</summary>
@@ -35,6 +35,7 @@ public sealed class PromoteRepository {
         Git(root, "clone", "--quiet", repository.bare, repository.work);
         repository.Released = repository.Commit("Initial state");
         repository.Push("master");
+        repository.Push("master:main");
         Git(repository.work, "checkout", "--quiet", "-b", "dev");
         repository.Next = repository.Commit("Add the login");
         repository.Last = repository.Commit("Add the export");

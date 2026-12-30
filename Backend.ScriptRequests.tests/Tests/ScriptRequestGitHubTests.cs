@@ -1,5 +1,4 @@
 using System.Net;
-using Backend.Models.Messages;
 using Backend.Models.ScriptRequests;
 using Backend.Services.Settings;
 using Backend.tests.Fixtures;
@@ -24,6 +23,18 @@ public sealed class ScriptRequestGitHubTests {
     [Test, Parallelizable, Category("Unit")]
     public async Task CreateAsync_PromoteWithoutAppKey_IsUnknown() {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync();
+        fixture.UseShippedPromote();
+
+        (HttpStatusCode status, string body) = await fixture.PromoteAsync();
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.BadRequest), body);
+        Assert.That(body, Does.Contain("Unknown script 'promote'"));
+    }
+
+    [TestCase("Scripts:GitHubAppId", GitHubStandIn.AppId), Parallelizable, Category("Unit")]
+    [TestCase("Scripts:GitHubPrivateKey", "a key without its app")]
+    public async Task CreateAsync_PromoteWithHalfAnApp_IsUnknown(string key, string value) {
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: new() { [key] = value });
         fixture.UseShippedPromote();
 
         (HttpStatusCode status, string body) = await fixture.PromoteAsync();
@@ -81,21 +92,17 @@ public sealed class ScriptRequestGitHubTests {
     }
 
     [Test, Parallelizable, Category("Unit")]
-    public async Task ApproveAsync_OutputHoldingTheToken_IsStoredToldAndLoggedWithoutTokenOrKey() {
+    public async Task ApproveAsync_HostStoppingDuringTheRun_StillRevokesTheToken() {
         await using GitHubStandIn github = await GitHubStandIn.StartAsync();
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(github: github);
         ScriptRequestDetails request = await ApprovedAsync(fixture);
         await fixture.WaitForRunsAsync(1);
-        string token = fixture.Runner.Runs.Single().Checkout!.Token;
+        Assert.That(github.Live, Has.Count.EqualTo(1));
 
-        fixture.Runner.End(new(1, $"token is {token}."));
-        ScriptRequest row = await fixture.WaitForAsync(request.Id, ScriptRequestState.Failed);
+        await fixture.StopAsync();
 
-        Assert.That(row.Output, Is.EqualTo("token is ***."));
-        Message message = (await fixture.MessagesAsync()).Single();
-        Assert.That(message.Body, Does.Contain("token is ***.").And.Not.Contain(token));
-        Assert.That(fixture.Logs.Messages, Has.Some.Contains("script-request.run.ended"));
-        Assert.That(fixture.Logs.Messages, Has.None.Contains(token).And.None.Contains("PRIVATE KEY"));
+        Assert.That((await fixture.RowAsync(request.Id)).State, Is.EqualTo(ScriptRequestState.Unknown));
+        Assert.That(github.Live, Is.Empty);
     }
 
     [Test, Parallelizable, Category("Unit")]

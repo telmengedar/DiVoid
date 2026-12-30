@@ -80,7 +80,7 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
         string[] folders = [.. SharedFolders, work];
         long bytesBefore = await DiskAsync(folders, "--block-size=1");
         long entriesBefore = await DiskAsync(folders, "--inodes");
-        ScriptOutputTail output = new(limits.OutputBytes);
+        ScriptOutputTail output = new(limits.OutputBytes, run.Checkout?.Token);
         Stopwatch elapsed = Stopwatch.StartNew();
         using Process trigger = Launch(AsScriptUser("/bin/sh", "-c", "read line; kill -9 -1"), "/");
         using Process process = run.Checkout == null

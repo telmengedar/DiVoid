@@ -138,9 +138,10 @@ public sealed class ScriptRequestFixture : IDisposable {
     /// <param name="expiryWorker">Whether overdue requests are ended in the background.</param>
     /// <param name="github">The GitHub the app of the host belongs to, no app without one.</param>
     /// <param name="processes">A runner which starts processes, in place of the fake one.</param>
+    /// <param name="settings">Further configuration.</param>
     /// <returns>The running fixture.</returns>
     public static async Task<ScriptRequestFixture> CreateAsync(bool onPostgres = false, bool expiryWorker = true, GitHubStandIn? github = null,
-        IScriptRunner? processes = null) {
+        IScriptRunner? processes = null, Dictionary<string, string?>? settings = null) {
         EmbeddingPostgresDatabase? pg = null;
         if (onPostgres) {
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("POSTGRES_CONNECTION")))
@@ -163,6 +164,9 @@ public sealed class ScriptRequestFixture : IDisposable {
             configuration["Scripts:GitHubAppId"] = GitHubStandIn.AppId;
             configuration["Scripts:GitHubPrivateKey"] = github.PrivateKey;
         }
+
+        foreach ((string key, string? value) in settings ?? [])
+            configuration[key] = value;
 
         IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule(processes ?? runner, github?.Addresses ?? Unreachable)], services => {
             if (pg != null) {
