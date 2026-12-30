@@ -4,7 +4,7 @@ function nameOf(character: string): string {
   return `[U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}]`;
 }
 
-/** Shows text from others as it is stored: what would be invisible or reorder it is named instead.
+/** Shows text from others with invisible and direction-control characters named; right-to-left letters still draw right to left.
  * @param text Text to show.
  */
 export function PlainText({ text }: { text: string }) {
