@@ -53,7 +53,7 @@ public static class ScriptStepCheck {
             title = Limit(line, body) ?? title;
 
         ScriptCondition[] conditions = (step.Conditions ?? []).Select(condition => Condition(condition, step.Path, body, access)).ToArray();
-        foreach (ScriptAccessPath line in lines.Where(line => line.RequireOldValue))
+        foreach (ScriptAccessPath line in lines.Where(line => line.PatchPaths != null))
             RequireOldValues(line, body, conditions);
 
         return new() {
@@ -174,10 +174,11 @@ public static class ScriptStepCheck {
                 throw new ArgumentException($"A negative '{line.NegativeField}' needs '{line.NegativeRequiresTrue}': true");
         }
 
-        if (line.PatchPaths != null && !(body is JsonArray operations && operations.All(operation => Patches(operation, line.PatchPaths)) &&
+        if (line.PatchPaths != null && !(body is JsonArray { Count: > 0 } operations &&
+                                         operations.All(operation => Patches(operation, line.PatchPaths)) &&
                                          operations.Select(Target).Distinct(StringComparer.OrdinalIgnoreCase).Count() == operations.Count))
             throw new ArgumentException(
-                $"{line.Method} {line.Path} takes a JSON Patch list which replaces {string.Join(", ", line.PatchPaths)} only, each once");
+                $"{line.Method} {line.Path} takes a JSON Patch list which replaces {string.Join(", ", line.PatchPaths)} only, each once with its new value");
 
         if (line.ValueField == null)
             return null;
@@ -191,7 +192,8 @@ public static class ScriptStepCheck {
 
     static bool Patches(JsonNode operation, string[] allowed) =>
         operation is JsonObject entry && entry.All(pair => PatchNames.Contains(pair.Key, StringComparer.OrdinalIgnoreCase)) &&
-        Replaces(entry) && allowed.Contains(Target(entry), StringComparer.OrdinalIgnoreCase);
+        Replaces(entry) && ScriptFields.TryGetIgnoringCase(entry, "value", out _) &&
+        allowed.Contains(Target(entry), StringComparer.OrdinalIgnoreCase);
 
     static ScriptAccessPath[] Lines(ScriptAccess access, string method, string path) {
         if (path == null || !Address.IsMatch(path) || PathOf(path).Split('/').Any(segment => segment is "." or ".."))

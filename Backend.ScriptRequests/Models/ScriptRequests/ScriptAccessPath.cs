@@ -32,9 +32,6 @@ public sealed class ScriptAccessPath {
     /// <summary>The body field which has to be <c>true</c> when <see cref="NegativeField"/> is negative.</summary>
     public string NegativeRequiresTrue { get; set; }
 
-    /// <summary>The only targets the JSON Patch list of the body may name.</summary>
+    /// <summary>The only targets the JSON Patch list of the body may replace, each needing a condition on its old value.</summary>
     public string[] PatchPaths { get; set; }
-
-    /// <summary>Whether every target of the JSON Patch list needs a condition on its old value.</summary>
-    public bool RequireOldValue { get; set; }
 }

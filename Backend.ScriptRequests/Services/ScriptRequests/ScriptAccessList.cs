@@ -53,8 +53,7 @@ public sealed class ScriptAccessList {
 
     static bool IsComplete(ScriptAccessPath line) =>
         line.ValueField == null == (line.Values == null) &&
-        line.NegativeField == null == (line.NegativeRequiresTrue == null) &&
-        (!line.RequireOldValue || line.PatchPaths != null);
+        line.NegativeField == null == (line.NegativeRequiresTrue == null);
 
     static string Refusal(string name, ScriptAccess access, ScriptCatalog catalog) {
         if (catalog.Knows(name))

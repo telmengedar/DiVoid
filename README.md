@@ -293,8 +293,7 @@ The accesses are deployment configuration, `Scripts:Access:<name>`: `Kind` (`htt
 | `ValueField` with `Values` | the body field may only have these values |
 | `Require` | list of body fields which must be present and not empty |
 | `NegativeField` with `NegativeRequiresTrue` | a negative number needs the other field `true` |
-| `PatchPaths` | the body is a JSON Patch list which only replaces these paths, each once |
-| `RequireOldValue` | with `PatchPaths`: every replaced path needs a condition on its old value |
+| `PatchPaths` | the body is a JSON Patch list which only replaces these paths, each once with its `value`; every replaced path needs a condition on its old value |
 
 An access with an unknown key, a single value where a list belongs or half a limit is left out, and the log says why (`event=script-access.refused`).
 
