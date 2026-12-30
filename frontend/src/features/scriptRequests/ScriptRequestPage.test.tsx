@@ -10,6 +10,7 @@ import { createApiClient } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/constants';
 import type { ScriptRequestDetails, UserDetails } from '@/types/divoid';
 import { parseApiTime } from '@/features/apiKeys/apiKeyRows';
+import { CHANGE_DECLARATION, CHANGE_STEPS, PROMOTE_DECLARATION } from './scriptRequestFixtures';
 
 const session = vi.hoisted(() => ({
   mode: 'oidc',
@@ -26,6 +27,7 @@ vi.mock('@/components/layout', () => ({ AppShell: ({ children }: { children: Rea
 const waiting: ScriptRequestDetails = {
   id: 7,
   script: 'promote',
+  declaration: PROMOTE_DECLARATION,
   text: '#!/bin/sh\n# <img src=x onerror="alert(1)">\necho "$1"\n',
   parameters: { repository: 'owner/name', target: 'master' },
   link: 'https://github.com/owner/name/compare/master...abc',
@@ -101,7 +103,9 @@ describe('ScriptRequestPage before a decision', () => {
 
     expect(await screen.findByRole('heading', { name: '#7 promote' })).toBeInTheDocument();
     expect(screen.getByText('waiting')).toBeInTheDocument();
-    expect(screen.getByText('User id 2 ([agent])', { normalizer: (text) => text })).toBeInTheDocument();
+    expect(screen.getByText('Asked by').nextElementSibling?.textContent).toBe('User id 2 ([agent])');
+    expect(screen.getByText('Time limit').nextElementSibling).toHaveTextContent('10 minutes');
+    expect(screen.getByText('GitHub token').nextElementSibling).toHaveTextContent('Used by this run');
     expect(screen.getByText(waiting.reason)).toBeInTheDocument();
     expect(screen.getByText('owner/name')).toBeInTheDocument();
     expect(screen.getByText('Parameter target')).toBeInTheDocument();
@@ -140,7 +144,7 @@ describe('ScriptRequestPage deciding', () => {
     expect(await screen.findByText('Released. The script is running.')).toBeInTheDocument();
     expect(decisions).toEqual([{ verb: 'approval', body: '', authorization: 'Bearer browser-token' }]);
     expect(screen.queryByRole('button', { name: 'Yes, run it' })).not.toBeInTheDocument();
-    expect(screen.getByText(/Releaser|User id 1/, { selector: 'dd' })).toBeInTheDocument();
+    expect(screen.getByText('Decided by').nextElementSibling).toHaveTextContent(/Releaser|User id 1/);
 
     stored = { ...stored, state: 'Succeeded', exitCode: 0, output: 'done <b>not markup</b>', finishedAt: '2026-12-30T14:06:00' };
 
@@ -423,5 +427,255 @@ describe('ScriptRequestPage without a request', () => {
 
     expect(await screen.findByText('The request could not be reloaded. Something broke')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '#7 promote' })).toBeInTheDocument();
+  });
+});
+
+describe('ScriptRequestPage of a known script and what its declaration says', () => {
+  it.each([
+    [45, '45 seconds'],
+    [60, '1 minute'],
+    [300, '5 minutes'],
+    [900, '10 minutes'],
+  ])('shows a time limit of %i seconds as %s, and that no GitHub token is used', async (seconds, shown) => {
+    stored = { ...waiting, declaration: JSON.stringify({ timeLimitSeconds: seconds }) };
+    open();
+
+    expect(await screen.findByText('Time limit')).toBeInTheDocument();
+    expect(screen.getByText('Time limit').nextElementSibling).toHaveTextContent(shown);
+    expect(screen.getByText('GitHub token').nextElementSibling).toHaveTextContent('Not used');
+  });
+});
+
+const change: ScriptRequestDetails = {
+  ...waiting,
+  script: 'mamgo',
+  text: CHANGE_STEPS,
+  declaration: CHANGE_DECLARATION,
+  checksum: '0f3a',
+  parameters: {},
+  link: null,
+  reason: 'Set the company of feed source 148; undo by clearing it.',
+};
+
+const SUMMARY = 'Changes in mamgo production (https://api.mamgo.io): 6 steps, one after the other. If one fails, the earlier ones stay.';
+const precedes = (first: Node, second: Node) =>
+  Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+async function openChange(overrides: Partial<ScriptRequestDetails> = {}) {
+  stored = { ...change, ...overrides };
+  const user = open();
+  await screen.findByRole('heading', { name: '#7 mamgo' });
+  return user;
+}
+
+const step = (number: number) => screen.getByRole('region', { name: `Step ${number}` });
+const rows = (number: number) => [...step(number).querySelectorAll('div, p')].map((row) => row.textContent);
+const codes = (number: number) => [...step(number).querySelectorAll('code')].map((code) => code.textContent);
+
+describe('ScriptRequestPage of a free change', () => {
+  it('shows every step before the reason', async () => {
+    await openChange();
+    const summary = screen.getByText(SUMMARY);
+    const reason = screen.getByText(change.reason);
+    const cards = screen.getAllByRole('region', { name: /^Step / });
+
+    expect(cards).toHaveLength(6);
+    for (const card of cards) {
+      expect(precedes(summary, card)).toBe(true);
+      expect(precedes(card, reason)).toBe(true);
+    }
+    expect(precedes(reason, screen.getByRole('button', { name: 'Yes, send it' }))).toBe(true);
+    expect(screen.queryByRole('region', { name: 'Script' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Time limit')).not.toBeInTheDocument();
+    expect(decisions).toEqual([]);
+  });
+
+  it('names a single step as one, and the access by its name when it has no description', async () => {
+    const declared = JSON.parse(CHANGE_DECLARATION);
+    delete declared.Target.Description;
+    await openChange({ text: JSON.stringify([JSON.parse(CHANGE_STEPS)[5]]), declaration: JSON.stringify(declared) });
+
+    expect(screen.getByText(/^Changes in mamgo \(https:\/\/api.mamgo.io\): 1 step, one after/)).toBeInTheDocument();
+  });
+
+  it('shows the topic as title and method and path below it', async () => {
+    await openChange();
+
+    expect(within(step(5)).getByRole('heading', { name: '5. jobpool.evaluate' })).toBeInTheDocument();
+    expect(within(step(5)).getByText('POST /v1/tickets')).toBeInTheDocument();
+    expect(within(step(1)).getByRole('heading', { name: '1. PATCH /v1/feedsources/148' })).toBeInTheDocument();
+  });
+
+  it('shows that a value keeps working, and the fixed lines of the access', async () => {
+    await openChange();
+
+    expect(within(step(1)).getByText('Keeps working until changed again')).toBeInTheDocument();
+    expect(within(step(2)).getByText('Switching autorefill on cannot be undone')).toBeInTheDocument();
+    expect(within(step(2)).queryByText('Keeps working until changed again')).not.toBeInTheDocument();
+  });
+
+  it('shows the old value where the server says a condition states it', async () => {
+    await openChange();
+
+    expect(rows(1)).toContain('Old value: companyId is there and empty (null)read from /v1/feedsources/148');
+    expect(rows(2)).toContain('Old value: monthlybudget is 100.0read from /v1/wallets/7');
+    expect(within(step(1)).queryByText('Old value is not checked')).not.toBeInTheDocument();
+  });
+
+  it('says when the old value is not checked', async () => {
+    await openChange();
+
+    expect(within(step(5)).getByText('Old value is not checked')).toBeInTheDocument();
+    expect(within(step(6)).getByText('Old value is not checked')).toBeInTheDocument();
+    expect(within(step(6)).getByText('No body')).toBeInTheDocument();
+  });
+
+  it('shows other conditions with their path', async () => {
+    await openChange();
+
+    expect(rows(1)).toEqual(expect.arrayContaining([
+      'Other condition: name is "Fraö\\nx"read from /v1/feedsources/149',
+      'Other condition: gone is missingread from /v1/feedsources/149',
+      'Other condition: the answer has 0 entriesread from /v1/feedsources/149',
+    ]));
+  });
+
+  it('names the list whose entries a condition counts', async () => {
+    const steps = JSON.parse(CHANGE_STEPS);
+    steps[0].Conditions[3].Field = ['feeds', 'a\nb'];
+    await openChange({ text: JSON.stringify(steps) });
+
+    expect(rows(1)).toContain('Other condition: the list feeds › a\\nb has 0 entriesread from /v1/feedsources/149');
+  });
+
+  it('writes the body with one field per line and every number as it is sent', async () => {
+    await openChange();
+
+    expect(within(step(2)).getAllByRole('listitem').map((line) => line.textContent)).toEqual([
+      '- op: "replace"path: "/monthlybudget"value: 250.50',
+      'op: "replace"',
+      'path: "/monthlybudget"',
+      'value: 250.50',
+    ]);
+    expect(codes(5)).toEqual(expect.arrayContaining(['1e3', 'null', 'true', '[]', '{}', '"<>&\'+\\"\\\\"']));
+    expect(codes(3)).toEqual(expect.arrayContaining(['5.0', '123456789012345678901234567890', '0.10']));
+  });
+
+  it('shows field, old value, new value and that the rest is sent back as read', async () => {
+    await openChange();
+
+    expect(rows(3)).toContain('Field: jobStructure › salary');
+    expect(rows(3)).toContain('Old value: missing (the field is not there)');
+    expect(within(step(3)).getByText('The rest of the record is sent back as read.')).toBeInTheDocument();
+    expect(rows(4)).toContain('Old value: null');
+    expect(rows(4)).toContain('New value: "x"');
+  });
+
+  it('draws text values differently from field names, numbers and booleans', async () => {
+    await openChange();
+    const body = within(step(5));
+
+    expect(body.getByText('"jobpool.evaluate"').closest('code')).toHaveClass('bg-sky-100');
+    expect(body.getByText('1e3').closest('code')).not.toHaveClass('bg-sky-100');
+    expect(body.getByText('topic').closest('code')).toBeNull();
+  });
+
+  it('draws a line break in a value as text', async () => {
+    await openChange();
+
+    expect(codes(3)).toContain('"a\\nb"');
+    expect(codes(3).join('')).not.toContain('\n');
+  });
+
+  it('marks a text value that is JSON, and no other', async () => {
+    await openChange();
+    const marks = screen.getAllByText('This text is itself JSON; names doubled inside it are not found.');
+
+    expect(marks).toHaveLength(1);
+    expect(marks[0].previousElementSibling?.textContent).toBe('"{\\"a\\":1}"');
+  });
+
+  it('shows the reason as the agent\'s words', async () => {
+    await openChange();
+    const frame = within(screen.getByRole('region', { name: 'The agent\'s words' }));
+
+    expect(frame.getByRole('heading', { name: 'The agent\'s words, not checked by DiVoid' })).toBeInTheDocument();
+    expect(frame.getByText(change.reason)).toBeInTheDocument();
+    expect(frame.getByText('Asked by').nextElementSibling?.textContent).toBe('User id 2 ([agent])');
+    expect(screen.getAllByText('Reason')).toHaveLength(1);
+  });
+
+  it('sends the checksum with the yes and words the run', async () => {
+    const user = await openChange();
+    await user.click(screen.getByRole('button', { name: 'Yes, send it' }));
+
+    await waitFor(() => expect(decisions).toHaveLength(1));
+    expect(decisions[0].verb).toBe('approval');
+    expect(JSON.parse(decisions[0].body)).toEqual({ checksum: '0f3a' });
+  });
+
+  it.each([
+    ['Running', 'Released. The calls are being sent.'],
+    ['Succeeded', 'Every call was accepted. That does not prove its effect.'],
+    ['Failed', 'The run failed. The output says how far it got.'],
+    ['Refused', 'Refused. Nothing was sent.'],
+    ['Expired', 'Expired without a decision. Nothing was sent.'],
+  ] as const)('words a change which is %s', async (state, outcome) => {
+    await openChange({ state, output: 'step 1: accepted with 200' });
+
+    expect(screen.getByText(outcome)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Output' })).toHaveTextContent('step 1: accepted with 200');
+    expect(screen.queryByRole('button', { name: 'Yes, send it' })).not.toBeInTheDocument();
+  });
+});
+
+const altered = (alter: (steps: Record<string, unknown>[]) => void) => {
+  const steps = JSON.parse(CHANGE_STEPS);
+  alter(steps);
+  return JSON.stringify(steps);
+};
+const declaredAs = (values: Record<string, unknown>) =>
+  JSON.stringify({ ...JSON.parse(CHANGE_DECLARATION), ...values });
+
+describe('ScriptRequestPage of a request it does not know', () => {
+  it.each([
+    ['unknown kind', { declaration: declaredAs({ Kind: 'postgres' }) }],
+    ['no target', { declaration: declaredAs({ Target: null }) }],
+    ['unknown form', { text: altered((steps) => { steps[0].Form = 'statement'; }) }],
+    ['unknown part of a step', { text: altered((steps) => { steps[0].Headers = 'x'; }) }],
+    ['unknown expectation', { text: altered((steps) => { steps[0].Conditions = [{ Path: '/a', Field: [], Expect: 'above', OldValue: false }]; }) }],
+    ['expected value left out', { text: altered((steps) => { steps[0].Conditions = [{ Path: '/a', Field: ['a'], Expect: 'value', OldValue: true }]; }) }],
+    ['body which is no JSON', { text: altered((steps) => { steps[0].Body = '{'; }) }],
+    ['no steps', { text: '[]' }],
+    ['steps which are no JSON', { text: 'DELETE FROM x' }],
+    ['declaration which is no JSON', { declaration: '{' }],
+  ])('%s offers no yes', async (_, overrides) => {
+    const user = await openChange(overrides);
+    const no = screen.getByRole('button', { name: 'No' });
+
+    expect(screen.queryByRole('button', { name: /^Yes/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /^Step / })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Request as stored' })).toBeInTheDocument();
+    expect(screen.getByText(/so it offers no Yes/)).toBeInTheDocument();
+    expect(no.parentElement).toHaveClass('justify-end');
+
+    await user.click(no);
+    await user.click(screen.getByRole('button', { name: 'Send No' }));
+    await waitFor(() => expect(decisions.map(({ verb }) => verb)).toEqual(['refusal']));
+  });
+});
+
+describe('ScriptRequestPage drawing order', () => {
+  it('draws right-to-left letters in stored order', async () => {
+    const hebrew = '\u05d0 ; \u05d1';
+    await openChange({
+      reason: hebrew,
+      output: hebrew,
+      text: altered((steps) => { steps[0].Body = JSON.stringify({ [hebrew]: hebrew }); }),
+    });
+
+    const drawn = screen.getAllByText((_, node) => node?.tagName === 'BDO' && (node.textContent ?? '').includes(hebrew));
+    expect(drawn).toHaveLength(4);
+    for (const element of drawn) expect(element).toHaveAttribute('dir', 'ltr');
   });
 });

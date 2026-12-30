@@ -75,7 +75,7 @@ export function useUser(id: number, enabled: boolean) {
 }
 
 /** What a person decided about a request. */
-export type ScriptDecision = { approve: true } | { approve: false; reason: string };
+export type ScriptDecision = { approve: true; checksum?: string | null } | { approve: false; reason: string };
 
 /** Sends a decision about a request given at call time; it is never queued or repeated. */
 export function useDecideScriptRequest() {
@@ -85,7 +85,10 @@ export function useDecideScriptRequest() {
     networkMode: 'always',
     mutationFn: ({ id, decision }: { id: number; decision: ScriptDecision }) =>
       decision.approve
-        ? client.post<ScriptRequestDetails>(API.SCRIPT_REQUESTS.APPROVAL(id))
+        ? client.post<ScriptRequestDetails>(
+            API.SCRIPT_REQUESTS.APPROVAL(id),
+            decision.checksum ? { checksum: decision.checksum } : undefined,
+          )
         : client.post<ScriptRequestDetails>(API.SCRIPT_REQUESTS.REFUSAL(id), {
             reason: decision.reason || undefined,
           }),

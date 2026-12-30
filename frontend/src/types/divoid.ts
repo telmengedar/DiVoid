@@ -240,6 +240,8 @@ export interface ScriptRequestDetails {
   id: number;
   script: string;
   text: string;
+  declaration: string;
+  checksum?: string | null;
   parameters: Record<string, string>;
   link?: string | null;
   reason: string;
