@@ -35,15 +35,14 @@ public class MessageService : IMessageService {
 
 
     /// <inheritdoc />
-    public async Task<MessageDetails> Create(long callerId, MessageDetails details) {
-        long id = await Insert(callerId, details);
+    public async Task<MessageDetails> Create(long callerId, MessageDetails details, CancellationToken ct = default) {
+        long id = await units.RunAsync(work => InsertAsync(database, callerId, details, work), serializable: false, ct);
         return await GetById(callerId, isAdmin: true, id);
     }
 
     /// <inheritdoc />
-    public Task<long> Insert(long callerId, MessageDetails details, UnitOfWork work = null) => work == null
-        ? units.RunAsync(own => InsertAsync(database, callerId, details, own), serializable: false)
-        : InsertAsync(database, callerId, details, work);
+    public Task<long> Insert(long callerId, MessageDetails details, UnitOfWork work) =>
+        InsertAsync(database, callerId, details, work);
 
     internal static async Task<long> InsertAsync(IEntityManager database, long callerId, MessageDetails details, UnitOfWork work) {
         if (details.RecipientId is null or <= 0)
@@ -149,7 +148,7 @@ public class MessageService : IMessageService {
 
 
     /// <inheritdoc />
-    public Task Delete(long callerId, bool isAdmin, long id) => units.RunAsync(async work => {
+    public Task Delete(long callerId, bool isAdmin, long id, CancellationToken ct = default) => units.RunAsync(async work => {
         Message message = await database.Load<Message>(m => m.RecipientId).Where(m => m.Id == id).ExecuteEntityAsync(work.Transaction);
         DeleteOperation<Message> operation = database.Delete<Message>();
         if (isAdmin)
@@ -159,7 +158,7 @@ public class MessageService : IMessageService {
         if (await operation.ExecuteAsync(work.Transaction) == 0)
             throw new NotFoundException<Message>(id);
         work.RecordMessage(message.RecipientId);
-    }, serializable: false);
+    }, serializable: false, ct);
 
 
     /// <inheritdoc />

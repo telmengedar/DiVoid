@@ -36,6 +36,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\Backend*\**\*.cs" Exclude="..\Backend*.tests\**;..\Backend*\bin\**;..\Backend*\obj\**" LogicalName="source/%(RecursiveDir)%(Filename).cs" WithCulture="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="NUnit.Framework" />
   </ItemGroup>
 

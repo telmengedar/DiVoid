@@ -19,8 +19,9 @@ public interface INodeService
     /// <param name="node">node to create</param>
     /// <param name="callerId">DiVoid user-id of the authenticated caller; becomes the node's OwnerId</param>
     /// <param name="isAdmin">Whether the caller has effective administrator access.</param>
+    /// <param name="ct">ends the wait and the write when the caller is gone</param>
     /// <returns>created node</returns>
-    Task<NodeDetails> CreateNode(NodeDetails node, long callerId, bool isAdmin = false);
+    Task<NodeDetails> CreateNode(NodeDetails node, long callerId, bool isAdmin = false, CancellationToken ct = default);
 
     /// <summary>
     /// creates a node as part of a unit of work of the caller
@@ -164,7 +165,8 @@ public interface INodeService
     /// <param name="nodeId">id of node to delete</param>
     /// <param name="callerId">DiVoid user-id of the caller; used for per-node access check</param>
     /// <param name="isAdmin">true when the caller holds the admin permission</param>
-    Task Delete(long nodeId, long callerId, bool isAdmin);
+    /// <param name="ct">ends the wait and the write when the caller is gone</param>
+    Task Delete(long nodeId, long callerId, bool isAdmin, CancellationToken ct = default);
 
     /// <summary>
     /// links nodes. if the pair is already linked (either direction), this is an idempotent
@@ -177,7 +179,8 @@ public interface INodeService
     /// <param name="isAdmin">true when the caller holds the admin permission</param>
     /// <param name="linkType">direction semantics for a newly-created edge; defaults to <see cref="Models.Nodes.LinkType.None"/> (undirected)</param>
     /// <param name="context">optional free-text label for a newly-created edge, read source→target; defaults to null</param>
-    Task LinkNodes(long sourceNodeId, long targetNodeId, long callerId, bool isAdmin, LinkType linkType = LinkType.None, string context = null);
+    /// <param name="ct">ends the wait and the write when the caller is gone</param>
+    Task LinkNodes(long sourceNodeId, long targetNodeId, long callerId, bool isAdmin, LinkType linkType = LinkType.None, string context = null, CancellationToken ct = default);
 
     /// <summary>
     /// removes a link between nodes
@@ -186,7 +189,8 @@ public interface INodeService
     /// <param name="targetNodeId">id of second node</param>
     /// <param name="callerId">DiVoid user-id of the caller; write required on source node</param>
     /// <param name="isAdmin">true when the caller holds the admin permission</param>
-    Task UnlinkNodes(long sourceNodeId, long targetNodeId, long callerId, bool isAdmin);
+    /// <param name="ct">ends the wait and the write when the caller is gone</param>
+    Task UnlinkNodes(long sourceNodeId, long targetNodeId, long callerId, bool isAdmin, CancellationToken ct = default);
 
     /// <summary>
     /// patches an existing link's <see cref="Models.Nodes.NodeLink.LinkType"/>/<see cref="Models.Nodes.NodeLink.Context"/>,
@@ -228,8 +232,9 @@ public interface INodeService
     /// <param name="hook">subscription tuple</param>
     /// <param name="callerId">authenticated user id</param>
     /// <param name="isAdmin">admin permission</param>
+    /// <param name="ct">ends the wait and the write when the caller is gone</param>
     /// <returns>registered subscription</returns>
-    Task<NodeHook> RegisterHook(NodeHook hook, long callerId, bool isAdmin);
+    Task<NodeHook> RegisterHook(NodeHook hook, long callerId, bool isAdmin, CancellationToken ct = default);
 
     /// <summary>lists a user's subscriptions</summary>
     /// <param name="nodeId">optional watched node filter</param>
@@ -243,7 +248,8 @@ public interface INodeService
     /// <param name="hook">subscription tuple</param>
     /// <param name="callerId">authenticated user id</param>
     /// <param name="isAdmin">admin permission</param>
-    Task DeleteHook(NodeHook hook, long callerId, bool isAdmin);
+    /// <param name="ct">ends the wait and the write when the caller is gone</param>
+    Task DeleteHook(NodeHook hook, long callerId, bool isAdmin, CancellationToken ct = default);
 
     /// <summary>positions a node still at the origin</summary>
     /// <param name="nodeId">node id</param>

@@ -50,16 +50,17 @@ namespace Backend.Controllers.V1
         /// on Postgres, creates a name-only embedding for the new node if its name is non-empty and <c>skipEmbedding</c> is not true.
         /// </summary>
         /// <param name="node">node to create</param>
+        /// <param name="ct">cancellation token bound to the HTTP request lifetime</param>
         /// <returns>created node</returns>
         [HttpPost]
         [Authorize(Policy = "write")]
-        public Task<NodeDetails> CreateNode([FromBody] NodeDetails node)
+        public Task<NodeDetails> CreateNode([FromBody] NodeDetails node, CancellationToken ct)
         {
             logger.LogInformation("Creating node '{name}'", node.Name);
             (long callerId, bool isAdmin) = ResolveCaller();
             if (node.Content != null)
                 logger.LogWarning("event=request.fields.refused route={Route} callerId={CallerId} fields={Fields}", "POST /api/nodes", callerId, "content");
-            return nodeService.CreateNode(node, callerId, isAdmin);
+            return nodeService.CreateNode(node, callerId, isAdmin, ct);
         }
 
         /// <summary>
@@ -220,13 +221,14 @@ namespace Backend.Controllers.V1
         /// deletes an existing node
         /// </summary>
         /// <param name="nodeId">id of node to delete</param>
+        /// <param name="ct">cancellation token bound to the HTTP request lifetime</param>
         [HttpDelete("{nodeId:long}")]
         [Authorize(Policy = "write")]
-        public Task Delete(long nodeId)
+        public Task Delete(long nodeId, CancellationToken ct)
         {
             logger.LogInformation("Deleting node '{nodeId}'", nodeId);
             (long callerId, bool isAdmin) = ResolveCaller();
-            return nodeService.Delete(nodeId, callerId, isAdmin);
+            return nodeService.Delete(nodeId, callerId, isAdmin, ct);
         }
 
         /// <summary>
@@ -236,13 +238,14 @@ namespace Backend.Controllers.V1
         /// <param name="targetNodeId">id of second node</param>
         /// <param name="linkType">direction semantics for a newly-created edge; defaults to <see cref="LinkType.None"/> (undirected)</param>
         /// <param name="context">optional free-text label for a newly-created edge, read source→target</param>
+        /// <param name="ct">cancellation token bound to the HTTP request lifetime</param>
         [HttpPost("{sourceNodeId:long}/links")]
         [Authorize(Policy = "write")]
-        public Task LinkNodes(long sourceNodeId, [FromBody] long targetNodeId, [FromQuery] LinkType linkType = LinkType.None, [FromQuery] string context = null)
+        public Task LinkNodes(long sourceNodeId, [FromBody] long targetNodeId, [FromQuery] LinkType linkType = LinkType.None, [FromQuery] string context = null, CancellationToken ct = default)
         {
             logger.LogInformation("Linking node '{targetNodeId}' to '{sourceNodeId}'", targetNodeId, sourceNodeId);
             (long callerId, bool isAdmin) = ResolveCaller();
-            return nodeService.LinkNodes(sourceNodeId, targetNodeId, callerId, isAdmin, linkType, context);
+            return nodeService.LinkNodes(sourceNodeId, targetNodeId, callerId, isAdmin, linkType, context, ct);
         }
 
         /// <summary>
@@ -250,13 +253,14 @@ namespace Backend.Controllers.V1
         /// </summary>
         /// <param name="sourceNodeId">id of first node</param>
         /// <param name="targetNodeId">id of second node</param>
+        /// <param name="ct">cancellation token bound to the HTTP request lifetime</param>
         [HttpDelete("{sourceNodeId:long}/links/{targetNodeId}")]
         [Authorize(Policy = "write")]
-        public Task UnlinkNodes(long sourceNodeId, long targetNodeId)
+        public Task UnlinkNodes(long sourceNodeId, long targetNodeId, CancellationToken ct)
         {
             logger.LogInformation("Unlinking '{targetNodeId}' from '{sourceNodeId}'", targetNodeId, sourceNodeId);
             (long callerId, bool isAdmin) = ResolveCaller();
-            return nodeService.UnlinkNodes(sourceNodeId, targetNodeId, callerId, isAdmin);
+            return nodeService.UnlinkNodes(sourceNodeId, targetNodeId, callerId, isAdmin, ct);
         }
 
         /// <summary>

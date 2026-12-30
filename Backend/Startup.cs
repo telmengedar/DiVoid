@@ -74,6 +74,7 @@ public class Startup
     /// <param name="services">service collection to add services to</param>
     public void ConfigureServices(IServiceCollection services)
     {
+        ReserveThreadsForWrites();
         services.AddErrorHandlers();
         // Override the built-in PropertyNotFoundHandler (which maps to 404) and add
         // NotSupportedExceptionHandler; both map PATCH-input errors to HTTP 400.
@@ -94,6 +95,7 @@ public class Startup
         services.AddTransient<IErrorHandler, AuthorizationFailedExceptionHandler>();
         services.AddTransient<IErrorHandler, MessageReplyExceptionHandler>();
         services.AddTransient<IErrorHandler, CallerGoneExceptionHandler>();
+        services.AddTransient<IErrorHandler, DatabaseBusyExceptionHandler>();
         services.AddTransient<IErrorHandler, UnhandledExceptionHandler>();
         services.AddLogging(options =>
         {
@@ -118,7 +120,7 @@ public class Startup
         services.AddSingleton<ChangeHub>();
         services.AddHostedService(provider => provider.GetRequiredService<ChangeHub>());
         services.AddTransient<INodeChangeObserver, NodeHookNotifier>();
-        services.AddTransient<UnitOfWorkRunner>();
+        services.AddSingleton<UnitOfWorkRunner>();
         services.AddTransient<IChannelRecipientBinding, ChannelRecipientBinding>();
         services.AddTransient<INodeService, NodeService>();
         services.AddTransient<IOnboardingService, OnboardingService>();
@@ -257,6 +259,11 @@ public class Startup
         }
         services.AddHostedService<EmbeddingModelGuardService>();
         services.AddHostedService<StartupWarningService>();
+    }
+
+    static void ReserveThreadsForWrites() {
+        ThreadPool.GetMinThreads(out int workers, out int completionPorts);
+        ThreadPool.SetMinThreads(workers + UnitOfWorkRunner.ConcurrentUnits, completionPorts);
     }
 
     static string ExtractRequiredPermission(HttpContext context) {
