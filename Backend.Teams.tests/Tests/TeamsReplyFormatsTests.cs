@@ -250,6 +250,21 @@ public class TeamsReplyFormatsTests {
         Assert.That(fixture.Host.Connector.Methods, Is.Empty);
     }
 
+    /// <summary>A formatted reply is stored with the digest of its payload without null entries.</summary>
+    /// <returns>The asynchronous test operation.</returns>
+    [Test, Parallelizable]
+    public async Task ReplyAsync_CardAndMentionsAbsent_StoresDigestWithoutNullEntries() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = new(database);
+        long id = await Receive(fixture);
+
+        using HttpResponseMessage sent = await Post(fixture, id, true, new() { Body = "first", Format = "markdown" }, Guid.NewGuid());
+
+        Assert.That(sent.StatusCode, Is.EqualTo(HttpStatusCode.OK), await sent.Content.ReadAsStringAsync());
+        Assert.That((await database.Entities.Load<TeamsMessageReply>().ExecuteEntityAsync()).BodyHash,
+            Is.EqualTo("107939084A3BF042A186EB2DF1EA0E68FDDBB20F50F2D3E138FBA2490E1851FA"));
+    }
+
     /// <summary>Checks definitive failures permit only the existing singular replacement policy.</summary>
     /// <param name="plural">Whether the key must remain immutable after a rejection.</param>
     /// <returns>The asynchronous test operation.</returns>

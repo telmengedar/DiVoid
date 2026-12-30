@@ -495,6 +495,22 @@ public sealed class TeamsFileSendTests {
         using HttpResponseMessage other = await Stage(fixture, Guid.NewGuid(), message, caller: db.OtherId); Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
 
+    /// <summary>A file reply without description is stored with the digest of its payload without null entries.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    [Parallelizable]
+    public async Task ReplyAsync_FileWithoutDescription_StoresDigestWithoutNullEntries() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false); using TeamsRoutingFixture fixture = new(db);
+        long message = await Seed(fixture); Guid id = Guid.Parse("7c1a9e02-3b4d-4f6a-8e21-5d90ab4c7e13"); await Ok(await Stage(fixture, id, message));
+        MessageReplyRequest request = new() { ReplyId = id.ToString("D"), Format = "file", File = Descriptor() };
+
+        using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "replies"), fixture.UserToken(db.RecipientId),
+            new StringContent(Json.WriteString(request), Encoding.UTF8, "application/json"));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        Assert.That((await db.Entities.Load<TeamsFileTransfer>().ExecuteEntityAsync()).BodyHash, Is.EqualTo("07AF00841C9DB5A054FB989D456700A7375BDDE035C0FE65968F35C424CDACD2"));
+    }
+
     /// <summary>The stage answer is accepted unchanged as the reply file, a misspelled descriptor field is not.</summary>
     /// <returns>The asynchronous boundary check.</returns>
     [Test]
