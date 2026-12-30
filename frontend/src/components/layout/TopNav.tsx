@@ -12,8 +12,9 @@
 import { Link, NavLink } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AppSession';
 import { useWhoami } from '@/features/auth/useWhoami';
+import { useScriptRequestsOffered } from '@/features/scriptRequests/useScriptRequests';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { LogOut, Network, ListTodo, Search, BookOpen, KeyRound } from 'lucide-react';
+import { LogOut, Network, ListTodo, Search, BookOpen, KeyRound, SquareTerminal } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { ROUTES } from '@/lib/constants';
 import { ThemeToggle } from './ThemeToggle';
@@ -50,6 +51,22 @@ function ApiKeysMenuItem() {
       >
         <KeyRound size={14} aria-hidden="true" />
         API keys
+      </Link>
+    </DropdownMenu.Item>
+  );
+}
+
+function ScriptRequestsMenuItem() {
+  if (!useScriptRequestsOffered()) return null;
+
+  return (
+    <DropdownMenu.Item asChild>
+      <Link
+        to={ROUTES.SCRIPT_REQUESTS}
+        className="flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer text-sm outline-none hover:bg-muted focus:bg-muted"
+      >
+        <SquareTerminal size={14} aria-hidden="true" />
+        Script requests
       </Link>
     </DropdownMenu.Item>
   );
@@ -130,6 +147,7 @@ export function TopNav() {
                 </>
               )}
 
+              <ScriptRequestsMenuItem />
               <ApiKeysMenuItem />
 
               <DropdownMenu.Item

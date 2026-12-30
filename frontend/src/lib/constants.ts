@@ -45,6 +45,10 @@ export const ROUTES = {
   /** Administration of API keys. */
   API_KEYS: '/api-keys',
   TASKS: '/tasks',
+  /** Requests to run a script, waiting and finished. */
+  SCRIPT_REQUESTS: '/script-requests',
+  /** One script request; the backend returns this path when a request is created. */
+  SCRIPT_REQUEST: (id: number) => `/script-requests/${id}`,
   /** Task drill-down: org list → project list → task list */
   TASKS_ORG: (orgId: number) => `/tasks/orgs/${orgId}`,
   TASKS_PROJECT: (projectId: number) => `/tasks/projects/${projectId}`,
@@ -61,6 +65,7 @@ export const API = {
   USERS: {
     ME: '/users/me',
     LIST: '/users',
+    DETAIL: (id: number) => `/users/${id}`,
   },
   API_KEYS: {
     LIST: '/apikeys',
@@ -75,6 +80,12 @@ export const API = {
       `/nodes/${sourceId}/links/${targetId}`,
     /** GET /api/nodes/links?ids=... — adjacency endpoint (PR 4b). */
     ADJACENCY: '/nodes/links',
+  },
+  SCRIPT_REQUESTS: {
+    LIST: '/script-requests',
+    DETAIL: (id: number) => `/script-requests/${id}`,
+    APPROVAL: (id: number) => `/script-requests/${id}/approval`,
+    REFUSAL: (id: number) => `/script-requests/${id}/refusal`,
   },
   HEALTH: '/health',
   /** Public onboarding markdown, readable without a session. */
