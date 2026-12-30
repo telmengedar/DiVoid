@@ -2,6 +2,7 @@ using System;
 using System.Security.Claims;
 using System.Linq;
 using System.Threading.Tasks;
+using Backend.Errors.Exceptions;
 using Backend.Models.Users;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Configuration;
@@ -69,8 +70,8 @@ public class KeycloakClaimsTransformation : IClaimsTransformation {
                                  .Where(u => u.Id == userId)
                                  .ExecuteEntityAsync();
         } catch (Exception ex) {
-            logger.LogWarning(ex, "event=auth.jwt.unknown_user userId={UserId}", userId);
-            return principal;
+            logger.LogWarning(ex, "event=auth.jwt.lookup_failed userId={UserId}", userId);
+            throw new AuthenticationUnavailableException("The user could not be checked, try again later");
         }
 
         if (user == null) {
