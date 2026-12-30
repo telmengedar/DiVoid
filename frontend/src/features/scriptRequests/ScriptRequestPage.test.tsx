@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -239,6 +239,155 @@ describe('ScriptRequestPage deciding', () => {
     release();
     expect(await screen.findByText('waiting')).toBeInTheDocument();
     await waitFor(() => expect(decisions).toHaveLength(1));
+  });
+});
+
+describe('ScriptRequestPage changing to another request', () => {
+  function Jump() {
+    const navigate = useNavigate();
+    return (
+      <>
+        <button type="button" onClick={() => navigate('/script-requests/7')}>to seven</button>
+        <button type="button" onClick={() => navigate(-1)}>back to eight</button>
+      </>
+    );
+  }
+
+  async function onSevenAfterEight() {
+    server.use(http.get(url('/script-requests/8'), () => HttpResponse.json({ ...waiting, id: 8 })));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/script-requests/8']}>
+          <Jump />
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await screen.findByRole('heading', { name: '#8 promote' });
+    await user.click(screen.getByRole('button', { name: 'to seven' }));
+    await screen.findByRole('heading', { name: '#7 promote' });
+    return user;
+  }
+
+  async function backToEight(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: 'back to eight' }));
+    expect(screen.getByRole('heading', { name: '#8 promote' })).toBeInTheDocument();
+  }
+
+  it('takes neither the open No form nor the typed reason along', async () => {
+    const user = await onSevenAfterEight();
+    await user.click(screen.getByRole('button', { name: 'No' }));
+    await user.type(screen.getByLabelText('Reason (optional)'), 'for seven');
+    await backToEight(user);
+
+    expect(screen.queryByLabelText('Reason (optional)')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'No' }));
+    expect(screen.getByLabelText('Reason (optional)')).toHaveValue('');
+  });
+
+  it('takes no error along', async () => {
+    failWith(409, 'script_runner_busy', 'No script can be started now.');
+    const user = await onSevenAfterEight();
+    await user.click(screen.getByRole('button', { name: 'Yes, run it' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Busy');
+    await backToEight(user);
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('takes no pending decision along', async () => {
+    server.use(http.post(url('/script-requests/7/:verb'), () => new Promise<never>(() => {})));
+    const user = await onSevenAfterEight();
+    await user.click(screen.getByRole('button', { name: 'Yes, run it' }));
+    expect(await screen.findByText('Sending your decision…')).toBeInTheDocument();
+    await backToEight(user);
+
+    expect(screen.queryByText('Sending your decision…')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Yes, run it' })).toBeEnabled();
+  });
+});
+
+describe('ScriptRequestPage text from others', () => {
+  it('names what would be invisible or reorder it, in every place, and leaves ordinary text alone', async () => {
+    me.permissions = ['admin', 'read'];
+    server.use(http.get(url('/users/:id'), () => HttpResponse.json({ ...me, id: 2, name: 'Ag\u200Bent' })));
+    stored = {
+      ...waiting,
+      state: 'Refused',
+      reason: '\u202Edesrever\u202C \u2764\uFE0F\tok\r\nnext',
+      subject: '[a\u2066b]',
+      refusal: 'no\u00ADpe',
+      output: 'a\u001Bb\u2028c',
+      text: 'echo \u{E0041}hi\u200F\n',
+      parameters: { target: 'ma\u200Dster' },
+    };
+    open();
+
+    const field = (term: string) => screen.getByText(term).nextElementSibling;
+    expect(await screen.findByText('Reason')).toBeInTheDocument();
+    expect(field('Reason')?.textContent).toBe('[U+202E]desrever[U+202C] \u2764\uFE0F\tok\r\nnext');
+    await waitFor(() => expect(field('Asked by')?.textContent).toBe('Ag[U+200B]ent (id 2) ([a[U+2066]b])'));
+    expect(field('Reason for No')?.textContent).toBe('no[U+00AD]pe');
+    expect(field('Parameter target')?.textContent).toBe('ma[U+200D]ster');
+    expect(screen.getByRole('region', { name: 'Output' }).querySelector('pre')?.textContent).toBe('a[U+001B]b[U+2028]c');
+    expect(script().getByText('[U+E0041]').closest('pre')?.textContent).toBe('echo [U+E0041]hi[U+200F]\n');
+  });
+});
+
+describe('ScriptRequestPage against a second tap', () => {
+  it('puts Send No where Yes was and Cancel where No was', async () => {
+    const user = open();
+    const yes = await screen.findByRole('button', { name: 'Yes, run it' });
+    const row = yes.parentElement;
+    expect([...(row?.children ?? [])].map((button) => button.textContent)).toEqual(['Yes, run it', 'No']);
+    expect(row).toHaveClass('flex', 'justify-between');
+
+    await user.click(screen.getByRole('button', { name: 'No' }));
+
+    const formRow = screen.getByRole('button', { name: 'Send No' }).parentElement;
+    expect([...(formRow?.children ?? [])].map((button) => button.textContent)).toEqual(['Send No', 'Cancel']);
+    expect(formRow).toHaveClass('flex', 'justify-between');
+  });
+
+  it('cannot send No twice while it is on its way', async () => {
+    server.use(http.post(url('/script-requests/7/:verb'), () => new Promise<never>(() => {})));
+    const user = open();
+    await user.click(await screen.findByRole('button', { name: 'No' }));
+    await user.click(screen.getByRole('button', { name: 'Send No' }));
+
+    expect(await screen.findByText('Sending your decision…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send No' })).toBeDisabled();
+  });
+
+  it('asks again on every visit, although the app keeps other data for five minutes', async () => {
+    let reads = 0;
+    server.use(http.get(url('/script-requests/7'), () => {
+      reads += 1;
+      return HttpResponse.json(stored);
+    }));
+    server.use(http.get(url('/script-requests'), () => HttpResponse.json({ result: [stored], total: 1 })));
+    let lists = 0;
+    server.events.on('request:start', ({ request }) => {
+      if (new URL(request.url).search.includes('state=Waiting')) lists += 1;
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { staleTime: 5 * 60_000 } } })}>
+        <MemoryRouter initialEntries={['/script-requests']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    const openFromList = async () => user.click((await screen.findAllByRole('link', { name: /#7 promote/ }))[0]);
+
+    await openFromList();
+    await waitFor(() => expect(reads).toBe(1));
+    await user.click(await screen.findByRole('link', { name: 'All script requests' }));
+    await waitFor(() => expect(lists).toBe(2));
+    await openFromList();
+    await waitFor(() => expect(reads).toBe(2));
+    server.events.removeAllListeners();
   });
 });
 

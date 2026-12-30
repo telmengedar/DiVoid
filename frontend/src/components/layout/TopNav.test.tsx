@@ -88,11 +88,11 @@ describe('TopNav script requests entry', () => {
     expect(await screen.findByRole('menuitem', { name: 'Script requests' })).toHaveAttribute('href', '/script-requests');
   });
 
-  it('is absent where the installation does not offer them', async () => {
+  it.each([404, 403, 500])('is absent when the list answers %i', async (status) => {
     let asked = false;
     server.use(http.get(`${API_BASE_URL}/script-requests`, () => {
       asked = true;
-      return new HttpResponse(null, { status: 404 });
+      return new HttpResponse(null, { status });
     }));
     await openMenu();
 

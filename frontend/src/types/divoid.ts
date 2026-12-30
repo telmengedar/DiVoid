@@ -235,7 +235,7 @@ export type ScriptRequestState =
   | 'Failed'
   | 'Unknown';
 
-/** Mirrors the backend ScriptRequestDetails DTO; a field without a value may be absent. */
+/** The fields of the backend ScriptRequestDetails DTO the page reads; one without a value may be absent. */
 export interface ScriptRequestDetails {
   id: number;
   script: string;

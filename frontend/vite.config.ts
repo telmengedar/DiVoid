@@ -16,8 +16,6 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      // Port 3000 matches the registered Keycloak callback URL (http://localhost:3000/callback)
-      // and the CORS allowlist in the backend (PR #34).
       port: 3000,
     },
   };

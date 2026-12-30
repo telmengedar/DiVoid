@@ -32,7 +32,7 @@ export function contentSecurityPolicy({ apiBaseUrl, authority }: AppAddresses): 
   ].join('; ');
 }
 
-/** Puts the rule into the built page, ahead of every script, so it holds behind any web server.
+/** Puts the rule into the built page ahead of every script, whatever serves it; framing is left to server headers.
  * @param addresses Where this installation's API and identity provider are.
  */
 export function contentSecurityPolicyPlugin(addresses: AppAddresses): Plugin {

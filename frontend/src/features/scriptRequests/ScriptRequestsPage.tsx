@@ -3,6 +3,7 @@ import { formatApiTime } from '@/features/apiKeys/apiKeyRows';
 import { ROUTES } from '@/lib/constants';
 import type { ScriptRequestDetails, ScriptRequestState } from '@/types/divoid';
 import { Failure, Loading, reasonOf } from './Notice';
+import { PlainText } from './PlainText';
 import { ScriptRequestStateBadge } from './ScriptRequestStateBadge';
 import { isFeatureOff, useScriptRequestList } from './useScriptRequests';
 
@@ -22,7 +23,9 @@ function RequestEntry({ request }: { request: ScriptRequestDetails }) {
           </span>
           <ScriptRequestStateBadge state={request.state} />
         </span>
-        <span className="mt-1 block truncate text-sm text-muted-foreground">{request.reason}</span>
+        <span className="mt-1 block truncate text-sm text-muted-foreground">
+          <PlainText text={request.reason} />
+        </span>
         <span className="mt-1 block text-xs text-muted-foreground">{formatApiTime(request.createdAt)}</span>
       </Link>
     </li>

@@ -34,7 +34,7 @@ export function useScriptRequestList(states: ScriptRequestState[]) {
   });
 }
 
-/** Asks whether this installation offers script requests; false until the answer is there. */
+/** Asks whether this session can list script requests; false until the list has answered, and when it refuses. */
 export function useScriptRequestsOffered(): boolean {
   const client = useApiClient();
   const probe = useQuery({
@@ -43,7 +43,7 @@ export function useScriptRequestsOffered(): boolean {
       client.get<Page<ScriptRequestDetails>>(API.SCRIPT_REQUESTS.LIST, { count: 1 }, signal),
     retry: false,
   });
-  return !probe.isPending && !isFeatureOff(probe.error);
+  return probe.isSuccess;
 }
 
 /** Loads one request and follows it while its script runs.

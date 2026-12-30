@@ -19,6 +19,7 @@ import { useLocation } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AppSession';
 
 import { ApiKeyLogin } from './ApiKeyLogin';
+import { returnState } from './returnPath';
 import type { AppSession } from './AppSession';
 
 interface ProtectedRouteProps {
@@ -42,7 +43,7 @@ function OidcProtectedRoute({ auth, children }: ProtectedRouteProps & { auth: Ex
   useEffect(() => {
     if (!auth.isLoading && !auth.isAuthenticated && !hasRedirectedRef.current) {
       hasRedirectedRef.current = true;
-      void auth.signinRedirect({ state: { returnTo: `${pathname}${search}` } });
+      void auth.signinRedirect(returnState(pathname, search));
     }
   }, [auth, pathname, search]);
   const renewing = auth.isAuthenticated && auth.activeNavigator === 'signinSilent';

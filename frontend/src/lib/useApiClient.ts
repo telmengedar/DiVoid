@@ -34,6 +34,7 @@
 
 import { useMemo, useRef } from 'react';
 import { useAuth } from '@/features/auth/AppSession';
+import { returnState } from '@/features/auth/returnPath';
 import { createApiClient } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/constants';
 import { useDiVoidAuthContext } from '@/features/auth/AuthProvider';
@@ -75,7 +76,7 @@ export function useApiClient(): ApiClient {
           // signinRedirect from each concurrent in-flight query. ProtectedRoute
           // will fire one redirect via its own useEffect guard (bug #403 fix a).
           if (terminalRef.current) return;
-          authRef.current.signinRedirect();
+          authRef.current.signinRedirect(returnState(window.location.pathname, window.location.search));
         },
         API_BASE_URL,
       ),

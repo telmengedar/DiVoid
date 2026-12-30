@@ -4,6 +4,7 @@ import { formatApiTime } from '@/features/apiKeys/apiKeyRows';
 import { ROUTES } from '@/lib/constants';
 import { DivoidApiError, type ScriptRequestDetails } from '@/types/divoid';
 import { Failure, Loading, reasonOf } from './Notice';
+import { PlainText } from './PlainText';
 import { decisionFailure, ScriptRequestDecision } from './ScriptRequestDecision';
 import { ScriptRequestStateBadge } from './ScriptRequestStateBadge';
 import { UserName } from './UserName';
@@ -41,7 +42,9 @@ function TextBlock({ title, text }: { title: string; text: string }) {
   return (
     <section aria-label={title}>
       <h2 className="mb-1 text-sm font-semibold">{title}</h2>
-      <pre className="rounded-md border border-border bg-muted p-3 text-xs whitespace-pre-wrap break-all">{text}</pre>
+      <pre className="rounded-md border border-border bg-muted p-3 text-xs whitespace-pre-wrap break-all">
+        <PlainText text={text} />
+      </pre>
     </section>
   );
 }
@@ -76,12 +79,16 @@ function RequestView({ id }: { id: number }) {
       <dl className="space-y-3">
         <Field term="Asked by">
           <UserName id={request.requesterId} />
-          {request.subject && ` (${request.subject})`}
+          {request.subject && <PlainText text={` (${request.subject})`} />}
         </Field>
         <Field term="Asked at">{formatApiTime(request.createdAt)}</Field>
-        <Field term="Reason">{request.reason}</Field>
+        <Field term="Reason">
+          <PlainText text={request.reason} />
+        </Field>
         {Object.entries(request.parameters).map(([name, value]) => (
-          <Field key={name} term={`Parameter ${name}`}>{value}</Field>
+          <Field key={name} term={`Parameter ${name}`}>
+            <PlainText text={value} />
+          </Field>
         ))}
         {request.link && (
           <Field term="What goes live">
@@ -95,7 +102,11 @@ function RequestView({ id }: { id: number }) {
             <UserName id={request.decidedBy} />, {formatApiTime(request.decidedAt)}
           </Field>
         )}
-        {request.refusal && <Field term="Reason for No">{request.refusal}</Field>}
+        {request.refusal && (
+          <Field term="Reason for No">
+            <PlainText text={request.refusal} />
+          </Field>
+        )}
         {request.finishedAt && <Field term="Ended at">{formatApiTime(request.finishedAt)}</Field>}
         {request.exitCode != null && <Field term="Exit code">{request.exitCode}</Field>}
       </dl>

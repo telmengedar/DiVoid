@@ -66,7 +66,7 @@ export function ScriptRequestDecision({ id, decide }: ScriptRequestDecisionProps
               className="mt-1 block w-full rounded-md border border-border bg-background p-2 text-base"
             />
           </label>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex justify-between gap-3">
             <button type="submit" disabled={decide.isPending} className={`${BUTTON} bg-destructive text-destructive-foreground`}>
               Send No
             </button>

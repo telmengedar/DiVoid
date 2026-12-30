@@ -18,12 +18,18 @@ describe('contentSecurityPolicy', () => {
       authority: 'https://login.example.test/realms/x',
     }));
 
-    expect(policy['script-src']).toBe("'self'");
-    expect(policy['default-src']).toBe("'self'");
-    expect(policy['object-src']).toBe("'none'");
-    expect(policy['base-uri']).toBe("'self'");
-    expect(policy['connect-src']).toBe("'self' https://api.example.test https://login.example.test");
-    expect(policy['frame-src']).toBe("'self' https://login.example.test");
+    expect(policy).toEqual({
+      'default-src': "'self'",
+      'script-src': "'self'",
+      'style-src': "'self' 'unsafe-inline'",
+      'img-src': '* data: blob:',
+      'font-src': "'self' data:",
+      'connect-src': "'self' https://api.example.test https://login.example.test",
+      'frame-src': "'self' https://login.example.test",
+      'object-src': "'none'",
+      'base-uri': "'self'",
+      'form-action': "'self'",
+    });
   });
 
   it('adds nothing for an API path on the own origin and no provider', () => {
