@@ -47,7 +47,15 @@ if [ "$left" -gt 0 ]; then
 fi
 echo
 
-git push origin "$new^{commit}:refs/heads/$target"
+: > "$DIVOID_UNCONFIRMED"
+if ! report=$(git push --porcelain origin "$new^{commit}:refs/heads/$target"); then
+  echo "$report"
+  case $report in
+    *$'\t[rejected] '* | *$'\t[remote rejected] '*) rm "$DIVOID_UNCONFIRMED" ;;
+  esac
+  exit 1
+fi
+echo "$report"
 now=$(git ls-remote origin "refs/heads/$target" | awk -v ref="refs/heads/$target" '$2 == ref { print $1 }')
 [ "$now" = "$new" ] || die "after the push $target is at ${now:0:8}, not at ${new:0:8}"
 echo "Done: $target is at ${new:0:8}."

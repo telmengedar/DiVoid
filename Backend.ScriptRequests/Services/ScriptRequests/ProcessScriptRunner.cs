@@ -16,7 +16,8 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
     static readonly string[] SharedFolders = ["/tmp", "/var/tmp", "/dev/shm", "/run/lock"];
     const string MountedSecrets = "/var/run/secrets";
     const string SearchPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-    const string CloneAndRun = "git clone --quiet --no-checkout --no-tags --filter=tree:0 -- \"$1\" repository && cd repository && exec /bin/bash \"${@:2}\"";
+    const string CloneAndRun = "git init --quiet repository && cd repository && git remote add --no-tags origin \"$1\" && git fetch --quiet --filter=tree:0 origin && exec /bin/bash \"${@:2}\"";
+    const string UnconfirmedVariable = "DIVOID_UNCONFIRMED";
     const string CredentialHelper = "!f() { test \"$1\" = get && printf 'username=x-access-token\\npassword=%s\\n' \"$GITHUB_TOKEN\"; }; f";
 
     string Owner => limits.UserId.ToString(CultureInfo.InvariantCulture);
@@ -80,12 +81,14 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
         long bytesBefore = await DiskAsync(folders, "--block-size=1");
         long entriesBefore = await DiskAsync(folders, "--inodes");
         ScriptOutputTail output = new(limits.OutputBytes, run.Checkout?.Token);
+        string unconfirmed = Path.Combine(work, "unconfirmed");
+        Dictionary<string, string> variables = run.Checkout == null ? [] : Access(run.Checkout);
+        variables[UnconfirmedVariable] = unconfirmed;
         Stopwatch elapsed = Stopwatch.StartNew();
         using Process trigger = Launch(AsScriptUser("/bin/sh", "-c", "read line; kill -9 -1"), "/");
         using Process process = run.Checkout == null
-            ? Start(Confined(memory, "/bin/bash", [script, .. run.Arguments]), work)
-            : Start(Confined(memory, "/bin/bash", ["-c", CloneAndRun, "bash", run.Checkout.Address, script, .. run.Arguments]), work,
-                Access(run.Checkout));
+            ? Start(Confined(memory, "/bin/bash", [script, .. run.Arguments]), work, variables)
+            : Start(Confined(memory, "/bin/bash", ["-c", CloneAndRun, "bash", run.Checkout.Address, script, .. run.Arguments]), work, variables);
         Task printed = Task.WhenAll(output.ReadAsync(process.StandardOutput.BaseStream), output.ReadAsync(process.StandardError.BaseStream));
         using CancellationTokenSource watching = new();
         Task<bool> crowded = Task.Factory.StartNew(() => EndWhenCrowded(trigger, containerLimit, watching.Token), CancellationToken.None,
@@ -117,8 +120,8 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
         await Task.WhenAny(printed, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None));
 
         return cause == null
-            ? new(process.ExitCode, output.ToString())
-            : new(null, $"{output}\n[DiVoid ended the script: {cause}]", ct.IsCancellationRequested);
+            ? new(process.ExitCode, output.ToString(), process.ExitCode != 0 && File.Exists(unconfirmed))
+            : new(null, $"{output}\n[DiVoid ended the script: {cause}]", ct.IsCancellationRequested || File.Exists(unconfirmed));
     }
 
     bool EndWhenCrowded(Process trigger, long? containerLimit, CancellationToken ct) {
