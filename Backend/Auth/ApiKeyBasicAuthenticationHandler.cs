@@ -25,12 +25,14 @@ public class ApiKeyBasicAuthenticationHandler : ApiKeyAuthenticationHandler {
     /// <param name="loggerFactory">access to logging</param>
     /// <param name="encoder">url encoder</param>
     /// <param name="apiKeyService">checks the presented key</param>
+    /// <param name="gate">limits how many keys are checked at once</param>
     public ApiKeyBasicAuthenticationHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory loggerFactory,
         UrlEncoder encoder,
-        IApiKeyService apiKeyService)
-        : base(options, loggerFactory, encoder, apiKeyService) {
+        IApiKeyService apiKeyService,
+        UnverifiedCallerGate gate)
+        : base(options, loggerFactory, encoder, apiKeyService, gate) {
     }
 
     /// <inheritdoc />

@@ -93,6 +93,7 @@ public class Startup
         services.AddTransient<IErrorHandler, ChangeStreamExceptionHandler>();
         services.AddTransient<IErrorHandler, AuthorizationFailedExceptionHandler>();
         services.AddTransient<IErrorHandler, MessageReplyExceptionHandler>();
+        services.AddTransient<IErrorHandler, CallerGoneExceptionHandler>();
         services.AddTransient<IErrorHandler, UnhandledExceptionHandler>();
         services.AddLogging(options =>
         {
@@ -113,6 +114,7 @@ public class Startup
 
         services.AddEmbedding(Configuration);
 
+        services.AddSingleton<UnverifiedCallerGate>();
         services.AddSingleton<ChangeHub>();
         services.AddHostedService(provider => provider.GetRequiredService<ChangeHub>());
         services.AddTransient<INodeChangeObserver, NodeHookNotifier>();

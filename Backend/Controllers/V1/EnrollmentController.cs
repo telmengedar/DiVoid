@@ -11,8 +11,9 @@ namespace Backend.Controllers.V1;
 /// </summary>
 [Route("api/apikeys/enrollments")]
 [ApiController]
-public class EnrollmentController(IApiKeyService apiKeyService) : ControllerBase {
+public class EnrollmentController(IApiKeyService apiKeyService, UnverifiedCallerGate gate) : ControllerBase {
     readonly IApiKeyService apiKeyService = apiKeyService;
+    readonly UnverifiedCallerGate gate = gate;
 
     /// <summary>
     /// creates an enrollment for a new user, or for an existing one if the caller is an admin
@@ -42,5 +43,6 @@ public class EnrollmentController(IApiKeyService apiKeyService) : ControllerBase
     [ProducesResponseType(200)]
     [ProducesResponseType(400)]
     [ProducesResponseType(401)]
-    public Task<RedemptionDetails> CreateRedemption([FromBody] RedemptionParameters parameters) => apiKeyService.RedeemEnrollment(parameters);
+    public Task<RedemptionDetails> CreateRedemption([FromBody] RedemptionParameters parameters) =>
+        gate.RunRedemptionAsync(() => apiKeyService.RedeemEnrollment(parameters), HttpContext.RequestAborted);
 }

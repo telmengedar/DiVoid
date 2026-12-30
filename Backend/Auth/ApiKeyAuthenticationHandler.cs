@@ -19,6 +19,7 @@ namespace Backend.Auth;
 public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationSchemeOptions> {
     readonly IApiKeyService apiKeyService;
     readonly ILogger<ApiKeyAuthenticationHandler> logger;
+    readonly UnverifiedCallerGate gate;
 
     /// <summary>
     /// name of the custom authentication scheme
@@ -29,9 +30,11 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationS
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory loggerFactory,
         UrlEncoder encoder,
-        IApiKeyService apiKeyService)
+        IApiKeyService apiKeyService,
+        UnverifiedCallerGate gate)
         : base(options, loggerFactory, encoder) {
         this.apiKeyService = apiKeyService;
+        this.gate = gate;
         this.logger = loggerFactory.CreateLogger<ApiKeyAuthenticationHandler>();
     }
 
@@ -41,7 +44,7 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationS
             return AuthenticateResult.NoResult();
 
         try {
-            Models.Auth.ApiKeyDetails details = await apiKeyService.GetApiKey(key);
+            Models.Auth.ApiKeyDetails details = await gate.RunAsync(() => apiKeyService.GetApiKey(key), Context.RequestAborted);
 
             ClaimsIdentity identity = new(SchemeName);
             // NameIdentifier carries the underlying-scheme principal id (the API-key's owning user id).
@@ -69,7 +72,7 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationS
                 Request.Path, Request.HttpContext.Connection.RemoteIpAddress);
             Context.Items["divoid.auth.failure_reason"] = "invalid_key";
             return AuthenticateResult.Fail("invalid api key");
-        } catch (Exception ex) {
+        } catch (Exception ex) when (ex is not CallerGoneException) {
             logger.LogWarning(ex, "event=auth.failed reason=lookup_failed path={Path}", Request.Path);
             throw new AuthenticationUnavailableException("The API key could not be checked, try again later");
         }

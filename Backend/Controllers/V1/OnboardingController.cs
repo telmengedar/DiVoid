@@ -1,3 +1,4 @@
+using Backend.Auth;
 using Backend.Models.Onboarding;
 using Backend.Services.Onboarding;
 using Microsoft.AspNetCore.Authorization;
@@ -11,11 +12,12 @@ namespace Backend.Controllers.V1;
 /// </summary>
 [Route("api/onboarding")]
 [ApiController]
-public class OnboardingController(ILogger<OnboardingController> logger, IOnboardingService onboardingService) : ControllerBase {
+public class OnboardingController(ILogger<OnboardingController> logger, IOnboardingService onboardingService, UnverifiedCallerGate gate) : ControllerBase {
     const string FetchDestination = "Sec-Fetch-Dest";
 
     readonly ILogger<OnboardingController> logger = logger;
     readonly IOnboardingService onboardingService = onboardingService;
+    readonly UnverifiedCallerGate gate = gate;
 
     /// <summary>
     /// reads the onboarding page, which needs no login
@@ -31,7 +33,7 @@ public class OnboardingController(ILogger<OnboardingController> logger, IOnboard
         if (Request.Headers[FetchDestination] == "document")
             return Redirect("/");
 
-        return File(await onboardingService.GetPage(), "text/markdown; charset=utf-8");
+        return File(await gate.RunAsync(onboardingService.GetPage, HttpContext.RequestAborted), "text/markdown; charset=utf-8");
     }
 
     /// <summary>

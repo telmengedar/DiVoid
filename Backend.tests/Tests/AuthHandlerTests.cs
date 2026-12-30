@@ -302,7 +302,8 @@ public class AuthHandlerTests
             options,
             NullLoggerFactory.Instance,
             UrlEncoder.Default,
-            stub);
+            stub,
+            new UnverifiedCallerGate());
 
         // Set up an HttpContext with a bearer value that looks like a JWT (exactly 2 dots).
         DefaultHttpContext httpContext = new();
@@ -351,7 +352,8 @@ public class AuthHandlerTests
             options,
             NullLoggerFactory.Instance,
             UrlEncoder.Default,
-            stub);
+            stub,
+            new UnverifiedCallerGate());
 
         DefaultHttpContext httpContext = new();
         httpContext.Request.Headers["Authorization"] = "Bearer valid-api-key-no-dots";
