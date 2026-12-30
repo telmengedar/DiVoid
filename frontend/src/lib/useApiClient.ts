@@ -34,7 +34,7 @@
 
 import { useMemo, useRef } from 'react';
 import { useAuth } from '@/features/auth/AppSession';
-import { returnState } from '@/features/auth/returnPath';
+import { returnState } from '@/lib/returnState';
 import { createApiClient } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/constants';
 import { useDiVoidAuthContext } from '@/features/auth/AuthProvider';

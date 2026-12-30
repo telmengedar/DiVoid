@@ -81,6 +81,15 @@ describe('ScriptRequestsPage', () => {
     expect(screen.queryByRole('button', { name: 'Load older' })).not.toBeInTheDocument();
   });
 
+  it('names hidden characters in the reason of a list entry', async () => {
+    server.use(http.get(url('/script-requests'), () =>
+      HttpResponse.json({ result: [{ ...request(9, 'Waiting'), reason: 'a\u200Bb' }], total: 1 })));
+    open();
+
+    const [entry] = await screen.findAllByRole('link', { name: /#9 promote/ });
+    expect(entry).toHaveTextContent('a[U+200B]b');
+  });
+
   it('opens a request from the list', async () => {
     const user = open();
     await user.click(await screen.findByRole('link', { name: /#9 promote/ }));

@@ -19,7 +19,7 @@ import { useLocation } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AppSession';
 
 import { ApiKeyLogin } from './ApiKeyLogin';
-import { returnState } from './returnPath';
+import { returnState } from '@/lib/returnState';
 import type { AppSession } from './AppSession';
 
 interface ProtectedRouteProps {
