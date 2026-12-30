@@ -127,16 +127,102 @@ public sealed class PromoteScriptTests {
         Assert.That(repository.Head("master"), Is.EqualTo(hotfix));
     }
 
+    [TestCase("refs/tags/origin/dev"), Category("Unit")]
+    [TestCase("refs/heads/origin/dev")]
+    public async Task ApproveAsync_RefNamedAsDev_StillRefusesACommitWhichIsNotOnDev(string name) {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        PromoteRepository repository = PromoteRepository.Create(github.Root);
+        if (name.StartsWith("refs/heads/"))
+            repository.SetDefaultBranch("origin/dev", repository.Foreign);
+        else
+            repository.SetRef(name, repository.Foreign);
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        fixture.UseShippedPromote();
+
+        ScriptRequest row = await RunAsync(fixture, repository.Foreign);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Does.Contain("is not on dev"));
+        Assert.That(repository.Head("master"), Is.EqualTo(repository.Released));
+    }
+
+    [TestCase("refs/tags/origin/master"), Category("Unit")]
+    [TestCase("refs/heads/origin/master")]
+    public async Task ApproveAsync_RefNamedAsTheTarget_StillMovesTheTarget(string name) {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        PromoteRepository repository = PromoteRepository.Create(github.Root);
+        if (name.StartsWith("refs/heads/"))
+            repository.SetDefaultBranch("origin/master", repository.Last);
+        else
+            repository.SetRef(name, repository.Last);
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        fixture.UseShippedPromote();
+
+        ScriptRequest row = await RunAsync(fixture, repository.Next);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(repository.Head("master"), Is.EqualTo(repository.Next));
+    }
+
+    [TestCase("refs/tags/"), Category("Unit")]
+    [TestCase("refs/heads/")]
+    public async Task ApproveAsync_RefNamedAsTheCommit_MovesTheTargetToTheApprovedCommit(string space) {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        PromoteRepository repository = PromoteRepository.Create(github.Root);
+        if (space == "refs/heads/")
+            repository.SetDefaultBranch(repository.Next, repository.Last);
+        else
+            repository.SetRef(space + repository.Next, repository.Last);
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        fixture.UseShippedPromote();
+
+        ScriptRequest row = await RunAsync(fixture, repository.Next);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(repository.Head("master"), Is.EqualTo(repository.Next));
+    }
+
+    [Test, Category("Unit")]
+    public async Task ApproveAsync_IdOfATagObject_FailsAndChangesNothing() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        PromoteRepository repository = PromoteRepository.Create(github.Root);
+        string tag = repository.Annotate(repository.Next);
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        fixture.UseShippedPromote();
+
+        ScriptRequest row = await RunAsync(fixture, tag);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Does.Contain("is not a commit"));
+        Assert.That(repository.Head("master"), Is.EqualTo(repository.Released));
+    }
+
+    [Test, Category("Unit")]
+    public async Task ApproveAsync_TargetElsewhereAfterThePush_DoesNotReportSuccess() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        PromoteRepository repository = PromoteRepository.Create(github.Root);
+        github.AfterPush = () => repository.SetRef("refs/heads/master", repository.Last);
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        fixture.UseShippedPromote();
+
+        ScriptRequest row = await RunAsync(fixture, repository.Next);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Does.Contain("after the push master is at").And.Not.Contain("Done:"));
+    }
+
     [Test, Category("Unit")]
     public async Task ApproveAsync_ScriptInItsClone_SeesCommitsAloneAsTheScriptUserAndNoAppKey() {
         await using GitHubStandIn github = await GitHubStandIn.StartAsync();
         PromoteRepository repository = PromoteRepository.Create(github.Root);
         using ScriptRequestFixture fixture = await HostAsync(github);
         fixture.UseShippedPromote();
+        repository.SetRef("refs/tags/v1", repository.Released);
         ReplacePromote(fixture,
             "echo \"owner=$(stat -c %u .git)\"",
             "git cat-file --batch-all-objects --batch-check='%(objecttype)' 2>/dev/null | sort -u",
             "ls",
+            "git tag",
             "echo \"token=$GITHUB_TOKEN\"",
             "printenv");
 

@@ -55,10 +55,31 @@ public sealed class PromoteRepository {
         return commit;
     }
 
+    /// <summary>Creates a ref in the served repository.</summary>
+    /// <param name="name">The full name of the ref.</param>
+    /// <param name="commit">What it points to.</param>
+    public void SetRef(string name, string commit) => Git(bare, "update-ref", name, commit);
+
+    /// <summary>Creates a branch and makes it the one a clone starts with.</summary>
+    /// <param name="branch">The branch.</param>
+    /// <param name="commit">What it points to.</param>
+    public void SetDefaultBranch(string branch, string commit) {
+        SetRef("refs/heads/" + branch, commit);
+        Git(bare, "symbolic-ref", "HEAD", "refs/heads/" + branch);
+    }
+
+    /// <summary>Creates an annotated tag.</summary>
+    /// <param name="commit">The tagged commit.</param>
+    /// <returns>The id of the tag object.</returns>
+    public string Annotate(string commit) {
+        Git(bare, "tag", "-a", "annotated", "-m", "tagged", commit);
+        return Git(bare, "rev-parse", "refs/tags/annotated");
+    }
+
     /// <summary>The commit a branch of the served repository is at.</summary>
     /// <param name="branch">The branch.</param>
     /// <returns>The commit.</returns>
-    public string Head(string branch) => Git(bare, "rev-parse", branch);
+    public string Head(string branch) => Git(bare, "rev-parse", "refs/heads/" + branch);
 
     static string Git(string folder, params string[] arguments) {
         ProcessStartInfo start = new("git") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };

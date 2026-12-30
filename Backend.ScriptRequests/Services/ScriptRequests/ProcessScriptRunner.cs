@@ -15,7 +15,8 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
     static readonly TimeSpan CrowdingInterval = TimeSpan.FromMilliseconds(2);
     static readonly string[] SharedFolders = ["/tmp", "/var/tmp", "/dev/shm", "/run/lock"];
     const string MountedSecrets = "/var/run/secrets";
-    const string CloneAndRun = "git clone --quiet --no-checkout --filter=tree:0 -- \"$1\" repository && cd repository && exec /bin/bash \"${@:2}\"";
+    const string SearchPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    const string CloneAndRun = "git clone --quiet --no-checkout --no-tags --filter=tree:0 -- \"$1\" repository && cd repository && exec /bin/bash \"${@:2}\"";
     const string CredentialHelper = "!f() { test \"$1\" = get && printf 'username=x-access-token\\npassword=%s\\n' \"$GITHUB_TOKEN\"; }; f";
 
     string Owner => limits.UserId.ToString(CultureInfo.InvariantCulture);
@@ -38,12 +39,10 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
 
     /// <inheritdoc />
     public bool ReadsMountedSecrets() {
-        using Process probe = Start(AsScriptUser("/usr/bin/find", "-L", MountedSecrets, "-type", "f", "-readable", "-print", "-quit"), "/");
-        Task<string> error = probe.StandardError.ReadToEndAsync();
-        string found = probe.StandardOutput.ReadToEnd();
-        error.Wait();
-        probe.WaitForExit();
-        return found.Length > 0;
+        string[] files = Read(new("/usr/bin/find", ["-L", MountedSecrets, "-type", "f", "-print0"]))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        return files.Length > 0 &&
+               Read(AsScriptUser(["/usr/bin/find", "-L", .. files, "-maxdepth", "0", "-readable", "-print", "-quit"])).Length > 0;
     }
 
     /// <inheritdoc />
@@ -150,6 +149,15 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
         return start;
     }
 
+    static string Read(ProcessStartInfo start) {
+        using Process process = Start(start, "/");
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        string output = process.StandardOutput.ReadToEnd();
+        error.Wait();
+        process.WaitForExit();
+        return output;
+    }
+
     static Dictionary<string, string> Access(ScriptCheckout checkout) => new() {
         ["GITHUB_TOKEN"] = checkout.Token,
         ["GIT_TERMINAL_PROMPT"] = "0",
@@ -170,6 +178,7 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
         start.Environment.Clear();
+        start.Environment["PATH"] = SearchPath;
         foreach ((string name, string value) in variables ?? [])
             start.Environment[name] = value;
         return Process.Start(start);
