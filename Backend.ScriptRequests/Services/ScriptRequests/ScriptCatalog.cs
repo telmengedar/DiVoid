@@ -10,7 +10,7 @@ public sealed class ScriptCatalog(string directory) {
 
     /// <summary>Finds a script which is offered.</summary>
     /// <param name="name">The name of the script.</param>
-    /// <returns>The script, null when it is unknown or needs a GitHub token.</returns>
+    /// <returns>The script, null when it is unknown.</returns>
     public async Task<KnownScript> FindAsync(string name) {
         if (name == null || !Regex.IsMatch(name, @"^[a-z0-9][a-z0-9-]*\z"))
             return null;
@@ -22,6 +22,6 @@ public sealed class ScriptCatalog(string directory) {
 
         string written = await File.ReadAllTextAsync(declaration);
         ScriptDeclaration checks = Json.Read<ScriptDeclaration>(written);
-        return checks.GithubToken ? null : new KnownScript(await File.ReadAllTextAsync(script), written, checks);
+        return new KnownScript(await File.ReadAllTextAsync(script), written, checks);
     }
 }

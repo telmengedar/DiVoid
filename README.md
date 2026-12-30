@@ -261,7 +261,7 @@ A listed user must still be enabled to send. A stored value which can not be rea
 
 ### Script requests
 
-`Backend.ScriptRequests` is an optional module of the `Backend.Host` distribution. An agent asks to run a known script, a person decides. A known script is a file `scripts/<name>.sh` with its declaration `scripts/<name>.json` next to the binaries; none ships yet. After a Yes the script runs once.
+`Backend.ScriptRequests` is an optional module of the `Backend.Host` distribution. An agent asks to run a known script, a person decides. A known script is a file `scripts/<name>.sh` with its declaration `scripts/<name>.json` next to the binaries. After a Yes the script runs once.
 
 | Route | Who | What |
 |---|---|---|
@@ -272,9 +272,11 @@ A listed user must still be enabled to send. A stored value which can not be rea
 
 A request waits 24 hours, at most ten wait at a time, and the requester gets a message when it is refused or expires.
 
-The module has its endpoints only with authentication enabled, `Keycloak:Authority` set, a release list and a process which can switch to the script user (uid 47339; Linux, DiVoid started as root); otherwise the log says why (`event=script-requests.off`). The release list is deployment configuration: `Scripts:Releasers`, the DiVoid user ids which may decide (`Scripts__Releasers__0=1`).
+The module has its endpoints only with authentication enabled, `Keycloak:Authority` set, a release list, a process which can switch to the script user (uid 47339; Linux, DiVoid started as root) and, as checked at start, no file below `/var/run/secrets` which that user can read; otherwise the log says why (`event=script-requests.off`). The release list is deployment configuration: `Scripts:Releasers`, the DiVoid user ids which may decide (`Scripts__Releasers__0=1`).
 
-A script runs with `bash` as that user, without capabilities and without a way to gain rights, with no variables of DiVoid, the parameter values as arguments in the order of the declaration, and a fresh folder which is deleted afterwards. It can use the network and read what every user in the container can read; with the feature on, DiVoid closes its application folder and SQLite database file to other users at start. It is ended after its time limit (at most ten minutes), above 128 processes, above 256 MiB of disk or 20000 files, and above 256 MiB of memory or less when the container has less than that free beside a reserve of 48 MiB. At most five requests of one requester and ten altogether wait at a time. A run which DiVoid stops or loses ends as `unknown`.
+A script runs with `bash` as that user, without capabilities and without a way to gain rights, with no variables of DiVoid (a script in a repository gets those of its access), the parameter values as arguments in the order of the declaration, and a fresh folder which is deleted afterwards. It can use the network and read what every user in the container can read; with the feature on, DiVoid closes its application folder and SQLite database file to other users at start. It is ended after its time limit (at most ten minutes), above 128 processes, above 256 MiB of disk or 20000 files, and above 256 MiB of memory or less when the container has less than that free beside a reserve of 48 MiB. At most five requests of one requester and ten altogether wait at a time. A run which DiVoid stops or loses ends as `unknown`.
+
+The shipped script `promote` fast-forwards `master` or `main` of a repository to a commit of `dev`: parameters `repository` (owner/name), `commit` (all 40 characters) and `target`. A request links the GitHub comparison from target to commit. It is offered only with a GitHub app configured (`Scripts:GitHubAppId`, `Scripts:GitHubPrivateKey` with the key as PEM); the app needs the repository permission *Contents: read and write* and an installation on the repository. For each run DiVoid creates a token for that one repository, clones it without file contents and trees as the script user, runs the script in that clone with the token in `GITHUB_TOKEN`, and revokes the token.
 
 Which repositories a request may name is the setting `script-requests.repositories`, a list of `owner/name` which an administrator changes while DiVoid runs (`PUT /api/settings/script-requests.repositories`). Unset or empty allows none. It is read when a request is created; stored requests keep theirs.
 

@@ -4,4 +4,6 @@ namespace Backend.Models.ScriptRequests;
 /// <param name="Text">The script text.</param>
 /// <param name="Arguments">The parameter values in the order of the declaration.</param>
 /// <param name="TimeLimit">How long the run may take.</param>
-public sealed record ScriptRun(string Text, string[] Arguments, TimeSpan TimeLimit);
+/// <param name="Repository">The repository as owner/name the run needs a token for, null without one.</param>
+/// <param name="Checkout">The clone the script runs in, null without one.</param>
+public sealed record ScriptRun(string Text, string[] Arguments, TimeSpan TimeLimit, string Repository = null, ScriptCheckout Checkout = null);

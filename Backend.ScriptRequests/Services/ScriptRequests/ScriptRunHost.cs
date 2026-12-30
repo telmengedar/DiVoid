@@ -3,8 +3,9 @@ using Backend.Models.ScriptRequests;
 namespace Backend.Services.ScriptRequests;
 
 /// <inheritdoc cref="IScriptRunHost" />
-public sealed class ScriptRunHost(IScriptRunner runner, IServiceScopeFactory scopes, ILogger<ScriptRunHost> logger)
+public sealed class ScriptRunHost(IScriptRunner runner, IGitHubApp gitHub, IServiceScopeFactory scopes, ILogger<ScriptRunHost> logger)
     : IScriptRunHost, IHostedService, IDisposable {
+    static readonly TimeSpan GitHubBudget = TimeSpan.FromSeconds(15);
     readonly CancellationTokenSource stopping = new();
     Task current = Task.CompletedTask;
     int taken;
@@ -35,7 +36,7 @@ public sealed class ScriptRunHost(IScriptRunner runner, IServiceScopeFactory sco
             logger.LogInformation("event=script-request.run.started id={Id}", id);
             ScriptOutcome outcome;
             try {
-                outcome = await runner.RunAsync(run, stopping.Token);
+                outcome = run.Repository == null ? await runner.RunAsync(run, stopping.Token) : await RunInRepositoryAsync(id, run);
             } catch (Exception exception) {
                 logger.LogError(exception, "event=script-request.run.failed id={Id}", id);
                 outcome = new(null, "[DiVoid lost the run]", true);
@@ -48,6 +49,34 @@ public sealed class ScriptRunHost(IScriptRunner runner, IServiceScopeFactory sco
             logger.LogError(exception, "event=script-request.run.unsaved id={Id}", id);
         } finally {
             Release();
+        }
+    }
+
+    async Task<ScriptOutcome> RunInRepositoryAsync(long id, ScriptRun run) {
+        ScriptCheckout checkout;
+        try {
+            using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+            budget.CancelAfter(GitHubBudget);
+            checkout = await gitHub.CheckoutAsync(run.Repository, budget.Token);
+        } catch (Exception exception) {
+            logger.LogError(exception, "event=script-request.token.refused id={Id}", id);
+            return new(null, "[DiVoid did not start the script: no GitHub token]");
+        }
+
+        try {
+            ScriptOutcome outcome = await runner.RunAsync(run with { Checkout = checkout }, stopping.Token);
+            return outcome with { Output = outcome.Output.Replace(checkout.Token, "***") };
+        } finally {
+            await RevokeAsync(id, checkout);
+        }
+    }
+
+    async Task RevokeAsync(long id, ScriptCheckout checkout) {
+        try {
+            using CancellationTokenSource budget = new(GitHubBudget);
+            await gitHub.RevokeAsync(checkout, budget.Token);
+        } catch (Exception exception) {
+            logger.LogError(exception, "event=script-request.token.unrevoked id={Id}", id);
         }
     }
 }

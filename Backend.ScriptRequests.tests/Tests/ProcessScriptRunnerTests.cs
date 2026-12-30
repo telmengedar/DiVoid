@@ -35,6 +35,23 @@ public sealed class ProcessScriptRunnerTests {
     [Test, Category("Unit")]
     public void CanSwitchUser_RootProcess_IsTrue() => Assert.That(new ProcessScriptRunner(new ScriptLimits()).CanSwitchUser(), Is.True);
 
+    [TestCase(UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead, true), Category("Unit")]
+    [TestCase(UnixFileMode.UserRead, false)]
+    public void ReadsMountedSecrets_FileMountedAsKubernetesDoes_FollowsItsMode(UnixFileMode mode, bool readable) {
+        string volume = Path.Combine("/var/run/secrets", "divoid-test-" + Guid.NewGuid().ToString("N"));
+        DirectoryInfo data = Directory.CreateDirectory(Path.Combine(volume, "..data"));
+        try {
+            string file = Path.Combine(data.FullName, "token");
+            File.WriteAllText(file, "secret");
+            File.SetUnixFileMode(file, mode);
+            File.CreateSymbolicLink(Path.Combine(volume, "token"), Path.Combine("..data", "token"));
+
+            Assert.That(new ProcessScriptRunner(new ScriptLimits()).ReadsMountedSecrets(), Is.EqualTo(readable));
+        } finally {
+            Directory.Delete(volume, true);
+        }
+    }
+
     [Test, Category("Unit")]
     public async Task RunAsync_Script_HasNoRightsAndNoneOfTheVariablesOfTheHost() {
         Environment.SetEnvironmentVariable("SCRIPT_TEST_MARKER", "visible");

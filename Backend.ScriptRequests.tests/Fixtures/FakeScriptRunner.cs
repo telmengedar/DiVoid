@@ -14,8 +14,14 @@ public sealed class FakeScriptRunner : IScriptRunner {
     /// <summary>Whether this runner can switch the user.</summary>
     public bool Switches { get; init; } = true;
 
+    /// <summary>Whether the script user of this runner reads a mounted secret.</summary>
+    public bool ReadsSecrets { get; init; }
+
     /// <inheritdoc />
     public bool CanSwitchUser() => Switches;
+
+    /// <inheritdoc />
+    public bool ReadsMountedSecrets() => ReadsSecrets;
 
     /// <inheritdoc />
     public Task<ScriptOutcome> RunAsync(ScriptRun run, CancellationToken ct) {

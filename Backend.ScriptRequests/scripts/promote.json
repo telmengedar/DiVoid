@@ -1,0 +1,9 @@
+{
+  "parameters": [
+    { "name": "repository", "repository": true },
+    { "name": "commit", "pattern": "[0-9a-f]{40}" },
+    { "name": "target", "pattern": "master|main" }
+  ],
+  "githubToken": true,
+  "link": "https://github.com/{repository}/compare/{target}...{commit}"
+}

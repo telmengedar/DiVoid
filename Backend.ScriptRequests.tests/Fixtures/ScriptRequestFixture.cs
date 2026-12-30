@@ -89,6 +89,23 @@ public sealed class ScriptRequestFixture : IDisposable {
     /// <summary>The write key of the agent.</summary>
     public string AgentKey { get; private set; } = "";
 
+    /// <summary>Makes the promote script which ships the one this host knows.</summary>
+    public void UseShippedPromote() {
+        string shipped = System.IO.Path.Combine(AppContext.BaseDirectory, "scripts", "promote");
+        WriteScript(Scripts, "promote", File.ReadAllText(shipped + ".json"), File.ReadAllText(shipped + ".sh"));
+    }
+
+    /// <summary>Asks over HTTP to promote.</summary>
+    /// <param name="commit">The commit.</param>
+    /// <param name="target">The target branch.</param>
+    /// <param name="repository">The repository.</param>
+    /// <returns>Status and text of the answer.</returns>
+    public Task<(HttpStatusCode Status, string Body)> PromoteAsync(string commit = Commit, string target = "master",
+        string repository = "owner/name") => SendAsync(HttpMethod.Post, Url(), AgentKey, Json.WriteString(new ScriptRequestParameters {
+        Script = "promote", Reason = "release",
+        Parameters = new() { ["repository"] = repository, ["commit"] = commit, ["target"] = target }
+    }));
+
     /// <summary>Writes a script with its declaration.</summary>
     /// <param name="directory">The script directory.</param>
     /// <param name="name">The script name.</param>
@@ -113,11 +130,17 @@ public sealed class ScriptRequestFixture : IDisposable {
     /// <summary>The name of the repository setting.</summary>
     public const string RepositoriesSetting = "script-requests.repositories";
 
+    /// <summary>An address nothing listens on, so that no test reaches GitHub.</summary>
+    public static GitHubAddresses Unreachable { get; } = new("http://127.0.0.1:1", "http://127.0.0.1:1");
+
     /// <summary>Starts a host.</summary>
     /// <param name="onPostgres">Whether to run on PostgreSQL.</param>
     /// <param name="expiryWorker">Whether overdue requests are ended in the background.</param>
+    /// <param name="github">The GitHub the app of the host belongs to, no app without one.</param>
+    /// <param name="processes">A runner which starts processes, in place of the fake one.</param>
     /// <returns>The running fixture.</returns>
-    public static async Task<ScriptRequestFixture> CreateAsync(bool onPostgres = false, bool expiryWorker = true) {
+    public static async Task<ScriptRequestFixture> CreateAsync(bool onPostgres = false, bool expiryWorker = true, GitHubStandIn? github = null,
+        IScriptRunner? processes = null) {
         EmbeddingPostgresDatabase? pg = null;
         if (onPostgres) {
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("POSTGRES_CONNECTION")))
@@ -135,8 +158,13 @@ public sealed class ScriptRequestFixture : IDisposable {
         LogCapture logs = new();
 
         FakeScriptRunner runner = new();
+        Dictionary<string, string?> configuration = Configuration();
+        if (github != null) {
+            configuration["Scripts:GitHubAppId"] = GitHubStandIn.AppId;
+            configuration["Scripts:GitHubPrivateKey"] = github.PrivateKey;
+        }
 
-        IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule(runner)], services => {
+        IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule(processes ?? runner, github?.Addresses ?? Unreachable)], services => {
             if (pg != null) {
                 services.RemoveAll<IEntityManager>();
                 services.AddSingleton(pg.Entities);
@@ -153,7 +181,7 @@ public sealed class ScriptRequestFixture : IDisposable {
                 metadata.SigningKeys.Add(signingKey);
                 options.Configuration = metadata;
             });
-        }, Configuration());
+        }, configuration);
         await host.StartAsync();
 
         ScriptRequestFixture fixture = new(host, rsa, signingKey, pg, clock, logs, scripts, runner);
