@@ -1,0 +1,27 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, render } from '@testing-library/react';
+import { PlainText } from './PlainText';
+
+afterEach(cleanup);
+
+const shown = (text: string) => render(<PlainText text={text} />).container.textContent;
+
+describe('PlainText', () => {
+  it.each([
+    ['a control character', 'a\u001Bb', 'a[U+001B]b'],
+    ['a format character which is not ignorable', 'a\uFFF9b', 'a[U+FFF9]b'],
+    ['an ignorable character which is no format character', 'a\u3164b\u034Fc', 'a[U+3164]b[U+034F]c'],
+    ['a carriage return without a line feed', 'a\rb\r', 'a[U+000D]b[U+000D]'],
+    ['a variation selector after a letter or a digit', 'a\uFE0Fb1\uFE0E', 'a[U+FE0F]b1[U+FE0E]'],
+    ['spaces other than the ordinary one', 'a\u00A0b\u3000c\u2800', 'a[U+00A0]b[U+3000]c[U+2800]'],
+    ['line and paragraph separators', 'a\u2028b\u2029', 'a[U+2028]b[U+2029]'],
+  ])('names %s', (_, text, expected) => {
+    expect(shown(text)).toBe(expected);
+  });
+
+  it('leaves ordinary text, tabs, line ends and emoji as they are', () => {
+    const text = 'a b\tc\nd\r\ne \u2764\uFE0F \u00A9\uFE0E 1\uFE0F\u20E3 #\uFE0F\u20E3 \u00E9';
+
+    expect(shown(text)).toBe(text);
+  });
+});

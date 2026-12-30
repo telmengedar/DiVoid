@@ -149,11 +149,13 @@ describe('useApiClient_ConcurrentQueries_OnTerminalAuthFailure_RedirectOnce', ()
     const { useApiClient } = await import('./useApiClient');
     const { result } = renderHook(() => useApiClient());
 
-    // One 401 with signinSilent rejecting — normal path should redirect.
+    window.history.pushState({}, '', '/script-requests/7?from=teams');
+
     await act(async () => {
       await result.current.get('/nodes').catch(() => {});
     });
 
     expect(mockSigninRedirect).toHaveBeenCalledTimes(1);
+    expect(mockSigninRedirect).toHaveBeenCalledWith({ state: { returnTo: '/script-requests/7?from=teams' } });
   });
 });

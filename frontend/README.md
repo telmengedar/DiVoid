@@ -66,6 +66,8 @@ See `.env.example` for the full list of `VITE_*` variables and their description
 
 The `Dockerfile` + `nginx.conf` build a static SPA served by nginx with an SPA fallback (`try_files $uri /index.html`) and a `/healthz` endpoint.
 
+The build writes a Content-Security-Policy into `index.html`: scripts load only from the app's own origin, and the browser connects only to that origin and to those of `VITE_API_BASE_URL` and `VITE_KEYCLOAK_AUTHORITY`. An identity provider that serves its token endpoint from another origin than its issuer is blocked by it.
+
 ```bash
 docker build \
   --build-arg VITE_AUTH_MODE=oidc \

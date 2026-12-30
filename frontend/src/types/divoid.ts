@@ -224,3 +224,34 @@ export interface PositionedNodeDetails extends NodeDetails {
    */
   linkDetails?: NodeLink[];
 }
+
+/** Where a script request stands. */
+export type ScriptRequestState =
+  | 'Waiting'
+  | 'Refused'
+  | 'Expired'
+  | 'Running'
+  | 'Succeeded'
+  | 'Failed'
+  | 'Unknown';
+
+/** The fields of the backend ScriptRequestDetails DTO the page reads; one without a value may be absent. */
+export interface ScriptRequestDetails {
+  id: number;
+  script: string;
+  text: string;
+  parameters: Record<string, string>;
+  link?: string | null;
+  reason: string;
+  requesterId: number;
+  subject?: string | null;
+  createdAt: string;
+  expiresAt: string;
+  state: ScriptRequestState;
+  decidedBy?: number | null;
+  decidedAt?: string | null;
+  refusal?: string | null;
+  exitCode?: number | null;
+  output?: string | null;
+  finishedAt?: string | null;
+}

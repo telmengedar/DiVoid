@@ -21,6 +21,9 @@ import { ThemeProvider } from 'next-themes';
 import { AuthProvider } from '@/features/auth/AuthProvider';
 import { AppRoutes } from './routes';
 import { Toaster } from 'sonner';
+import { z } from 'zod';
+
+z.config({ jitless: true });
 
 const queryClient = new QueryClient({
   defaultOptions: {

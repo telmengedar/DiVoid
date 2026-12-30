@@ -35,6 +35,13 @@ const ApiKeysPage = lazy(() =>
   import('@/features/apiKeys/ApiKeysPage').then((m) => ({ default: m.ApiKeysPage })),
 );
 
+const ScriptRequestsPage = lazy(() =>
+  import('@/features/scriptRequests/ScriptRequestsPage').then((m) => ({ default: m.ScriptRequestsPage })),
+);
+const ScriptRequestPage = lazy(() =>
+  import('@/features/scriptRequests/ScriptRequestPage').then((m) => ({ default: m.ScriptRequestPage })),
+);
+
 // Wiki W1 routes (task #413).
 const WikiPage = lazy(() =>
   import('@/features/wiki/WikiPage').then((m) => ({ default: m.WikiPage })),
@@ -111,6 +118,27 @@ export function AppRoutes() {
             <ProtectedRoute>
               <AppShell>
                 <ApiKeysPage />
+              </AppShell>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path={ROUTES.SCRIPT_REQUESTS}
+          element={
+            <ProtectedRoute>
+              <AppShell>
+                <ScriptRequestsPage />
+              </AppShell>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path={`${ROUTES.SCRIPT_REQUESTS}/:id`}
+          element={
+            <ProtectedRoute>
+              <AppShell>
+                <ScriptRequestPage />
               </AppShell>
             </ProtectedRoute>
           }

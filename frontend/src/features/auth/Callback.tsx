@@ -1,31 +1,19 @@
-/**
- * Callback route handler — /callback
- *
- * react-oidc-context processes the OIDC auth-code exchange automatically
- * when the component tree renders. The onSigninCallback in AuthProvider
- * strips the OIDC params from the URL; this component just shows a brief
- * loading state while that happens, then redirects to /.
- *
- * This component must NOT be auth-gated (it handles the unauthenticated
- * redirect from Keycloak).
- */
-
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AppSession';
 import { ROUTES } from '@/lib/constants';
+import { returnPathOf } from './returnPath';
 
+/** The public address the identity provider returns to; goes on to the page the login started from, else to `/`. */
 export function Callback() {
   const auth = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
-    // Once authentication has completed (or if already authenticated),
-    // redirect to the landing page.
     if (!auth.isLoading && !auth.error) {
-      navigate(ROUTES.HOME, { replace: true });
+      navigate(returnPathOf(auth.user?.state) ?? ROUTES.HOME, { replace: true });
     }
-  }, [auth.isLoading, auth.error, navigate]);
+  }, [auth.isLoading, auth.error, auth.user, navigate]);
 
   if (auth.error) {
     return (
