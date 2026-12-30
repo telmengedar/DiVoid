@@ -64,7 +64,7 @@ public sealed class ChannelRecipientBinding : IChannelRecipientBinding {
                 record = fieldsRead;
             }
         }
-        if (authorized != 1 || (access & NodeAccess.Write) != 0 || owner <= 0 ||
+        if (authorized != 1 || (access & (NodeAccess.Write | NodeAccess.OrgWrite)) != 0 || owner <= 0 ||
             !record.TryGetValue("botId", out object bot) || bot is not string botId || botId != identity ||
             !record.TryGetValue("userId", out object target) || !record.TryGetValue("tag", out object rawTag) ||
             rawTag is not string tag || string.IsNullOrWhiteSpace(tag) || tag.Length > 128 ||
