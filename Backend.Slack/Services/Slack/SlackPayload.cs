@@ -1,3 +1,4 @@
+using Backend.Extensions;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -70,7 +71,7 @@ static class SlackPayload {
         }
         if (reply.Format == FileFormat)
             fields["file"] = new object[] { reply.File.Name, reply.File.ContentType, reply.File.Size, reply.File.Sha256 };
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Json.WriteString(fields))));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Json.WriteString(fields.WithoutNullEntries()))));
     }
 
     /// <summary>Builds the request of <c>chat.postMessage</c>.</summary>

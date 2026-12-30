@@ -80,6 +80,18 @@ public sealed class SlackSendTests {
     }
 
     [Test, Parallelizable]
+    [Description("A free send is stored with the digest of its payload without the absent user id.")]
+    public async Task Fingerprint_FreeSendToConversation_OmitsTheAbsentUser() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        string key = await Key(fixture);
+
+        using HttpResponseMessage response = await Send(fixture, key);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        Assert.That((await fixture.DeliveriesAsync()).Single().BodyHash, Is.EqualTo("2B35A1A19FEE52BE855C3715FA8EABA0B46779DD615E186B5D04220DE9342AE6"));
+    }
+
+    [Test, Parallelizable]
     [Description("A send body which is missing or cannot be read is refused before anything reaches Slack.")]
     public async Task PostMessage_UnusableBody_Returns400([Values("", "null", "{", "[]", "\"file\"")] string body) {
         using SlackFixture fixture = await SlackFixture.CreateAsync();

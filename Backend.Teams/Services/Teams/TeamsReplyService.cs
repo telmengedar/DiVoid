@@ -1,3 +1,4 @@
+using Backend.Extensions;
 using Backend.Models.Teams;
 using System.Net;
 using System.Text;
@@ -231,7 +232,7 @@ public sealed class TeamsReplyService : ITeamsReplyService {
                 ["name"] = mention.Name
             }).ToArray()
         };
-        return TeamsPersistence.Digest("teams-reply-payload/v1", Json.WriteString(TeamsOutbound.Canonical(fields)));
+        return TeamsPersistence.Digest("teams-reply-payload/v1", Json.WriteString(TeamsOutbound.Canonical(fields).WithoutNullEntries()));
     }
 
     static MessageActivityInput ReplyPayload(TeamsMessageOrigin origin, MessageReplyBody reply) {

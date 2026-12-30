@@ -125,6 +125,21 @@ public class TeamsRequestBodyTests {
         Assert.That(fixture.Host.Connector.Methods, Is.Empty);
     }
 
+    /// <summary>A send body nested deep enough to overflow an unbounded reader answers invalid-body.</summary>
+    /// <param name="opening">The text which opens one level.</param>
+    /// <returns>The asynchronous check.</returns>
+    [TestCase("["), TestCase("{\"a\":"), Parallelizable]
+    public async Task DispatchAsync_DeeplyNestedSendBody_ReturnsInvalidBody(string opening) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = await Fixture(database);
+        string body = "{\"card\":" + string.Concat(Enumerable.Repeat(opening, 40000));
+
+        HttpResponseMessage response = await Send(fixture, Encoding.UTF8.GetBytes(body));
+
+        await Error(response, HttpStatusCode.BadRequest, "invalid-body");
+        Assert.That(fixture.Host.Connector.Methods, Is.Empty);
+    }
+
     /// <summary>A send body that is not UTF-8 answers invalid-body.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]
