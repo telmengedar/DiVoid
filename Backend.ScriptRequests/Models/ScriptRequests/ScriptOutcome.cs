@@ -1,0 +1,7 @@
+namespace Backend.Models.ScriptRequests;
+
+/// <summary>How a run ended.</summary>
+/// <param name="ExitCode">The exit code, null when the script did not end by itself.</param>
+/// <param name="Output">The end of the output.</param>
+/// <param name="Interrupted">Whether nobody knows how far the script got.</param>
+public sealed record ScriptOutcome(int? ExitCode, string Output, bool Interrupted = false);

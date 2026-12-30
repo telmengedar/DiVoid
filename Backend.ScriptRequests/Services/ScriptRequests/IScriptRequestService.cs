@@ -30,7 +30,19 @@ public interface IScriptRequestService {
     /// <returns>The refused request.</returns>
     Task<ScriptRequestDetails> RefuseAsync(ClaimsPrincipal caller, long id, string reason);
 
-    /// <summary>Ends every waiting request whose time is up and tells the requesters.</summary>
+    /// <summary>Says Yes to a waiting request and starts its script once.</summary>
+    /// <param name="caller">The principal of the request which decides.</param>
+    /// <param name="id">The identifier.</param>
+    /// <returns>The running request.</returns>
+    Task<ScriptRequestDetails> ApproveAsync(ClaimsPrincipal caller, long id);
+
+    /// <summary>Stores how the run of a request ended and tells the requester.</summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="outcome">How it ended.</param>
+    /// <returns>Task to await.</returns>
+    Task FinishAsync(long id, ScriptOutcome outcome);
+
+    /// <summary>Ends every overdue request, waiting or running, and tells the requesters.</summary>
     /// <param name="ct">The cancellation of the work.</param>
     /// <returns>Task to await.</returns>
     Task ExpireAsync(CancellationToken ct);

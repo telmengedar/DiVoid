@@ -24,10 +24,14 @@ namespace Backend.Services.ScriptRequests;
 /// <inheritdoc />
 public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog catalog, ScriptRequestOptions options, IMessageService messages,
     UnitOfWorkRunner units, TimeProvider clock, ISettingStore settings, ScriptRepositoriesSetting repositoriesSetting,
-    ILogger<ScriptRequestService> logger) : IScriptRequestService {
+    ILogger<ScriptRequestService> logger, IScriptRunHost runs) : IScriptRequestService {
     const int MaximumWaiting = 10;
+    const int MaximumWaitingPerRequester = 5;
+    const int MaximumMessageOutputLength = 4000;
     const int MaximumSubjectLength = 200;
     static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
+    static readonly TimeSpan MaximumRunTime = TimeSpan.FromMinutes(10);
+    static readonly TimeSpan RunGrace = TimeSpan.FromMinutes(1);
 
     DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -65,6 +69,13 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
             if (waiting >= MaximumWaiting)
                 throw new MessageReplyException(HttpStatusCode.Conflict, "script_requests_waiting",
                     $"{MaximumWaiting} script requests already wait for a decision.");
+
+            long own = await database.Load<ScriptRequest>(DB.Count())
+                                     .Where(r => r.State == ScriptRequestState.Waiting && r.ExpiresAt > now && r.RequesterId == requesterId)
+                                     .ExecuteScalarAsync<long>(work.Transaction);
+            if (own >= MaximumWaitingPerRequester)
+                throw new MessageReplyException(HttpStatusCode.Conflict, "script_requests_waiting_requester",
+                    $"{MaximumWaitingPerRequester} of your script requests already wait for a decision.");
 
             return await database.Insert<ScriptRequest>()
                                  .Columns(r => r.Script, r => r.Text, r => r.Declaration, r => r.Parameters, r => r.Link, r => r.Reason,
@@ -121,12 +132,54 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
             ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync(work.Transaction)
                                 ?? throw new NotFoundException<ScriptRequest>(id);
             if (changed == 0)
-                throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_not_waiting",
-                    "The script request no longer waits for a decision.");
+                throw NotWaiting();
 
             await TellAsync(row, deciderId, work);
             return Details(row);
         }, false);
+    }
+
+    /// <inheritdoc />
+    public async Task<ScriptRequestDetails> ApproveAsync(ClaimsPrincipal caller, long id) {
+        long deciderId = await RequireReleaserAsync(caller);
+        ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync()
+                            ?? throw new NotFoundException<ScriptRequest>(id);
+        ScriptDeclaration declaration = Json.Read<ScriptDeclaration>(row.Declaration);
+        Dictionary<string, string> parameters = Json.Read<Dictionary<string, string>>(row.Parameters);
+        ScriptRun run = new(row.Text, declaration.Parameters.Select(parameter => parameters[parameter.Name]).ToArray(), RunTime(declaration));
+
+        if (!runs.TryReserve())
+            throw row.State == ScriptRequestState.Waiting && row.ExpiresAt > Now
+                ? new MessageReplyException(HttpStatusCode.Conflict, "script_runner_busy", "No script can be started now.")
+                : NotWaiting();
+
+        bool started = false;
+        try {
+            DateTime now = Now;
+            long changed = await database.Update<ScriptRequest>()
+                                         .Set(r => r.State == ScriptRequestState.Running, r => r.DecidedBy == deciderId, r => r.DecidedAt == now)
+                                         .Where(r => r.Id == id && r.State == ScriptRequestState.Waiting && r.ExpiresAt > now)
+                                         .ExecuteAsync();
+            if (changed == 0)
+                throw NotWaiting();
+
+            runs.Start(id, run);
+            started = true;
+            row.State = ScriptRequestState.Running;
+            row.DecidedBy = deciderId;
+            row.DecidedAt = now;
+            return Details(row);
+        } finally {
+            if (!started)
+                runs.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public Task FinishAsync(long id, ScriptOutcome outcome) {
+        ScriptRequestState state = outcome.Interrupted ? ScriptRequestState.Unknown
+            : outcome.ExitCode == 0 ? ScriptRequestState.Succeeded : ScriptRequestState.Failed;
+        return EndRunAsync(id, state, outcome.ExitCode, outcome.Output, default);
     }
 
     /// <inheritdoc />
@@ -151,7 +204,45 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
 
                 return changed;
             }, false, ct);
+
+        List<long> lost = [];
+        await foreach (ScriptRequest row in database.Load<ScriptRequest>()
+                                                    .Where(r => r.State == ScriptRequestState.Running)
+                                                    .ExecuteEntitiesAsync())
+            if (row.DecidedAt + RunTime(Json.Read<ScriptDeclaration>(row.Declaration)) + RunGrace <= now)
+                lost.Add(row.Id);
+
+        foreach (long id in lost)
+            await EndRunAsync(id, ScriptRequestState.Unknown, null, null, ct);
     }
+
+    Task EndRunAsync(long id, ScriptRequestState state, int? exitCode, string output, CancellationToken ct) =>
+        units.RunAsync(async work => {
+            DateTime now = Now;
+            long changed = await database.Update<ScriptRequest>()
+                                         .Set(r => r.State == state, r => r.ExitCode == exitCode, r => r.Output == output, r => r.FinishedAt == now)
+                                         .Where(r => r.Id == id && r.State == ScriptRequestState.Running)
+                                         .ExecuteAsync(work.Transaction);
+            if (changed > 0) {
+                ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync(work.Transaction);
+                await TellAsync(row, row.DecidedBy!.Value, work);
+            }
+
+            return changed;
+        }, false, ct);
+
+    static MessageReplyException NotWaiting() =>
+        new(HttpStatusCode.Conflict, "script_request_not_waiting", "The script request no longer waits for a decision.");
+
+    static string End(string output) {
+        int start = Math.Max(0, output.Length - MaximumMessageOutputLength);
+        return output[(output.SplitsSurrogatePair(start) ? start + 1 : start)..];
+    }
+
+    static TimeSpan RunTime(ScriptDeclaration declaration) =>
+        declaration.TimeLimitSeconds > 0 && declaration.TimeLimitSeconds < MaximumRunTime.TotalSeconds
+            ? TimeSpan.FromSeconds(declaration.TimeLimitSeconds)
+            : MaximumRunTime;
 
     async Task<long> RequireReleaserAsync(ClaimsPrincipal caller) {
         if (caller.Identities.All(identity => identity.AuthenticationType != DiVoidBearer.ValidatedJwtIdentityType))
@@ -170,9 +261,16 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
 
     async Task TellAsync(ScriptRequest row, long authorId, UnitOfWork work) {
         string state = row.State.ToString().ToLowerInvariant();
-        string body = $"Script request {row.Id} ({row.Script}) was not run.\nState: {state}";
+        bool released = row.State is not (ScriptRequestState.Refused or ScriptRequestState.Expired);
+        string body = $"Script request {row.Id} ({row.Script}) {(released ? "was released" : "was not run")}.\nState: {state}";
         if (!string.IsNullOrEmpty(row.Refusal))
             body += $"\nReason: {row.Refusal}";
+        if (row.ExitCode != null)
+            body += $"\nExit code: {row.ExitCode}";
+        if (row.State == ScriptRequestState.Unknown)
+            body += "\nLook at the target before asking again.";
+        if (!string.IsNullOrEmpty(row.Output))
+            body += $"\nEnd of the output:\n{End(row.Output)}";
 
         try {
             await messages.Insert(authorId, new MessageDetails {
@@ -231,6 +329,9 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         DecidedBy = row.DecidedBy,
         DecidedAt = row.DecidedAt,
         Refusal = row.Refusal,
+        ExitCode = row.ExitCode,
+        Output = row.Output,
+        FinishedAt = row.FinishedAt,
         Path = $"/script-requests/{row.Id}"
     };
 }

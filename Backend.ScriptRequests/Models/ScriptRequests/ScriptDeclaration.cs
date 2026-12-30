@@ -5,6 +5,9 @@ public sealed class ScriptDeclaration {
     /// <summary>The parameters, all of them required.</summary>
     public ScriptParameterDeclaration[] Parameters { get; set; } = [];
 
+    /// <summary>How long a run may take, at most and by default ten minutes.</summary>
+    public int TimeLimitSeconds { get; set; }
+
     /// <summary>Whether the run needs a GitHub token.</summary>
     public bool GithubToken { get; set; }
 

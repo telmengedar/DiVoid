@@ -3,6 +3,7 @@ using Backend.Services.Settings;
 using Backend.tests.Fixtures;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -23,7 +24,7 @@ public sealed class ScriptRequestsModuleTests {
         Dictionary<string, string?> settings = ScriptRequestFixture.Configuration();
         settings[key] = value;
         LogCapture logs = new();
-        using IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule()], services => services.AddSingleton<ILoggerProvider>(logs), settings);
+        using IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule(new FakeScriptRunner())], services => services.AddSingleton<ILoggerProvider>(logs), settings);
 
         await host.StartAsync();
 
@@ -33,9 +34,38 @@ public sealed class ScriptRequestsModuleTests {
         Assert.That(logs.Entries.Where(entry => entry.Fields.TryGetValue("Reason", out object? logged) && Equals(logged, reason)), Is.Not.Empty);
     }
 
+    [Test, Parallelizable, Category("Unit")]
+    public async Task MapEndpoints_CannotSwitchUser_HasNoEndpointsAndSaysWhy() {
+        LogCapture logs = new();
+        using IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule(new FakeScriptRunner { Switches = false })],
+            services => services.AddSingleton<ILoggerProvider>(logs), ScriptRequestFixture.Configuration());
+
+        await host.StartAsync();
+
+        Assert.That(Routes(host.Services), Has.Some.Contains("api/nodes"));
+        Assert.That(Routes(host.Services).Where(route => route!.Contains("script-requests")), Is.Empty);
+        Assert.That(logs.Entries.Where(entry => entry.Fields.TryGetValue("Reason", out object? logged) && Equals(logged, "no_script_user")),
+            Is.Not.Empty);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task CreateSchemaAsync_FeatureOn_ClosesOwnFilesForOtherUsers() {
+        if (OperatingSystem.IsWindows())
+            Assert.Ignore("File modes exist only outside Windows.");
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync();
+        string file = fixture.Services.GetRequiredService<IConfiguration>()["Database:Source"]!;
+        Assert.That(File.Exists(file), Is.True);
+
+        UnixFileMode other = UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
+        Assert.That(File.GetUnixFileMode(file) & other, Is.EqualTo(UnixFileMode.None));
+        Assert.That(File.GetUnixFileMode(AppContext.BaseDirectory) & other, Is.EqualTo(UnixFileMode.None));
+    }
+
     [TestCase(true), Parallelizable, Category("Unit")]
     [TestCase(false)]
-    [Description("The deployed distribution composes the module, and only a release list gives it endpoints.")]
+    [Description("The deployed distribution composes the module; endpoints need a release list and a process which can switch users.")]
     public void MapEndpoints_ConfiguredDistribution_FollowsTheReleaseList(bool listed) {
         Dictionary<string, string?> settings = ScriptRequestFixture.Configuration();
         if (!listed)
@@ -47,6 +77,6 @@ public sealed class ScriptRequestsModuleTests {
         string?[] routes = Routes(factory.Services);
 
         Assert.That(routes, Has.Some.Contains("api/nodes"));
-        Assert.That(routes.Any(route => route!.Contains("script-requests")), Is.EqualTo(listed));
+        Assert.That(routes.Any(route => route!.Contains("script-requests")), Is.EqualTo(listed && Environment.IsPrivilegedProcess));
     }
 }

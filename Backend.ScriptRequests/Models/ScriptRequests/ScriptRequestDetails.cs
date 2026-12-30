@@ -52,4 +52,13 @@ public sealed class ScriptRequestDetails {
 
     /// <summary>The path of the page of this request in the web app.</summary>
     public string Path { get; set; }
+
+    /// <summary>The exit code of the script, null when it did not end by itself.</summary>
+    public int? ExitCode { get; set; }
+
+    /// <summary>The end of the output of the run.</summary>
+    public string Output { get; set; }
+
+    /// <summary>When the run ended, UTC.</summary>
+    public DateTime? FinishedAt { get; set; }
 }
