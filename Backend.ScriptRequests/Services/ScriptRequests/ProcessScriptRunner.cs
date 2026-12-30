@@ -14,6 +14,10 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
     static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(50);
     static readonly TimeSpan CrowdingInterval = TimeSpan.FromMilliseconds(2);
     static readonly string[] SharedFolders = ["/tmp", "/var/tmp", "/dev/shm", "/run/lock"];
+    const string MountedSecrets = "/var/run/secrets";
+    const string SearchPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    const string CloneAndRun = "git clone --quiet --no-checkout --no-tags --filter=tree:0 -- \"$1\" repository && cd repository && exec /bin/bash \"${@:2}\"";
+    const string CredentialHelper = "!f() { test \"$1\" = get && printf 'username=x-access-token\\npassword=%s\\n' \"$GITHUB_TOKEN\"; }; f";
 
     string Owner => limits.UserId.ToString(CultureInfo.InvariantCulture);
 
@@ -31,6 +35,14 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
         } catch (Win32Exception) {
             return false;
         }
+    }
+
+    /// <inheritdoc />
+    public bool ReadsMountedSecrets() {
+        string[] files = Read(new("/usr/bin/find", ["-L", MountedSecrets, "-type", "f", "-print0"]))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        return files.Length > 0 &&
+               Read(AsScriptUser(["/usr/bin/find", "-L", .. files, "-maxdepth", "0", "-readable", "-print", "-quit"])).Length > 0;
     }
 
     /// <inheritdoc />
@@ -67,10 +79,13 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
         string[] folders = [.. SharedFolders, work];
         long bytesBefore = await DiskAsync(folders, "--block-size=1");
         long entriesBefore = await DiskAsync(folders, "--inodes");
-        ScriptOutputTail output = new(limits.OutputBytes);
+        ScriptOutputTail output = new(limits.OutputBytes, run.Checkout?.Token);
         Stopwatch elapsed = Stopwatch.StartNew();
         using Process trigger = Launch(AsScriptUser("/bin/sh", "-c", "read line; kill -9 -1"), "/");
-        using Process process = Start(Confined(memory, "/bin/bash", [script, .. run.Arguments]), work);
+        using Process process = run.Checkout == null
+            ? Start(Confined(memory, "/bin/bash", [script, .. run.Arguments]), work)
+            : Start(Confined(memory, "/bin/bash", ["-c", CloneAndRun, "bash", run.Checkout.Address, script, .. run.Arguments]), work,
+                Access(run.Checkout));
         Task printed = Task.WhenAll(output.ReadAsync(process.StandardOutput.BaseStream), output.ReadAsync(process.StandardError.BaseStream));
         using CancellationTokenSource watching = new();
         Task<bool> crowded = Task.Factory.StartNew(() => EndWhenCrowded(trigger, containerLimit, watching.Token), CancellationToken.None,
@@ -134,18 +149,38 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
         return start;
     }
 
-    static Process Start(ProcessStartInfo start, string folder) {
-        Process process = Launch(start, folder);
+    static string Read(ProcessStartInfo start) {
+        using Process process = Start(start, "/");
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        string output = process.StandardOutput.ReadToEnd();
+        error.Wait();
+        process.WaitForExit();
+        return output;
+    }
+
+    static Dictionary<string, string> Access(ScriptCheckout checkout) => new() {
+        ["GITHUB_TOKEN"] = checkout.Token,
+        ["GIT_TERMINAL_PROMPT"] = "0",
+        ["GIT_CONFIG_COUNT"] = "1",
+        ["GIT_CONFIG_KEY_0"] = $"credential.{new Uri(checkout.Address).GetLeftPart(UriPartial.Authority)}.helper",
+        ["GIT_CONFIG_VALUE_0"] = CredentialHelper
+    };
+
+    static Process Start(ProcessStartInfo start, string folder, Dictionary<string, string> variables = null) {
+        Process process = Launch(start, folder, variables);
         process.StandardInput.Close();
         return process;
     }
 
-    static Process Launch(ProcessStartInfo start, string folder) {
+    static Process Launch(ProcessStartInfo start, string folder, Dictionary<string, string> variables = null) {
         start.WorkingDirectory = folder;
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
         start.Environment.Clear();
+        start.Environment["PATH"] = SearchPath;
+        foreach ((string name, string value) in variables ?? [])
+            start.Environment[name] = value;
         return Process.Start(start);
     }
 

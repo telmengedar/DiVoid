@@ -9,6 +9,10 @@ public interface IScriptRunner {
     /// <returns>False when it can not.</returns>
     bool CanSwitchUser();
 
+    /// <summary>Whether the script user can read a file mounted below <c>/var/run/secrets</c>.</summary>
+    /// <returns>True when it can.</returns>
+    bool ReadsMountedSecrets();
+
     /// <summary>Runs a script within the limits and ends everything it started.</summary>
     /// <param name="run">What to run.</param>
     /// <param name="ct">Cancelled when the script has to stop now.</param>

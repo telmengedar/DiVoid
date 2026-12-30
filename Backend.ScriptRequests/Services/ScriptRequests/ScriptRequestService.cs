@@ -24,7 +24,7 @@ namespace Backend.Services.ScriptRequests;
 /// <inheritdoc />
 public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog catalog, ScriptRequestOptions options, IMessageService messages,
     UnitOfWorkRunner units, TimeProvider clock, ISettingStore settings, ScriptRepositoriesSetting repositoriesSetting,
-    ILogger<ScriptRequestService> logger, IScriptRunHost runs) : IScriptRequestService {
+    ILogger<ScriptRequestService> logger, IScriptRunHost runs, IGitHubApp gitHub) : IScriptRequestService {
     const int MaximumWaiting = 10;
     const int MaximumWaitingPerRequester = 5;
     const int MaximumMessageOutputLength = 4000;
@@ -42,8 +42,9 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         if (request.Subject?.Length > MaximumSubjectLength)
             throw new ArgumentException($"Subject must not exceed {MaximumSubjectLength} characters");
 
-        KnownScript script = await catalog.FindAsync(request.Script)
-                             ?? throw new ArgumentException($"Unknown script '{request.Script}'");
+        KnownScript script = await catalog.FindAsync(request.Script);
+        if (script == null || script.Checks.GithubToken && !gitHub.Configured)
+            throw new ArgumentException($"Unknown script '{request.Script}'");
         string[] repositories = await settings.Read(repositoriesSetting) ?? [];
         Dictionary<string, string> parameters = Check(script.Checks, request.Parameters ?? [], repositories);
 
@@ -146,7 +147,9 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                             ?? throw new NotFoundException<ScriptRequest>(id);
         ScriptDeclaration declaration = Json.Read<ScriptDeclaration>(row.Declaration);
         Dictionary<string, string> parameters = Json.Read<Dictionary<string, string>>(row.Parameters);
-        ScriptRun run = new(row.Text, declaration.Parameters.Select(parameter => parameters[parameter.Name]).ToArray(), RunTime(declaration));
+        string repository = declaration.GithubToken ? parameters[declaration.Parameters.First(parameter => parameter.Repository).Name] : null;
+        ScriptRun run = new(row.Text, declaration.Parameters.Select(parameter => parameters[parameter.Name]).ToArray(), RunTime(declaration),
+            repository);
 
         if (!runs.TryReserve())
             throw row.State == ScriptRequestState.Waiting && row.ExpiresAt > Now
