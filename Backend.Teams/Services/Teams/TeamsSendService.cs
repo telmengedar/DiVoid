@@ -1,3 +1,4 @@
+using Backend.Extensions;
 using System.Net;
 using Backend.Models.Messages;
 using Backend.Models.Teams;
@@ -295,7 +296,7 @@ public sealed class TeamsSendService : ITeamsSendService {
         TeamsOutbound.ValidateContent(request.Format, request.Text, request.Card);
         Dictionary<string, object> fields = Json.Read<Dictionary<string, object>>(Json.WriteString(request));
         fields.Remove(nameof(TeamsSendRequest.SendId));
-        return TeamsPersistence.Digest(Json.WriteString(TeamsOutbound.Canonical(fields)));
+        return TeamsPersistence.Digest(Json.WriteString(TeamsOutbound.Canonical(fields).WithoutNullEntries()));
     }
 
     static MessageActivityInput SendPayload(TeamsSendRequest request, TeamsSend route) {

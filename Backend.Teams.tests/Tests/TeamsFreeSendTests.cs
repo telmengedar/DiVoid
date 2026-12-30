@@ -359,6 +359,23 @@ public class TeamsFreeSendTests {
         else Assert.That(wire["textFormat"], Is.EqualTo("extendedmarkdown"));
     }
 
+    /// <summary>A card with a null entry is stored with the digest of its payload without that entry.</summary>
+    /// <returns>The asynchronous test operation.</returns>
+    [Test, Parallelizable]
+    public async Task SendAsync_CardWithNullEntry_StoresDigestWithoutIt() {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
+        using TeamsRoutingFixture fixture = await Fixture(database);
+        await Seed(fixture);
+        TeamsSendRequest request = Request();
+        request.Format = "adaptiveCard"; request.Text = null!;
+        request.Card = new() { ["type"] = "AdaptiveCard", ["version"] = "1.6", ["body"] = new[] {
+            new Dictionary<string, object> { ["type"] = "TextBlock", ["text"] = "card", ["color"] = null! } } };
+
+        await Sent(await Post(fixture, request));
+
+        Assert.That((await database.Entities.Load<TeamsSend>().ExecuteEntityAsync()).BodyHash, Is.EqualTo("78DBAEC991DD4A55B6B087C7B19110FA7CD9857936E722C96DB8D4B024748E1A"));
+    }
+
     /// <summary>Checks the measured final native representation enforces the exact 80000-byte ceiling.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]

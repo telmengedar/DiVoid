@@ -53,6 +53,20 @@ public sealed class SlackBlockKitTests {
         Json.Read<Dictionary<string, object>>(await response.Content.ReadAsStringAsync());
 
     [Test, Parallelizable]
+    [Description("A null entry of a block is not forwarded to Slack.")]
+    public async Task PostAsync_BlockWithNullEntry_PostsWithoutIt() {
+        (SlackFixture fixture, long messageId, string key) = await Arrange();
+        using SlackFixture owned = fixture;
+        Dictionary<string, object> section = Obj(("type", "section"), ("accessory", null!),
+            ("text", Obj(("type", "mrkdwn"), ("text", "ready"), ("verbatim", null!))));
+
+        HttpResponseMessage response = await Send(fixture, messageId, key, Reply(Card("ready", section)));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        Assert.That(fixture.Slack.Posts.Single(), Does.Contain("\"section\"").And.Not.Contain("null"));
+    }
+
+    [Test, Parallelizable]
     [Description("The blocks and the fallback text are posted with tags rendered and declared users notified.")]
     public async Task PostReply_BlockKit_PostsBlocksAndText() {
         (SlackFixture fixture, long messageId, string key) = await Arrange();

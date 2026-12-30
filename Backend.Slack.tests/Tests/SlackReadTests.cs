@@ -36,6 +36,27 @@ public sealed class SlackReadTests {
     }
 
     [Test, Parallelizable]
+    [Description("A received field name holding a quote is stored and read back as one name, not as structure.")]
+    public async Task GetActivityAsync_FieldNameWithQuote_ReturnsThatName() {
+        using SlackFixture fixture = await SlackFixture.CreateAsync();
+        const string Name = "a\":1,\"forged";
+        Dictionary<string, object> received = fixture.Message();
+        received[Name] = "value";
+        await fixture.PostEventAsync(received);
+        long messageId = (await fixture.RecordsAsync()).Single().MessageId;
+
+        HttpResponseMessage response = await fixture.GetAsync(ActivityOf(messageId),
+            await fixture.Database.AddApiKeyAsync(fixture.RecipientId, SlackFixture.Pepper, "read"));
+
+        string wire = await response.Content.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), wire);
+        Dictionary<string, object> activity = Json.Read<Dictionary<string, object>>(wire);
+        Dictionary<string, object> stored = (Dictionary<string, object>)((Dictionary<string, object>)activity["payload"])["event"];
+        Assert.That(stored[Name], Is.EqualTo("value"));
+        Assert.That(stored.ContainsKey("forged"), Is.False);
+    }
+
+    [Test, Parallelizable]
     [Description("The content is absent for another user, for an unknown id and after its expiry, and closed to anonymous callers.")]
     public async Task Activity_NotTheRecipientOrExpired_Returns404() {
         using SlackFixture fixture = await SlackFixture.CreateAsync();

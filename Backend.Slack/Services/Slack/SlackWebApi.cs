@@ -1,3 +1,4 @@
+using Backend.Extensions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -54,7 +55,7 @@ public sealed class SlackWebApi : ISlackWebApi {
     public async Task<HttpResponseMessage> PostAsync(string method, Dictionary<string, object> body, CancellationToken limit) {
         using HttpRequestMessage request = new(HttpMethod.Post, Rest.Path(Host, method));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.BotToken);
-        request.Content = new StringContent(Json.WriteString(body), Encoding.UTF8, "application/json");
+        request.Content = new StringContent(Json.WriteString(body.WithoutNullEntries()), Encoding.UTF8, "application/json");
         return await http.Send<HttpResponseMessage>(request, new HttpOptions { FollowRedirects = false }).WaitAsync(limit);
     }
 

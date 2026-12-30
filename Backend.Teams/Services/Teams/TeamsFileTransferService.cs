@@ -1,3 +1,4 @@
+using Backend.Extensions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -137,7 +138,7 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
             throw TeamsOutbound.SendError(HttpStatusCode.BadRequest, "invalid-body", "Supply one known target.");
         Dictionary<string, object> fields = Json.Read<Dictionary<string, object>>(Json.WriteString(request));
         fields.Remove(nameof(TeamsSendRequest.SendId));
-        string hash = TeamsPersistence.Digest("teams-file-send/v1", caller.ToString(), Json.WriteString(TeamsOutbound.Canonical(fields)));
+        string hash = TeamsPersistence.Digest("teams-file-send/v1", caller.ToString(), Json.WriteString(TeamsOutbound.Canonical(fields).WithoutNullEntries()));
         TeamsFileTransfer file = await RequiredStagedFile(caller, 0, parsed, request.File, hash);
         if (file.BodyHash != null) return await sends.GetSendAsync(caller, parsed);
         TeamsSend route = await sends.ResolveSend(caller, request);
@@ -173,7 +174,7 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
             ["format"] = "file",
             ["file"] = Json.Read<Dictionary<string, object>>(Json.WriteString(request.File)),
             ["description"] = request.Body
-        })));
+        }).WithoutNullEntries()));
         TeamsFileTransfer file = await RequiredStagedFile(caller, message, id, request.File, hash);
         if (file.BodyHash != null) return await replies.GetReplyAsync(caller, message, id);
         TeamsActivityObservation observation = await database.Load<TeamsActivityObservation>().Where(x => x.MessageId == message).ExecuteEntityAsync();

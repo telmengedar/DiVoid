@@ -7,7 +7,6 @@ namespace Backend.Services.GoogleCloudAlerts;
 
 /// <summary>Reads the needed fields of a webhook body of schema 1.2.</summary>
 public static class GoogleCloudAlertReader {
-    const int MaximumOpenings = 512;
     const int MaximumIdLength = 128;
     const int MaximumNameLength = 200;
     const int MaximumLabelLength = 100;
@@ -23,12 +22,6 @@ public static class GoogleCloudAlertReader {
     /// <returns>Whether the body holds an alert.</returns>
     public static bool TryRead(byte[] body, out GoogleCloudAlert alert, out string refusal) {
         alert = null;
-        // Pooshit.Json 0.3.40-preview recurses per level and overflows the stack without a depth limit (DiVoid #36370).
-        if (body.Count(value => value is (byte)'{' or (byte)'[') > MaximumOpenings) {
-            refusal = "too_many_brackets";
-            return false;
-        }
-
         Dictionary<string, object> request;
         try {
             request = Json.Read<Dictionary<string, object>>(new UTF8Encoding(false, true).GetString(body));

@@ -261,26 +261,14 @@ public sealed class GoogleCloudAlertReadingTests {
 
     [TestCase("["), Parallelizable]
     [TestCase("{\"a\":")]
-    [Description("A body nested deeply enough to overflow the parser is refused before it is parsed.")]
-    public async Task TryRead_DeeplyNestedBody_RefusedWithoutParsing(string opening) {
+    [Description("A body nested deeply enough to overflow an unbounded parser is refused as unreadable.")]
+    public async Task TryRead_DeeplyNestedBody_RefusedAsUnreadable(string opening) {
         using AlertFixture fixture = await AlertFixture.CreateAsync();
 
         HttpStatusCode status = await fixture.PostAsync("{\"incident\":" + string.Concat(Enumerable.Repeat(opening, 12000)));
 
         Assert.That(status, Is.EqualTo(HttpStatusCode.BadRequest));
-        Assert.That(fixture.Logged("event=alert.google-cloud.refused").Single().Fields["Reason"], Is.EqualTo("too_many_brackets"));
-    }
-
-    [TestCase(510, HttpStatusCode.OK), Parallelizable]
-    [TestCase(511, HttpStatusCode.BadRequest)]
-    public async Task TryRead_BracketCountAtTheLimit_AcceptsUpToIt(int inText, HttpStatusCode expected) {
-        using AlertFixture fixture = await AlertFixture.CreateAsync();
-        Dictionary<string, object> incident = AlertFixture.Incident();
-        incident["summary"] = new string('[', inText);
-
-        HttpStatusCode status = await fixture.PostAsync(AlertFixture.Body(incident));
-
-        Assert.That(status, Is.EqualTo(expected));
+        Assert.That(fixture.Logged("event=alert.google-cloud.refused").Single().Fields["Reason"], Is.EqualTo("unreadable"));
     }
 
     [TestCase(true), Parallelizable]
