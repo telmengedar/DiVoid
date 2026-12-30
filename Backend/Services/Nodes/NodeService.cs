@@ -650,8 +650,6 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
         // standard filter predicates (status, type, name, id, nostatus, linkedto, bounds) compose
         // with the path-resolved terminal set — same pipeline as the plain-list branch.
-        // Both predicates are AND-ed into a single Where call: Ocelot's LoadOperation.Where
-        // replaces the existing clause on each call, so callers must combine manually.
         Expression<Func<Node, bool>> standardPredicate = GenerateFilter(filter, callerId, isAdmin);
         PredicateExpression<Node> combined = null;
         if (pathPredicate != null)
@@ -686,8 +684,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     ///
     /// The caller is responsible for calling <c>operation.Where(predicate?.Content)</c> exactly
     /// once after this method returns — combining the semantic predicates with the caller's own
-    /// filter predicates in a single <c>Where</c> call.  This follows the "combine manually,
-    /// single Where call" contract (Ocelot replaces the existing clause on each Where call).
+    /// filter predicates in a single <c>Where</c> call.
     ///
     /// When <c>Query</c> or <c>Queries</c> is present this method:
     /// <list type="bullet">

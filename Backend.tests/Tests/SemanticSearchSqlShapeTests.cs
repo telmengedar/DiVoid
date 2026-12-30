@@ -150,7 +150,7 @@ public class SemanticSearchSqlShapeTests
         Assert.Multiple(() => {
             Assert.That(laterals.Select(m => m.Groups["body"].Value), Is.EqualTo(new[] {
                 "SELECT subvector ( ( embedding ( gemini-embedding-001 , semantic search latency ) ::vector ) , 1 , 768 ) AS v OFFSET 0",
-                "SELECT ( 1 - CAST( q.\"v\" <=> ( node.\"embedding\" ::vector ) AS FLOAT) ) AS similarity OFFSET 0"
+                "SELECT ( 1 - CAST( ( q.\"v\" <=> ( ( node.\"embedding\" ::vector ) ) ) AS FLOAT) ) AS similarity OFFSET 0"
             }));
         });
     }
