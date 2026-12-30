@@ -124,6 +124,7 @@ public sealed class PromoteScriptTests {
         Assert.That(hotfix, Is.Not.Empty, row.Output);
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
         Assert.That(row.Output, Does.Contain("[rejected]"));
+        Assert.That(row.Output, Does.EndWith("refused before it was sent, master was not moved\n").And.Not.Contain("\nDone\n"));
         Assert.That(repository.Head("master"), Is.EqualTo(hotfix));
     }
 
@@ -211,18 +212,21 @@ public sealed class PromoteScriptTests {
         Assert.That(row.Output, Does.Contain("after the push master is at").And.Not.Contain("Done:"));
     }
 
-    [Test, Category("Unit")]
-    public async Task ApproveAsync_AnswerToThePushLost_IsUnknown() {
+    [TestCase(1), Category("Unit")]
+    [TestCase(int.MaxValue)]
+    public async Task ApproveAsync_AnswerToThePushLost_IsUnknown(int lost) {
         await using GitHubStandIn github = await GitHubStandIn.StartAsync();
         PromoteRepository repository = PromoteRepository.Create(github.Root);
-        github.LosesPushAnswer = true;
+        github.LostPushAnswers = lost;
         using ScriptRequestFixture fixture = await HostAsync(github);
         fixture.UseShippedPromote();
 
         ScriptRequest row = await RunAsync(fixture, repository.Next);
 
+        Assert.That(github.Pushes, Is.EqualTo(2), row.Output);
         Assert.That(repository.Head("master"), Is.EqualTo(repository.Next), row.Output);
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
+        Assert.That(row.Output, Does.EndWith("the push to master was not confirmed\n").And.Not.Contain("\nDone\n"));
         Assert.That((await fixture.MessagesAsync()).Single().Body,
             Does.Contain("State: unknown").And.Contain("Look at the target before asking again."));
     }
@@ -261,7 +265,7 @@ public sealed class PromoteScriptTests {
     }
 
     [Test, Category("Unit")]
-    public async Task ApproveAsync_PushDeclinedByTheServer_FailsAndChangesNothing() {
+    public async Task ApproveAsync_PushDeclinedByTheServer_IsUnknown() {
         await using GitHubStandIn github = await GitHubStandIn.StartAsync();
         PromoteRepository repository = PromoteRepository.Create(github.Root);
         repository.DeclinePushes();
@@ -271,7 +275,8 @@ public sealed class PromoteScriptTests {
         ScriptRequest row = await RunAsync(fixture, repository.Next);
 
         Assert.That(row.Output, Does.Contain("[remote rejected]"));
-        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Does.EndWith("the push to master was not confirmed\n").And.Not.Contain("\nDone\n"));
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
         Assert.That(repository.Head("master"), Is.EqualTo(repository.Released));
     }
 

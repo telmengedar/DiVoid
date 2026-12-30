@@ -59,8 +59,11 @@ public sealed class GitHubStandIn : IAsyncDisposable {
     /// <summary>Runs when a push was taken, before its answer is sent.</summary>
     public Action? AfterPush { get; set; }
 
-    /// <summary>Whether the connection of a taken push breaks instead of answering.</summary>
-    public bool LosesPushAnswer { get; set; }
+    /// <summary>How many of the first taken pushes break the connection instead of answering.</summary>
+    public int LostPushAnswers { get; set; }
+
+    /// <summary>How many pushes were taken.</summary>
+    public int Pushes { get; private set; }
 
     /// <summary>Starts a stand-in.</summary>
     /// <returns>The listening stand-in.</returns>
@@ -178,7 +181,7 @@ public sealed class GitHubStandIn : IAsyncDisposable {
 
         if (path == "git-receive-pack") {
             AfterPush?.Invoke();
-            if (LosesPushAnswer) {
+            if (++Pushes <= LostPushAnswers) {
                 context.Abort();
                 return;
             }
