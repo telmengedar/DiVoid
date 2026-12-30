@@ -35,6 +35,29 @@ public sealed class ProcessScriptRunnerTests {
     [Test, Category("Unit")]
     public void CanSwitchUser_RootProcess_IsTrue() => Assert.That(new ProcessScriptRunner(new ScriptLimits()).CanSwitchUser(), Is.True);
 
+    [TestCase(UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead, false, true), Category("Unit")]
+    [TestCase(UnixFileMode.UserRead, false, false)]
+    [TestCase(UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead, true, true)]
+    public void ReadsMountedSecrets_FileMountedAsKubernetesDoes_FollowsWhatCanBeOpened(UnixFileMode mode, bool unlistable, bool readable) {
+        string volume = Path.Combine("/var/run/secrets", "divoid-test-" + Guid.NewGuid().ToString("N"));
+        DirectoryInfo data = Directory.CreateDirectory(Path.Combine(volume, "..data"));
+        try {
+            string file = Path.Combine(data.FullName, "token");
+            File.WriteAllText(file, "secret");
+            File.SetUnixFileMode(file, mode);
+            File.CreateSymbolicLink(Path.Combine(volume, "token"), Path.Combine("..data", "token"));
+            UnixFileMode entered = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                                   UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+            UnixFileMode listed = entered | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+            File.SetUnixFileMode(volume, unlistable ? entered : listed);
+            File.SetUnixFileMode(data.FullName, unlistable ? entered : listed);
+
+            Assert.That(new ProcessScriptRunner(new ScriptLimits()).ReadsMountedSecrets(), Is.EqualTo(readable));
+        } finally {
+            Directory.Delete(volume, true);
+        }
+    }
+
     [Test, Category("Unit")]
     public async Task RunAsync_Script_HasNoRightsAndNoneOfTheVariablesOfTheHost() {
         Environment.SetEnvironmentVariable("SCRIPT_TEST_MARKER", "visible");
@@ -47,6 +70,14 @@ public sealed class ProcessScriptRunnerTests {
         Assert.That(outcome.Output, Does.StartWith("47339\n47339\n"));
         Assert.That(outcome.Output, Does.Contain("NoNewPrivs:\t1").And.Contain("CapEff:\t0000000000000000").And.Contain("CapBnd:\t0000000000000000"));
         Assert.That(outcome.Output, Does.Contain("marker=none").And.Contain("parent-closed"));
+    }
+
+    [Test, Category("Unit")]
+    public async Task RunAsync_Script_SearchesNoRelativeFolderForCommands() {
+        ScriptOutcome outcome = await RunAsync("printenv PATH");
+
+        Assert.That(outcome.ExitCode, Is.EqualTo(0), outcome.Output);
+        Assert.That(outcome.Output.Trim().Split(':'), Has.All.StartsWith("/"));
     }
 
     [Test, Category("Unit")]

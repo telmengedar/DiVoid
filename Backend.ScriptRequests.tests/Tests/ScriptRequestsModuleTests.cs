@@ -24,7 +24,7 @@ public sealed class ScriptRequestsModuleTests {
         Dictionary<string, string?> settings = ScriptRequestFixture.Configuration();
         settings[key] = value;
         LogCapture logs = new();
-        using IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule(new FakeScriptRunner())], services => services.AddSingleton<ILoggerProvider>(logs), settings);
+        using IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule(new FakeScriptRunner(), ScriptRequestFixture.Unreachable)], services => services.AddSingleton<ILoggerProvider>(logs), settings);
 
         await host.StartAsync();
 
@@ -34,17 +34,19 @@ public sealed class ScriptRequestsModuleTests {
         Assert.That(logs.Entries.Where(entry => entry.Fields.TryGetValue("Reason", out object? logged) && Equals(logged, reason)), Is.Not.Empty);
     }
 
-    [Test, Parallelizable, Category("Unit")]
-    public async Task MapEndpoints_CannotSwitchUser_HasNoEndpointsAndSaysWhy() {
+    [TestCase(false, false, "no_script_user"), Parallelizable, Category("Unit")]
+    [TestCase(true, true, "mounted_secret_readable")]
+    public async Task MapEndpoints_ScriptUserNotFit_HasNoEndpointsAndSaysWhy(bool switches, bool readsSecrets, string reason) {
         LogCapture logs = new();
-        using IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule(new FakeScriptRunner { Switches = false })],
+        FakeScriptRunner runner = new() { Switches = switches, ReadsSecrets = readsSecrets };
+        using IHost host = TestSetup.CreateTestHost([new ScriptRequestsModule(runner, ScriptRequestFixture.Unreachable)],
             services => services.AddSingleton<ILoggerProvider>(logs), ScriptRequestFixture.Configuration());
 
         await host.StartAsync();
 
         Assert.That(Routes(host.Services), Has.Some.Contains("api/nodes"));
         Assert.That(Routes(host.Services).Where(route => route!.Contains("script-requests")), Is.Empty);
-        Assert.That(logs.Entries.Where(entry => entry.Fields.TryGetValue("Reason", out object? logged) && Equals(logged, "no_script_user")),
+        Assert.That(logs.Entries.Where(entry => entry.Fields.TryGetValue("Reason", out object? logged) && Equals(logged, reason)),
             Is.Not.Empty);
     }
 

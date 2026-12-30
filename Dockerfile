@@ -158,6 +158,11 @@ WORKDIR /app
 # tests are never skipped.
 COPY --from=test /app/publish .
 
+# Released scripts which work in a repository need git
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 # Released scripts run as this user
 RUN useradd --no-create-home --uid 47339 divoid-script
 

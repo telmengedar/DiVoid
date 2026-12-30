@@ -4,17 +4,19 @@ using Backend.Models.ScriptRequests;
 using Backend.Services.ScriptRequests;
 using Backend.Services.Settings;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Pooshit.Http;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Schemas;
 
 namespace Backend.Modules;
 
 /// <summary>Attaches script requests: an agent asks to run a known script, a person decides.</summary>
-public sealed class ScriptRequestsModule(IScriptRunner runner) : IServerModule {
+public sealed class ScriptRequestsModule(IScriptRunner runner, GitHubAddresses addresses) : IServerModule {
     bool? canSwitchUser;
+    bool? readsMountedSecrets;
 
-    /// <summary>Attaches script requests whose scripts run as child processes.</summary>
-    public ScriptRequestsModule() : this(new ProcessScriptRunner(new ScriptLimits())) { }
+    /// <summary>Attaches script requests whose scripts run as child processes and reach github.com.</summary>
+    public ScriptRequestsModule() : this(new ProcessScriptRunner(new ScriptLimits()), new GitHubAddresses()) { }
 
     /// <inheritdoc />
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration) {
@@ -30,6 +32,13 @@ public sealed class ScriptRequestsModule(IScriptRunner runner) : IServerModule {
         services.AddTransient<Setting>(provider => provider.GetRequiredService<ScriptRepositoriesSetting>());
         services.AddTransient<IScriptRequestService, ScriptRequestService>();
         services.AddSingleton(runner);
+        services.AddHttpClient(GitHubApp.ClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
+        services.AddKeyedSingleton<IHttpService>(GitHubApp.ClientName, (provider, _) =>
+            new HttpService(provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(GitHubApp.ClientName)));
+        services.AddSingleton<IGitHubApp>(provider =>
+            new GitHubApp(options, addresses, provider.GetRequiredKeyedService<IHttpService>(GitHubApp.ClientName)));
         services.AddSingleton<ScriptRunHost>();
         services.AddSingleton<IScriptRunHost>(provider => provider.GetRequiredService<ScriptRunHost>());
         services.AddHostedService(provider => provider.GetRequiredService<ScriptRunHost>());
@@ -75,6 +84,8 @@ public sealed class ScriptRequestsModule(IScriptRunner runner) : IServerModule {
             return "no_browser_login";
         if (options.Releasers.All(id => id <= 0))
             return "release_list_empty";
-        return (canSwitchUser ??= runner.CanSwitchUser()) ? null : "no_script_user";
+        if (!(canSwitchUser ??= runner.CanSwitchUser()))
+            return "no_script_user";
+        return (readsMountedSecrets ??= runner.ReadsMountedSecrets()) ? "mounted_secret_readable" : null;
     }
 }
