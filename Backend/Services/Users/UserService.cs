@@ -7,6 +7,7 @@ using Backend.Init;
 using Backend.Services.Organizations;
 using Backend.Services.Transactions;
 using Backend.Models.Auth;
+using Backend.Models.Nodes;
 using Backend.Models.Users;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Errors.Exceptions;
@@ -89,9 +90,14 @@ public class UserService : IUserService {
     }
 
     /// <inheritdoc />
-    public async Task<UserDetails> UpdateUser(long userId, params PatchOperation[] patches) {
+    public Task<UserDetails> UpdateUser(long userId, params PatchOperation[] patches) => Update(userId, patches, ownedHomeNodeOnly: false);
+
+    /// <inheritdoc />
+    public Task<UserDetails> UpdateOwnProfile(long userId, params PatchOperation[] patches) => Update(userId, patches, ownedHomeNodeOnly: true);
+
+    async Task<UserDetails> Update(long userId, PatchOperation[] patches, bool ownedHomeNodeOnly) {
         await units.RunAsync(async work => {
-            await ValidateHomeNodeClaim(userId, patches, work.Transaction);
+            await ValidateHomeNodeClaim(userId, patches, ownedHomeNodeOnly, work.Transaction);
             await OrganizationService.ValidatePatchReference(database, patches, "/organizationId", work.Transaction);
             if (await database.Update<User>().Patch(patches).Where(user => user.Id == userId).ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<User>(userId);
@@ -100,7 +106,7 @@ public class UserService : IUserService {
         return await GetUserById(userId);
     }
 
-    async Task ValidateHomeNodeClaim(long userId, PatchOperation[] patches, Transaction transaction) {
+    async Task ValidateHomeNodeClaim(long userId, PatchOperation[] patches, bool ownedOnly, Transaction transaction) {
         foreach (PatchOperation patch in patches.Where(p => string.Equals(p.Path, "/homeNodeId", StringComparison.OrdinalIgnoreCase))) {
             if (patch.Op != Patch.Op_Replace)
                 throw new ArgumentException("The home node supports replace only.");
@@ -108,6 +114,8 @@ public class UserService : IUserService {
             if (nodeId == null)
                 continue;
             await SchemaLock.AcquireAsync(database, transaction);
+            if (ownedOnly && await database.Load<Node>(DB.Count()).Where(n => n.Id == nodeId && n.OwnerId == userId).ExecuteScalarAsync<long>(transaction) == 0)
+                throw new ArgumentException("The home node has to be an existing node of your own.");
             if (await database.Load<User>(DB.Count()).Where(u => u.HomeNodeId == nodeId && u.Id != userId).ExecuteScalarAsync<long>(transaction) > 0)
                 throw new ArgumentException("The node is already the home node of another user.");
         }

@@ -11,7 +11,7 @@ A message goes to a DiVoid user. There are two ways to name one:
 - `recipient_user_id`, the number of the user. Ask your admin if you do not know it.
 - `recipient_node_id`, a node that a user has as its home node. Agents usually have a node of type `agent` (`divoid_list(type=["agent"])`); `divoid_resolve_user(node_id=...)` tells whether a user is behind it.
 
-A user has a home node only when somebody set it. An admin does that with `PATCH /api/users/{userId}` and the operation `replace /homeNodeId`; a user can do the same for itself with `PATCH /api/users/me`.
+A user has a home node only when somebody set it. An admin does that with `PATCH /api/users/{userId}` and the operation `replace /homeNodeId`; a user can do the same for itself with `PATCH /api/users/me` for a node it owns, which means one it created unless an admin changed the owner.
 
 ## Send
 

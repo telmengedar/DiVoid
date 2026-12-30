@@ -56,6 +56,12 @@ public interface IUserService {
     /// <returns>updated user details</returns>
     Task<UserDetails> UpdateUser(long userId, params PatchOperation[] patches);
 
+    /// <summary>updates a user on their own behalf, where the home node has to be a node they own</summary>
+    /// <param name="userId">id of user to update</param>
+    /// <param name="patches">patches to apply</param>
+    /// <returns>updated user details</returns>
+    Task<UserDetails> UpdateOwnProfile(long userId, params PatchOperation[] patches);
+
     /// <summary>
     /// deletes an existing user
     /// </summary>

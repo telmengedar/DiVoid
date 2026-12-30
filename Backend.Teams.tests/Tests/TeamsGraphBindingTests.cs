@@ -22,7 +22,8 @@ public class TeamsGraphBindingTests {
     /// <param name="access">The protected record access mode.</param>
     /// <returns>The asynchronous test operation.</returns>
     [TestCase(false, NodeAccess.Read), TestCase(true, NodeAccess.Read)]
-    [TestCase(false, NodeAccess.None), TestCase(true, NodeAccess.None), Parallelizable]
+    [TestCase(false, NodeAccess.None), TestCase(true, NodeAccess.None)]
+    [TestCase(false, NodeAccess.OrgRead), TestCase(true, NodeAccess.OrgRead), Parallelizable]
     public async Task ResolveAsync_ProtectedBinding_ReturnsExactRecipientAndTag(bool postgres, NodeAccess access) {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(postgres);
         using TeamsRoutingFixture fixture = new(database);
@@ -302,6 +303,33 @@ public class TeamsGraphBindingTests {
         Assert.That(deniedReply.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(acceptedReply.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(fixture.Host.Connector.Destinations.Single().AbsoluteUri, Does.Contain("conversation-1"));
+    }
+
+    /// <summary>Checks a binding which organization members can write routes nothing.</summary>
+    /// <param name="postgres">Whether to exercise PostgreSQL.</param>
+    /// <returns>The asynchronous test operation.</returns>
+    [TestCase(false), TestCase(true), Parallelizable]
+    public async Task ReceiveAsync_OrganizationWritableBinding_IsUnavailable(bool postgres) {
+        using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(postgres);
+        using TeamsRoutingFixture fixture = new(database);
+        long member = await database.AddUserAsync(true, ["read", "write"]);
+        await database.Entities.Update<User>().Set(user => user.OrganizationId == 1L).Where(user => user.Id == member).ExecuteAsync();
+        await database.Entities.Update<Node>().Set(node => node.OrganizationId == 1L, node => node.Access == NodeAccess.OrgWrite)
+            .Where(node => node.Id == database.BindingId).ExecuteAsync();
+        Node record = await database.Entities.Load<Node>(node => node.Content).Where(node => node.Id == database.BindingId).ExecuteEntityAsync();
+        Dictionary<string, object> fields = Json.Read<Dictionary<string, object>>(Encoding.UTF8.GetString(record.Content));
+        fields["userId"] = member;
+        byte[] redirected = Encoding.UTF8.GetBytes(Json.WriteString(fields));
+        await using (MemoryStream body = new(redirected))
+            await fixture.Host.Services.GetRequiredService<INodeService>().UploadContent(database.BindingId, "application/json", body, member, false);
+        Node changed = await database.Entities.Load<Node>(node => node.Content).Where(node => node.Id == database.BindingId).ExecuteEntityAsync();
+        Assert.That(changed.Content, Is.EqualTo(redirected));
+
+        using HttpResponseMessage response = await fixture.Host.Post(fixture.Host.Token());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(await Count<Message>(database), Is.Zero);
+        Assert.That(fixture.Host.Connector.Bodies, Is.Empty);
     }
 
     /// <summary>Checks later binding invalidity does not revoke an original recipient's private return path.</summary>
