@@ -54,7 +54,7 @@ public sealed class ScriptRequestGitHubTests {
 
         Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
         Assert.That(Json.Read<ScriptRequestDetails>(body).Link,
-            Is.EqualTo($"https://github.com/owner/name/compare/{target}...{ScriptRequestFixture.Commit}"));
+            Is.EqualTo($"https://github.com/owner/name/compare/refs/heads/{target}...{ScriptRequestFixture.Commit}"));
         Assert.That(github.Issued, Is.Empty);
     }
 
