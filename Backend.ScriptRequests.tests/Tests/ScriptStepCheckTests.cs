@@ -15,6 +15,26 @@ public sealed class ScriptStepCheckTests {
 
     static string Refused(params ScriptStepParameters[] steps) => Assert.Throws<ArgumentException>(() => Freeze(steps))!.Message;
 
+    static ScriptStep[] FreezeWithWideLines(params ScriptStepParameters[] steps) {
+        using ApiStandIn api = new(tls: false);
+        ScriptAccess access = For(api);
+        access.Paths = [
+            .. access.Paths,
+            new() { Method = "GET", Path = "/v1/*/*" },
+            new() { Method = "POST", Path = "/v1/*" },
+            new() { Method = "POST", Path = "/v1/*/*" },
+            new() { Method = "PATCH", Path = "/v1/*/*" },
+            new() { Method = "PUT", Path = "/v1/*/*" },
+            new() { Method = "PUT", Path = "/v1/*/*/*", ChangeField = true },
+            new() { Method = "GET", Path = "/v1/*/*/*" },
+            new() { Method = "PUT", Path = "/v1/accounts/*/*", Require = ["reason"] }
+        ];
+        return ScriptStepCheck.Freeze(steps, access);
+    }
+
+    static string RefusedWithWideLines(params ScriptStepParameters[] steps) =>
+        Assert.Throws<ArgumentException>(() => FreezeWithWideLines(steps))!.Message;
+
     static ScriptCondition Condition(string method, string path, string body, ScriptConditionParameters condition) =>
         Freeze(Call(method, path, body, condition)).Single().Conditions.Single();
 
@@ -156,6 +176,33 @@ public sealed class ScriptStepCheckTests {
     public void Freeze_PathInOtherCaseIsRefused_Always(string method, string path) =>
         Assert.That(Refused(Call(method, path)), Does.Contain("not allowed by the access"));
 
+    [TestCase("POST", "/v1/Accounts/Transactions", "{}", "needs 'bookingKey'"), Parallelizable, Category("Unit")]
+    [TestCase("POST", "/v1/ACCOUNTS/TRANSACTIONS", "{\"bookingKey\":\"k\",\"amount\":-10}", "needs 'exact': true")]
+    [TestCase("POST", "/v1/Tickets", "{\"topic\":\"mail.send\"}", "'topic' has to be one of")]
+    [TestCase("PATCH", "/v1/Accounts/5", "{\"amount\":5}", "which replaces")]
+    [TestCase("PATCH", "/v1/Accounts/5", "[{\"op\":\"replace\",\"path\":\"/monthlybudget\",\"value\":1}]", "old value of /monthlybudget")]
+    [TestCase("PUT", "/v1/Specs/1", "{}", "only allowed as changing one field")]
+    public void Freeze_OtherCasedPathAllowedByAWideLine_IsRefusedByTheLimitOfTheLiteralLine(string method, string path, string body,
+        string refusal) {
+        Assert.That(FreezeWithWideLines(Call(method, "/v1/Other/1", body)), Has.Length.EqualTo(1));
+        Assert.That(RefusedWithWideLines(Call(method, path, body)), Does.Contain(refusal));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Freeze_OtherCasedPathAllowedByAWideLine_HasTheNoteAndMarkOfTheLiteralLine() {
+        ScriptStep[] steps = FreezeWithWideLines(Call("POST", "/v1/Accounts/Transactions", "{\"bookingKey\":\"k\"}"),
+            Call("PATCH", "/v1/Items/1", "{}"));
+
+        Assert.That(steps[0].Notes, Is.EqualTo(new[] { "Books money" }));
+        Assert.That(steps[1].KeepsWorking, Is.True);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Freeze_ChangeOfAnotherCasedPathWithABodyLimit_IsRefused() {
+        Assert.That(FreezeWithWideLines(Change("/v1/Other/1/2", "1", "2", "a")), Has.Length.EqualTo(1));
+        Assert.That(RefusedWithWideLines(Change("/v1/Accounts/1/2", "1", "2", "a")), Does.Contain("not allowed on"));
+    }
+
     [TestCase("{\"topic\":\"mail.send\"}"), Parallelizable, Category("Unit")]
     [TestCase("{\"topic\":\"Feed.Import\"}")]
     [TestCase("{\"other\":\"feed.import\"}")]
@@ -242,6 +289,13 @@ public sealed class ScriptStepCheckTests {
         Assert.That(Refused(Call("PATCH", "/v1/items/1", "{}"), Call("POST", "/v1/items", null, When(read, "empty", null, "a"))),
             Does.Contain("second request"));
         Assert.That(Refused(Change("/v1/specs/1", "1", "2", "a"), Change("/v1/specs/1", "1", "2", "b")), Does.Contain("second request"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Freeze_ReadOfAnEarlierWrittenPathInOtherCase_IsRefused() {
+        Assert.That(Refused(Call("PATCH", "/v1/items/ab", "{}"), Call("POST", "/v1/items", null, When("/v1/items/AB", "empty", null, "a"))),
+            Does.Contain("second request"));
+        Assert.That(Refused(Change("/v1/specs/ab", "1", "2", "a"), Change("/v1/specs/AB", "1", "2", "b")), Does.Contain("second request"));
     }
 
     [Test, Parallelizable, Category("Unit")]

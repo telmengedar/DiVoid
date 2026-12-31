@@ -23,7 +23,7 @@ public static class ScriptStepCheck {
         if (steps.Sum(Length) > MaximumLength)
             throw new ArgumentException($"The steps must not exceed {MaximumLength} characters together");
 
-        HashSet<string> written = new(StringComparer.Ordinal);
+        HashSet<string> written = new(StringComparer.OrdinalIgnoreCase);
         ScriptStep[] frozen = new ScriptStep[steps.Length];
         for (int i = 0; i < steps.Length; i++) {
             ScriptStepParameters step = steps[i];
@@ -201,11 +201,16 @@ public static class ScriptStepCheck {
 
         string[] segments = PathOf(path).Split('/');
         ScriptAccessPath[] lines = access.Paths
-            .Where(line => line.Method == method && line.Path?.Split('/') is { } pattern && pattern.Length == segments.Length &&
-                           pattern.Zip(segments).All(pair => pair.First == "*" || pair.First == pair.Second))
+            .Where(line => line.Method == method && Matches(line, segments, StringComparison.OrdinalIgnoreCase))
             .ToArray();
-        return lines.Length > 0 ? lines : throw new ArgumentException($"{method} {path} is not allowed by the access");
+        return lines.Any(line => Matches(line, segments, StringComparison.Ordinal))
+            ? lines
+            : throw new ArgumentException($"{method} {path} is not allowed by the access");
     }
+
+    static bool Matches(ScriptAccessPath line, string[] segments, StringComparison comparison) =>
+        line.Path?.Split('/') is { } pattern && pattern.Length == segments.Length &&
+        pattern.Zip(segments).All(pair => pair.First == "*" || pair.First.Equals(pair.Second, comparison));
 
     static void RequireNames(string[] names, int minimum) {
         if (names.Length < minimum || names.Any(string.IsNullOrEmpty))
