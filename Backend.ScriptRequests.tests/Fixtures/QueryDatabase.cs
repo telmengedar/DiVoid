@@ -90,9 +90,9 @@ public sealed class QueryDatabase : IDisposable {
     /// <returns>One text of all of them.</returns>
     public string Items() => Scalar<string>("SELECT string_agg(id || ':' || name, ',' ORDER BY id) FROM item");
 
-    /// <summary>How many sessions of the login run a statement now.</summary>
+    /// <summary>How many sessions of the login sleep in <c>pg_sleep</c> now.</summary>
     /// <returns>The number.</returns>
-    public long Running() => Scalar<long>($"SELECT count(*) FROM pg_stat_activity WHERE usename = '{name}' AND state = 'active'");
+    public long Sleeping() => Scalar<long>($"SELECT count(*) FROM pg_stat_activity WHERE usename = '{name}' AND wait_event = 'PgSleep'");
 
     /// <summary>How many sessions the login has now.</summary>
     /// <returns>The number.</returns>

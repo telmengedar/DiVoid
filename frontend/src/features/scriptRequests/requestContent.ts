@@ -45,10 +45,29 @@ const parameter = z.preprocess(lowerNames, z.object({ name: z.string(), reposito
 const declaration = z.preprocess(lowerNames, z.object({
   kind: z.string().nullish(),
   parameters: z.array(parameter).default([]),
-  target: z.preprocess(lowerNames, z.object({ description: z.string().nullish(), address: z.string() })).nullish(),
+  target: z.preprocess(lowerNames, z.object({
+    description: z.string().nullish(),
+    address: z.string().nullish(),
+    host: z.string().nullish(),
+    port: z.number().nullish(),
+    database: z.string().nullish(),
+    user: z.string().nullish(),
+    rights: z.string().nullish(),
+  })).nullish(),
   timelimitseconds: z.number().default(0),
+  maximumrows: z.number().default(0),
+  maximumbytes: z.number().default(0),
   githubtoken: z.boolean().default(false),
 }));
+
+const readingDatabase = z.object({
+  description: z.string().nullish(),
+  host: z.string(),
+  port: z.number(),
+  database: z.string(),
+  user: z.string(),
+  rights: z.literal('read'),
+});
 
 /** One condition of a call, with the names of its fields in lower case. */
 export type ScriptStepCondition = z.output<typeof condition>;
@@ -63,6 +82,17 @@ export type ScriptStep = z.output<typeof step>;
 export type RequestContent =
   | { kind: 'script'; parameters: ScriptParameter[]; timeLimitSeconds: number; githubToken: boolean }
   | { kind: 'calls'; description?: string | null; address: string; steps: ScriptStep[] }
+  | {
+      kind: 'query';
+      description?: string | null;
+      host: string;
+      port: number;
+      database: string;
+      user: string;
+      timeLimitSeconds: number;
+      maximumRows: number;
+      maximumBytes: number;
+    }
   | { kind: 'unknown' };
 
 /** A JSON Patch entry of a body which does something else than replace, with its parts as written. */
@@ -97,7 +127,7 @@ function memberOf(node: JsonNode, name: string): JsonNode | undefined {
 
 /** Reads what a request runs from its frozen strings; anything not fully understood is `unknown`.
  * @param declarationText The frozen declaration as JSON text.
- * @param text The script, or the steps of a free change as JSON text.
+ * @param text The script, the query, or the steps of a free change as JSON text.
  */
 export function readRequestContent(declarationText: string, text: string): RequestContent {
   const declared = declaration.safeParse(parsed(declarationText));
@@ -110,8 +140,25 @@ export function readRequestContent(declarationText: string, text: string): Reque
     return { kind: 'script', parameters, timeLimitSeconds: timeLimit, githubToken: githubtoken };
   }
 
+  if (kind === 'postgres') {
+    const read = readingDatabase.safeParse(target);
+    if (!read.success) return { kind: 'unknown' };
+    const { description, host, port, database, user } = read.data;
+    return {
+      kind: 'query',
+      description,
+      host,
+      port,
+      database,
+      user,
+      timeLimitSeconds: timelimitseconds,
+      maximumRows: declared.data.maximumrows,
+      maximumBytes: declared.data.maximumbytes,
+    };
+  }
+
   const steps = z.array(step).min(1).safeParse(parsed(text));
-  if (kind !== 'http' || !target || !steps.success) return { kind: 'unknown' };
+  if (kind !== 'http' || target?.address == null || !steps.success) return { kind: 'unknown' };
   return { kind: 'calls', description: target.description, address: target.address, steps: steps.data };
 }
 

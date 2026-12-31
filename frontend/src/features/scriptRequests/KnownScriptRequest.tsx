@@ -3,7 +3,7 @@ import { formatApiTime } from '@/features/apiKeys/apiKeyRows';
 import type { ScriptRequestDetails } from '@/types/divoid';
 import { PlainText } from './PlainText';
 import type { RequestContent } from './requestContent';
-import { AgentWords, AskedBy, DecisionRecord, Field, TextBlock } from './RequestFields';
+import { AgentWords, AskedBy, DecisionRecord, durationOf, Field, TextBlock } from './RequestFields';
 import { ScriptCallLine } from './ScriptCallLine';
 import { ScriptRequestDecision } from './ScriptRequestDecision';
 import { ScriptRequestStateBadge } from './ScriptRequestStateBadge';
@@ -11,11 +11,6 @@ import type { useDecideScriptRequest } from './useScriptRequests';
 
 const RELEASE = { label: 'Yes, run it', effect: 'Yes runs the script once.' };
 const SUMMARY = 'cursor-pointer py-3 text-sm font-semibold';
-
-function durationOf(seconds: number): string {
-  if (seconds % 60 !== 0) return `${seconds} seconds`;
-  return seconds === 60 ? '1 minute' : `${seconds / 60} minutes`;
-}
 
 function CheckMark({ shipped }: { shipped: boolean }) {
   return shipped ? (

@@ -75,6 +75,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         long run = (long)limits.Run.TotalMilliseconds;
         await using (NpgsqlCommand setup = new(
                          $"SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = {run}; " +
+                         "SET LOCAL standard_conforming_strings = on; SET LOCAL backslash_quote = safe_encoding; " +
                          $"SET LOCAL lock_timeout = {(long)limits.LockWait.TotalMilliseconds}; " +
                          $"SELECT set_config(name, '{run}', true) FROM pg_settings WHERE name = 'transaction_timeout'",
                          connection, transaction))
