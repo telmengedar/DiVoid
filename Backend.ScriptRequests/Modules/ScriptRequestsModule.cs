@@ -10,7 +10,7 @@ using Pooshit.Ocelot.Schemas;
 
 namespace Backend.Modules;
 
-/// <summary>Attaches script requests: an agent asks to run a known script or to send a free change, a person decides.</summary>
+/// <summary>Attaches script requests: an agent asks to run a known script, to send a free change or to read a database, a person decides.</summary>
 public sealed class ScriptRequestsModule(IScriptRunner runner, GitHubAddresses addresses) : IServerModule {
     bool? canSwitchUser;
     bool? readsMountedSecrets;
@@ -48,7 +48,9 @@ public sealed class ScriptRequestsModule(IScriptRunner runner, GitHubAddresses a
             new HttpService(provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(ScriptCallRunner.ClientName)) {
                 Timeout = Timeout.InfiniteTimeSpan
             }, provider.GetRequiredService<CallLimits>(), provider.GetRequiredService<ILogger<ScriptCallRunner>>()));
-        services.AddSingleton(provider => new ScriptAccessList(options, configuration.GetSection("Scripts:Access"),
+        services.AddSingleton(new QueryLimits());
+        services.AddSingleton<IScriptQueryRunner, ScriptQueryRunner>();
+        services.AddSingleton(provider => new ScriptAccessList(options, configuration,
             provider.GetRequiredService<ScriptCatalog>(), provider.GetRequiredService<ILogger<ScriptAccessList>>()));
         services.AddSingleton<ScriptRunHost>();
         services.AddSingleton<IScriptRunHost>(provider => provider.GetRequiredService<ScriptRunHost>());

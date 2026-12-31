@@ -141,10 +141,11 @@ public sealed class ScriptRequestFixture : IDisposable {
     /// <param name="settings">Further configuration.</param>
     /// <param name="api">A stand-in API offered as the access <c>api</c>.</param>
     /// <param name="limits">What a free change may use, null for the module's own.</param>
+    /// <param name="queryLimits">What a query may use, null for the module's own.</param>
     /// <returns>The running fixture.</returns>
     public static async Task<ScriptRequestFixture> CreateAsync(bool onPostgres = false, bool expiryWorker = true, GitHubStandIn? github = null,
         IScriptRunner? processes = null, Dictionary<string, string?>? settings = null, ApiStandIn? api = null,
-        CallLimits? limits = null) {
+        CallLimits? limits = null, QueryLimits? queryLimits = null) {
         EmbeddingPostgresDatabase? pg = null;
         if (onPostgres) {
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("POSTGRES_CONNECTION")))
@@ -187,6 +188,8 @@ public sealed class ScriptRequestFixture : IDisposable {
                     .ConfigurePrimaryHttpMessageHandler((handler, _) => api.Trust((SocketsHttpHandler)handler));
             if (limits != null)
                 services.AddSingleton(limits);
+            if (queryLimits != null)
+                services.AddSingleton(queryLimits);
             services.RemoveAll<ScriptCatalog>();
             services.AddSingleton(new ScriptCatalog(scripts));
             services.AddSingleton<TimeProvider>(clock);
