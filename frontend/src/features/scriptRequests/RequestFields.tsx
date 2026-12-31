@@ -4,6 +4,14 @@ import type { ScriptRequestDetails } from '@/types/divoid';
 import { PlainText } from './PlainText';
 import { UserName } from './UserName';
 
+/** Words a time limit, in minutes when it is a whole number of them.
+ * @param seconds The limit.
+ */
+export function durationOf(seconds: number): string {
+  if (seconds % 60 !== 0) return `${seconds} seconds`;
+  return seconds === 60 ? '1 minute' : `${seconds / 60} minutes`;
+}
+
 /** One named value of a request inside a description list.
  * @param term Name of the value.
  * @param children The value.
@@ -20,12 +28,13 @@ export function Field({ term, children }: { term: string; children: ReactNode })
 /** A long supplied text in a titled block, shown character by character.
  * @param title Heading and accessible name of the block.
  * @param text The text.
+ * @param prose Whether lines break between words where they can, for text which is read as sentences.
  */
-export function TextBlock({ title, text }: { title: string; text: string }) {
+export function TextBlock({ title, text, prose = false }: { title: string; text: string; prose?: boolean }) {
   return (
     <section aria-label={title}>
       <h2 className="mb-1 text-sm font-semibold">{title}</h2>
-      <pre className="rounded-md border border-border bg-muted p-3 text-xs whitespace-pre-wrap break-all">
+      <pre className={`rounded-md border border-border bg-muted p-3 text-xs whitespace-pre-wrap ${prose ? 'wrap-anywhere' : 'break-all'}`}>
         <PlainText text={text} />
       </pre>
     </section>

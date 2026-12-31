@@ -1,0 +1,288 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import { AppRoutes } from '@/app/routes';
+import { API_BASE_URL } from '@/lib/constants';
+import type { ScriptRequestDetails } from '@/types/divoid';
+import { QUERY_DECLARATION } from './scriptRequestFixtures';
+
+const session = vi.hoisted(() => ({
+  mode: 'oidc',
+  isAuthenticated: true,
+  isLoading: false,
+  user: { access_token: 'browser-token', profile: { name: 'Releaser' } },
+  signinRedirect: () => Promise.resolve(),
+  signinSilent: () => Promise.resolve(null),
+}));
+
+vi.mock('@/features/auth/AppSession', () => ({ useAuth: () => session }));
+vi.mock('@/components/layout', () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
+
+const QUERY = "SELECT id, \"state\"\nFROM campaign\nWHERE name = E'line\\'s'\n  AND note = 'two\nlines\tand a tab'\nLIMIT 5";
+const FIXED = "DiVoid runs exactly this query. The query is the agent's and is not checked.";
+
+const waiting: ScriptRequestDetails = {
+  id: 7,
+  script: 'mamgo-reading',
+  declaration: QUERY_DECLARATION,
+  text: QUERY,
+  checksum: 'abc123',
+  parameters: {},
+  shipped: false,
+  reason: 'count the campaigns',
+  requesterId: 2,
+  subject: '[agent]',
+  createdAt: '2026-12-30T14:00:00.0000000',
+  expiresAt: '2026-12-31T14:00:00.0000000',
+  state: 'Waiting',
+};
+
+let stored: ScriptRequestDetails;
+let decisions: { verb: string; body: string }[];
+
+const url = (path: string) => `${API_BASE_URL}${path}`;
+const server = setupServer(
+  http.get(url('/users/me'), () => HttpResponse.json({ id: 1, name: 'Releaser', permissions: ['read'] })),
+  http.get(url('/script-requests/7'), () => HttpResponse.json(stored)),
+  http.post(url('/script-requests/7/:verb'), async ({ params, request }) => {
+    decisions.push({ verb: String(params.verb), body: await request.text() });
+    stored = { ...waiting, state: 'Running', decidedBy: 1, decidedAt: '2026-12-30T14:05:00' };
+    return HttpResponse.json(stored);
+  }),
+);
+
+beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeEach(() => {
+  stored = waiting;
+  decisions = [];
+});
+afterEach(() => {
+  cleanup();
+  server.resetHandlers();
+});
+afterAll(() => server.close());
+
+async function open() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={['/script-requests/7']}>
+        <AppRoutes />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await screen.findByRole('heading', { level: 1 });
+  return userEvent.setup();
+}
+
+const region = (name: string) => screen.getByRole('region', { name });
+const code = () => region('Query').querySelector('pre') as HTMLPreElement;
+const precedes = (first: Node, second: Node) =>
+  Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+const sentence = (text: string) => screen.getByText((_, node) => node?.tagName === 'P' && node.textContent === text);
+const cells = () => screen.getAllByRole('row').map((row) => [...row.children].map((cell) => cell.textContent));
+
+describe('a reading query before a decision', () => {
+  it('shows database and query before the reason, then the buttons', async () => {
+    await open();
+
+    const headline = screen.getByRole('heading', { level: 1 });
+    expect(headline.textContent).toBe('Reads from mamgo production');
+    const order = [
+      headline,
+      sentence('Database mamgo on db.example.test:5432'),
+      region('Query'),
+      sentence(FIXED),
+      region("The agent's words"),
+      screen.getByRole('button', { name: 'Yes, run it' }),
+      screen.getByRole('button', { name: 'No' }),
+    ];
+    order.slice(1).forEach((node, index) => expect(precedes(order[index], node)).toBe(true));
+    expect(within(region("The agent's words")).getByText('Reason').nextElementSibling?.textContent).toBe(
+      'count the campaigns',
+    );
+    expect(screen.queryByRole('region', { name: 'Result' })).not.toBeInTheDocument();
+  });
+
+  it('never folds the query, however long, and keeps the user and the limits folded', async () => {
+    const long = `SELECT ${'column_name, '.repeat(150)}id\n${'\n'.repeat(50)}FROM t`;
+    stored = { ...waiting, text: long };
+    await open();
+
+    expect(code().textContent).toBe(long);
+    expect(code().closest('details')).toBeNull();
+    expect(code()).toHaveClass('whitespace-break-spaces', 'wrap-anywhere');
+    expect(code().className).not.toMatch(/max-h|overflow|truncate|line-clamp/);
+    const details = screen.getByText('Details', { selector: 'summary' }).closest('details');
+    expect(details).not.toHaveAttribute('open');
+    for (const [term, value] of [
+      ['Database user', 'divoid_read'],
+      ['Time limit', '1 minute'],
+      ['Row limit', '200 rows'],
+      ['Size limit', '32768 bytes'],
+      ['Asked by', 'User id 2 ([agent])'],
+    ]) {
+      expect(screen.getByText(term).closest('details')).toBe(details);
+      expect(screen.getByText(term).nextElementSibling?.textContent).toBe(value);
+    }
+  });
+
+  it('does not call a query checked', async () => {
+    await open();
+
+    expect(sentence(FIXED)).toBeInTheDocument();
+    expect(screen.queryByText('Checked script:')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not a checked script:')).not.toBeInTheDocument();
+  });
+
+  it('sets text values apart from query words and marks line breaks and tabs inside them only', async () => {
+    await open();
+
+    expect(code().textContent).toBe(QUERY);
+    const values = [...code().querySelectorAll('[data-sql="value"]')];
+    expect(values.map((value) => value.textContent)).toEqual(["E'line\\'s'", "'two\nlines\tand a tab'"]);
+    values.forEach((value) => expect(value).toHaveClass('bg-sky-200'));
+    expect(code().querySelector('[data-sql="name"]')?.textContent).toBe('"state"');
+    expect(code().querySelector('[data-sql="name"]')).toHaveClass('underline', 'decoration-dotted');
+    code().querySelectorAll('[data-sql="code"]').forEach((part) => expect(part).not.toHaveClass('bg-sky-200'));
+    const marks = [...code().querySelectorAll('[data-mark]')];
+    expect(marks.map((mark) => mark.className.match(/content-\['(.)'\]/)?.[1])).toEqual(['↵', '⇥']);
+    marks.forEach((mark) => expect(values[1]).toContainElement(mark as HTMLElement));
+  });
+
+  it('names invisible and direction characters in the query, the reason and the database', async () => {
+    stored = {
+      ...waiting,
+      text: "SELECT '\u202E' FROM t\u00A0",
+      reason: 'a\u200Bb',
+      declaration: QUERY_DECLARATION.replace('mamgo production', 'mamgo\u200F production'),
+    };
+    await open();
+
+    expect(code().textContent).toBe("SELECT '[U+202E]' FROM t[U+00A0]");
+    expect(screen.getByText('Reason').nextElementSibling?.textContent).toBe('a[U+200B]b');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Reads from mamgo[U+200F] production');
+  });
+
+  it('sends the checksum with the Yes and says that the query is running', async () => {
+    const user = await open();
+    await user.click(screen.getByRole('button', { name: 'Yes, run it' }));
+
+    expect(await screen.findByText('Released. The query is running.')).toBeInTheDocument();
+    expect(decisions.map(({ verb, body }) => [verb, JSON.parse(body)])).toEqual([['approval', { checksum: 'abc123' }]]);
+    expect(screen.queryByRole('button', { name: /^Yes/ })).not.toBeInTheDocument();
+  });
+
+  it('calls the access by its name when it has no description', async () => {
+    stored = { ...waiting, declaration: QUERY_DECLARATION.replace('"Description":"mamgo production",', '') };
+    await open();
+
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Reads from mamgo-reading');
+  });
+
+  it('offers no Yes for a login which may change data', async () => {
+    stored = { ...waiting, declaration: QUERY_DECLARATION.replace('"Rights":"read"', '"Rights":"change"') };
+    await open();
+
+    expect(screen.getByRole('region', { name: 'Request as stored' })).toHaveTextContent('FROM campaign');
+    expect(screen.getByRole('button', { name: 'No' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /^Yes/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Reads from/)).not.toBeInTheDocument();
+  });
+});
+
+describe('a reading query after a decision', () => {
+  const succeeded = (output: string) => {
+    stored = { ...waiting, state: 'Succeeded', output, decidedBy: 1, decidedAt: '2026-12-30T14:05:00' };
+  };
+
+  it('shows the result as a table with texts in quotes and everything else bare, and says when it was cut', async () => {
+    succeeded('["id","note","open","empty"]\n[123456789012345678901,"a\\nb",true,null]\n[2,"null",false,"cut after 9 rows"]\ncut after 2 rows');
+    await open();
+
+    expect(screen.getByRole('status')).toHaveTextContent('The query ran and succeeded.');
+    expect(cells()).toEqual([
+      ['id', 'note', 'open', 'empty'],
+      ['123456789012345678901', '"a\\nb"', 'true', 'null'],
+      ['2', '"null"', 'false', '"cut after 9 rows"'],
+    ]);
+    expect(screen.getByText('"null"').closest('code')).toHaveClass('bg-sky-100');
+    expect(screen.getByText('null', { selector: 'code' })).not.toHaveClass('bg-sky-100');
+    expect(sentence('Not the whole result: cut after 2 rows.')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Result table' })).toHaveAttribute('tabindex', '0');
+    expect(screen.queryByRole('button', { name: /^(Yes|No)/ })).not.toBeInTheDocument();
+  });
+
+  it('names invisible characters a database returned', async () => {
+    succeeded('["a\u200Bb"]\n["\u202Exyz"]');
+    await open();
+
+    expect(cells()).toEqual([['a[U+200B]b'], ['"[U+202E]xyz"']]);
+    expect(screen.queryByText(/Not the whole result/)).not.toBeInTheDocument();
+  });
+
+  it('says when a whole result has no rows', async () => {
+    succeeded('["id"]');
+    await open();
+
+    expect(cells()).toEqual([['id']]);
+    expect(screen.getByText('No rows.')).toBeInTheDocument();
+  });
+
+  it('says that nothing could be kept when only the cut is left', async () => {
+    succeeded('cut after 0 rows');
+    await open();
+
+    expect(sentence('Not the whole result: cut after 0 rows. Nothing of it could be kept.')).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByText('No rows.')).not.toBeInTheDocument();
+  });
+
+  it('keeps the header of a result cut before its first row without calling it empty', async () => {
+    succeeded('["id"]\ncut after 0 rows');
+    await open();
+
+    expect(sentence('Not the whole result: cut after 0 rows.')).toBeInTheDocument();
+    expect(cells()).toEqual([['id']]);
+    expect(screen.queryByText('No rows.')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['is not JSON', 'something else'],
+    ['has a line which is no list', '["a"]\n{"a":1}'],
+    ['holds a list as a value', '["a"]\n[[1]]'],
+  ])('shows an output which %s as it is', async (_, output) => {
+    succeeded(output);
+    await open();
+
+    expect(region('Output').querySelector('pre')?.textContent).toBe(output);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('shows the error of a failed query with its hint', async () => {
+    const error = 'error 42501: permission denied for table applicant\nRights to read are given per column.';
+    stored = { ...waiting, state: 'Failed', output: error };
+    await open();
+
+    expect(screen.getByRole('status')).toHaveTextContent('The query failed.');
+    expect(region('Error').querySelector('pre')?.textContent).toBe(error);
+    expect(region('Error').querySelector('pre')).toHaveClass('wrap-anywhere');
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['Refused', 'Refused. The query did not run.'],
+    ['Expired', 'Expired without a decision. The query did not run.'],
+    ['Unknown', 'Nobody knows how far the run got. There is no result.'],
+  ] as const)('says what became of a request which is %s', async (state, outcome) => {
+    stored = { ...waiting, state };
+    await open();
+
+    expect(screen.getByRole('status')).toHaveTextContent(outcome);
+    expect(code().textContent).toBe(QUERY);
+    expect(screen.queryByRole('region', { name: /^(Result|Error|Output)$/ })).not.toBeInTheDocument();
+  });
+});

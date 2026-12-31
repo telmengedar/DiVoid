@@ -3,6 +3,19 @@ import { PlainText } from './PlainText';
 
 const MAXIMUM_INDENTS = 12;
 
+/** A string, number or name as it was written, a text set apart from the rest.
+ * @param node The value.
+ */
+export function WrittenValue({ node }: { node: Extract<JsonNode, { written: string }> }) {
+  return node.kind === 'literal' ? (
+    <code className="font-semibold wrap-anywhere">{node.written}</code>
+  ) : (
+    <code className="rounded bg-sky-100 px-1 text-sky-950 whitespace-break-spaces wrap-anywhere dark:bg-sky-900/40 dark:text-sky-100">
+      <PlainText text={node.written} />
+    </code>
+  );
+}
+
 function JsonMark({ node }: { node: JsonNode }) {
   return holdsJsonAnywhere(node) && (
     <span className="block text-xs text-amber-800 dark:text-amber-300">
@@ -53,15 +66,9 @@ export function JsonValue({ node, depth = 0 }: { node: JsonNode; depth?: number 
     );
   }
 
-  if (node.kind === 'literal') {
-    return <code className="font-semibold wrap-anywhere">{node.written}</code>;
-  }
-
   return (
     <>
-      <code className="rounded bg-sky-100 px-1 text-sky-950 whitespace-break-spaces wrap-anywhere dark:bg-sky-900/40 dark:text-sky-100">
-        <PlainText text={node.written} />
-      </code>
+      <WrittenValue node={node} />
       <JsonMark node={node} />
     </>
   );
