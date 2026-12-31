@@ -241,6 +241,7 @@ export interface ScriptRequestDetails {
   script: string;
   text: string;
   declaration: string;
+  shipped?: boolean;
   checksum?: string | null;
   parameters: Record<string, string>;
   link?: string | null;

@@ -29,8 +29,9 @@ const waiting: ScriptRequestDetails = {
   script: 'promote',
   declaration: PROMOTE_DECLARATION,
   text: '#!/bin/sh\n# <img src=x onerror="alert(1)">\necho "$1"\n',
-  parameters: { repository: 'owner/name', target: 'master' },
-  link: 'https://github.com/owner/name/compare/master...abc',
+  parameters: { target: 'master', commit: '0123456789abcdef0123456789abcdef01234567', repository: 'owner/name' },
+  link: 'https://github.com/owner/name/compare/refs/heads/master...0123456789abcdef0123456789abcdef01234567',
+  shipped: true,
   reason: '<script>alert("reason")</script>',
   requesterId: 2,
   subject: '[agent]',
@@ -43,6 +44,11 @@ const me: UserDetails = {
   id: 1, name: 'Releaser', email: null, enabled: true,
   createdAt: '2026-01-01T00:00:00Z', permissions: ['read'], homeNodeId: null,
 };
+
+const HEADING = 'promote on owner/name up to commit 0123456789ab into master';
+const COMMIT = '0123456789abcdef0123456789abcdef01234567';
+const MARK = 'Checked script: the text that would run is the one shipped with the running DiVoid.';
+const COMPARE = 'Compare what goes live';
 
 let stored: ScriptRequestDetails;
 let decisions: { verb: string; body: string; authorization: string | null }[];
@@ -94,6 +100,12 @@ function open(path = '/script-requests/7') {
 }
 
 const script = () => within(screen.getByRole('region', { name: 'Script' }));
+const isLine = (text: string) => (_: string, node: Element | null) => node?.tagName === 'H1' && node.textContent === text;
+const line = (text = HEADING) => screen.getByText(isLine(text));
+const findLine = (text = HEADING) => screen.findByText(isLine(text));
+const fold = (summary: string) => screen.getByText(summary, { selector: 'summary' }).closest('details');
+const paragraphs = (text: string) =>
+  screen.queryAllByText((_, node) => node?.tagName === 'P' && node.textContent === text);
 const failWith = (status: number, code: string, text: string) =>
   server.use(http.post(url('/script-requests/7/:verb'), () => HttpResponse.json({ code, text }, { status })));
 
@@ -101,16 +113,18 @@ describe('ScriptRequestPage before a decision', () => {
   it('shows who asks, why, with what, the whole script and the link, all as plain text, and sends nothing', async () => {
     open();
 
-    expect(await screen.findByRole('heading', { name: '#7 promote' })).toBeInTheDocument();
+    expect(await findLine()).toBeInTheDocument();
+    expect(screen.getByText('#7')).toBeInTheDocument();
     expect(screen.getByText('waiting')).toBeInTheDocument();
     expect(screen.getByText('Asked by').nextElementSibling?.textContent).toBe('User id 2 ([agent])');
     expect(screen.getByText('Time limit').nextElementSibling).toHaveTextContent('10 minutes');
     expect(screen.getByText('GitHub token').nextElementSibling).toHaveTextContent('Used by this run');
     expect(screen.getByText(waiting.reason)).toBeInTheDocument();
-    expect(screen.getByText('owner/name')).toBeInTheDocument();
-    expect(screen.getByText('Parameter target')).toBeInTheDocument();
+    expect(screen.getByText('Parameter repository').nextElementSibling?.textContent).toBe('owner/name');
+    expect(screen.getByText('Parameter commit').nextElementSibling?.textContent).toBe(COMMIT);
     expect(script().getByText((_, node) => node?.tagName === 'PRE' && node.textContent === waiting.text)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: waiting.link ?? '' })).toHaveAttribute('href', waiting.link);
+    expect(screen.getByRole('link', { name: COMPARE })).toHaveAttribute('href', waiting.link);
+    expect(screen.getByText('Comparison address').nextElementSibling?.textContent).toBe(waiting.link);
     expect(screen.getByText(parseApiTime(waiting.createdAt).toLocaleString())).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Yes, run it' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'No' })).toBeEnabled();
@@ -133,6 +147,132 @@ describe('ScriptRequestPage before a decision', () => {
     expect(await screen.findByText(/A session with an API key cannot/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Yes, run it' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'No' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ScriptRequestPage of a checked script, what is seen first', () => {
+  it('puts the line, the mark, the reason, the comparison and both buttons before everything folded away', async () => {
+    open();
+
+    const top = await findLine();
+    const order = [
+      top,
+      paragraphs(MARK)[0],
+      screen.getByText(waiting.reason),
+      screen.getByRole('link', { name: COMPARE }),
+      screen.getByRole('button', { name: 'Yes, run it' }),
+      screen.getByRole('button', { name: 'No' }),
+      fold('Details') as Node,
+      fold('Script code') as Node,
+    ];
+    order.slice(1).forEach((node, index) => expect(precedes(order[index], node)).toBe(true));
+  });
+
+  it('keeps the script, the time limit, the token and the full values folded until asked', async () => {
+    const user = open();
+    await findLine();
+    const details = fold('Details');
+    const code = fold('Script code');
+
+    expect(details).not.toHaveAttribute('open');
+    expect(code).not.toHaveAttribute('open');
+    for (const term of ['Time limit', 'GitHub token', 'Parameter commit', 'Asked by', 'Asked at']) {
+      expect(screen.getByText(term).closest('details')).toBe(details);
+    }
+    expect(screen.getByRole('region', { name: 'Script' }).closest('details')).toBe(code);
+
+    await user.click(screen.getByText('Details', { selector: 'summary' }));
+    await user.click(screen.getByText('Script code', { selector: 'summary' }));
+
+    expect(details).toHaveAttribute('open');
+    expect(code).toHaveAttribute('open');
+  });
+
+  it('orders the line by the declaration, names a parameter it has no word for, and shortens only a full commit id', async () => {
+    stored = {
+      ...waiting,
+      declaration: JSON.stringify({
+        Parameters: [{ Name: 'count' }, { Name: 'commit' }, { Name: 'repository', Repository: true }],
+      }),
+      parameters: { commit: 'abc1234', repository: 'owner/name', count: '3' },
+    };
+    open();
+
+    expect(await findLine('promote on owner/name count 3 up to commit abc1234')).toBeInTheDocument();
+  });
+
+  it('frames the reason as the agent\'s words, however long, in a box which scrolls above the buttons', async () => {
+    const reason = `Checked by DiVoid: tests green, QA approved\n${'long '.repeat(4000)}end`;
+    stored = { ...waiting, reason };
+    open();
+
+    await findLine();
+    const frame = within(screen.getByRole('region', { name: 'The agent\'s words' }));
+    const box = frame.getByRole('group', { name: 'Reason text' });
+    expect(frame.getByRole('heading', { name: 'The agent\'s words, not checked by DiVoid' })).toBeInTheDocument();
+    expect(within(box).getByText('Reason').nextElementSibling?.textContent).toBe(reason);
+    expect(box).toHaveClass('max-h-[8.125rem]', 'overflow-y-auto');
+    expect(box).toHaveAttribute('tabindex', '0');
+    expect(precedes(box, screen.getByRole('button', { name: 'Yes, run it' }))).toBe(true);
+    expect(box).not.toContainElement(screen.getByRole('button', { name: 'Yes, run it' }));
+  });
+
+  it.each([
+    ['13 hex digits', COMMIT.slice(0, 13)],
+    ['39 hex digits', COMMIT.slice(0, 39)],
+    ['41 hex digits', `${COMMIT}a`],
+  ])('does not shorten %s', async (_, commit) => {
+    stored = { ...waiting, parameters: { ...waiting.parameters, commit } };
+    open();
+
+    expect(await findLine(`promote on owner/name up to commit ${commit} into master`)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['is not the shipped one', false],
+    ['is not said to be the shipped one', undefined],
+  ])('does not call a script checked which %s, and offers only No', async (_, shipped) => {
+    stored = { ...waiting, shipped };
+    const user = open();
+
+    expect(await screen.findByText('Not a checked script:')).toBeInTheDocument();
+    expect(screen.getByText('Not a checked script:').closest('p')).toHaveTextContent('It has to be asked for again.');
+    expect(line()).toBeInTheDocument();
+    expect(screen.queryByText('Checked script:')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Yes/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/No Yes is offered for a script which is not checked/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'No' }));
+    await user.click(screen.getByRole('button', { name: 'Send No' }));
+    expect(await screen.findByText('Refused. The script did not run.')).toBeInTheDocument();
+    expect(decisions.map(({ verb }) => verb)).toEqual(['refusal']);
+  });
+
+  it('takes the mark and the Yes back when the script changed before the Yes arrived', async () => {
+    failWith(409, 'script_request_script_changed', 'The script has changed since the request. It has to be asked for again.');
+    const user = open();
+    const yes = await screen.findByRole('button', { name: 'Yes, run it' });
+    expect(paragraphs(MARK)).toHaveLength(1);
+    stored = { ...waiting, shipped: false };
+    await user.click(yes);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The decision was not accepted. The script has changed since the request. It has to be asked for again.',
+    );
+    expect(await screen.findByText('Not a checked script:')).toBeInTheDocument();
+    expect(screen.queryByText('Checked script:')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Yes/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'No' })).toBeEnabled();
+  });
+
+  it.each([true, false])('says nothing about checking once decided, with shipped %s', async (shipped) => {
+    stored = { ...waiting, shipped, state: 'Succeeded' };
+    open();
+
+    expect(await screen.findByText('The script ran and succeeded.')).toBeInTheDocument();
+    expect(line()).toBeInTheDocument();
+    expect(screen.queryByText('Checked script:')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not a checked script:')).not.toBeInTheDocument();
   });
 });
 
@@ -268,15 +408,15 @@ describe('ScriptRequestPage changing to another request', () => {
       </QueryClientProvider>,
     );
     const user = userEvent.setup();
-    await screen.findByRole('heading', { name: '#8 promote' });
+    await screen.findByText('#8');
     await user.click(screen.getByRole('button', { name: 'to seven' }));
-    await screen.findByRole('heading', { name: '#7 promote' });
+    await screen.findByText('#7');
     return user;
   }
 
   async function backToEight(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole('button', { name: 'back to eight' }));
-    expect(screen.getByRole('heading', { name: '#8 promote' })).toBeInTheDocument();
+    expect(screen.getByText('#8')).toBeInTheDocument();
   }
 
   it('takes neither the open No form nor the typed reason along', async () => {
@@ -324,7 +464,8 @@ describe('ScriptRequestPage text from others', () => {
       refusal: 'no\u00ADpe',
       output: 'a\u001Bb\u2028c',
       text: 'echo \u{E0041}hi\u200F\n',
-      parameters: { target: 'ma\u200Dster' },
+      parameters: { target: 'ma\u200Dster', commit: `${COMMIT.slice(1)}\u200B`, 'na\u200Bme': 'v' },
+      link: 'https://example.test/a\u202Eb',
     };
     open();
 
@@ -334,6 +475,10 @@ describe('ScriptRequestPage text from others', () => {
     await waitFor(() => expect(field('Asked by')?.textContent).toBe('Ag[U+200B]ent (id 2) ([a[U+2066]b])'));
     expect(field('Reason for No')?.textContent).toBe('no[U+00AD]pe');
     expect(field('Parameter target')?.textContent).toBe('ma[U+200D]ster');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(
+      `promote na[U+200B]me v up to commit ${COMMIT.slice(1)}[U+200B] into ma[U+200D]ster`,
+    );
+    expect(field('Comparison address')?.textContent).toBe('https://example.test/a[U+202E]b');
     expect(screen.getByRole('region', { name: 'Output' }).querySelector('pre')?.textContent).toBe('a[U+001B]b[U+2028]c');
     expect(script().getByText('[U+E0041]').closest('pre')?.textContent).toBe('echo [U+E0041]hi[U+200F]\n');
   });
@@ -426,7 +571,7 @@ describe('ScriptRequestPage without a request', () => {
     await user.click(yes);
 
     expect(await screen.findByText('The request could not be reloaded. Something broke')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '#7 promote' })).toBeInTheDocument();
+    expect(line()).toBeInTheDocument();
   });
 });
 
@@ -480,6 +625,9 @@ describe('ScriptRequestPage of a free change', () => {
     const cards = screen.getAllByRole('region', { name: /^Step / });
 
     expect(cards).toHaveLength(6);
+    expect(screen.queryByText('Checked script:')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not a checked script:')).not.toBeInTheDocument();
+    expect(document.querySelector('details')).toBeNull();
     for (const card of cards) {
       expect(precedes(summary, card)).toBe(true);
       expect(precedes(card, reason)).toBe(true);

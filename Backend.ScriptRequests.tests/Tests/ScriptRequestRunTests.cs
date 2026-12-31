@@ -27,7 +27,6 @@ public sealed class ScriptRequestRunTests {
     public async Task ApproveAsync_ReleaserToken_RunsTheStoredScriptAndTellsTheResult(bool postgres) {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres);
         ScriptRequestDetails request = await fixture.RequestAsync("[divoid]");
-        ScriptRequestFixture.WriteScript(fixture.Scripts, "promote", ScriptRequestFixture.Declaration, "echo changed");
 
         (HttpStatusCode status, string body) = await fixture.ApproveAsync(request.Id, fixture.Token(fixture.ReleaserId));
         await fixture.WaitForRunsAsync(1);

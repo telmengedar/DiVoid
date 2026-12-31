@@ -17,6 +17,9 @@ public sealed class ScriptRequestDetails {
     /// <summary>The declaration of the script which was requested.</summary>
     public string Declaration { get; set; }
 
+    /// <summary>Whether text and declaration are those of the known script shipped with the running image, false for a free change.</summary>
+    public bool Shipped { get; set; }
+
     /// <summary>What a Yes to a free change sends back, null for a known script.</summary>
     public string Checksum { get; set; }
 

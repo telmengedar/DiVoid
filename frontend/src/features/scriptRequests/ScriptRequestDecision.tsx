@@ -29,10 +29,14 @@ interface ScriptRequestDecisionProps {
   decide: ReturnType<typeof useDecideScriptRequest>;
   /** What a Yes says and sends back; null when the request must not be released here. */
   release: { label: string; effect: string; checksum?: string | null } | null;
+  /** Why no Yes is offered when there is no release. */
+  withheld?: string;
 }
 
+const NOT_UNDERSTOOD = 'This page does not know how to show this request, so it offers no Yes. No refuses it.';
+
 /** Yes and No for a waiting request; nothing is sent before a button is pressed. */
-export function ScriptRequestDecision({ id, decide, release }: ScriptRequestDecisionProps) {
+export function ScriptRequestDecision({ id, decide, release, withheld = NOT_UNDERSTOOD }: ScriptRequestDecisionProps) {
   const auth = useAuth();
   const [isRefusing, setRefusing] = useState(false);
   const [reason, setReason] = useState('');
@@ -49,7 +53,7 @@ export function ScriptRequestDecision({ id, decide, release }: ScriptRequestDeci
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
         Only people on the release list of this installation can decide.{' '}
-        {release ? release.effect : 'This page does not know how to show this request, so it offers no Yes. No refuses it.'}
+        {release ? release.effect : withheld}
       </p>
       {isRefusing ? (
         <form
