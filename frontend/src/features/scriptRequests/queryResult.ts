@@ -7,8 +7,8 @@ export type QueryCell = Extract<JsonNode, { written: string }>;
 
 /** The result of a query as far as it was kept. */
 export interface QueryResult {
-  /** Column names with their escapes; empty when not even they were kept. */
-  columns: string[];
+  /** Column names with their escapes; absent when not even they were kept. */
+  columns?: string[];
   /** One entry per row, holding one value per column. */
   rows: QueryCell[][];
   /** The number of rows after which the result was cut, absent when it is whole. */
@@ -35,7 +35,7 @@ export function readQueryResult(output: string): QueryResult | null {
 
   try {
     const [header, ...rows] = lines.map(cellsOf);
-    return { columns: (header ?? []).map((name) => name.written.slice(1, -1)), rows, cutAfter };
+    return { columns: header?.map((name) => name.written.slice(1, -1)), rows, cutAfter };
   } catch {
     return null;
   }

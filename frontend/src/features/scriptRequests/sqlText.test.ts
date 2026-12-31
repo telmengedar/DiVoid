@@ -31,7 +31,17 @@ describe('readSqlText', () => {
   });
 
   it('does not continue a string on the same line', () => {
-    expect(set("SELECT E'a' 'b\\'")).toEqual([['value', "E'a'"], ['value', "'b\\'"]]);
+    expect(set("SELECT E'a' 'b\\' , 'c'")).toEqual([['value', "E'a'"], ['value', "'b\\'"], ['value', "'c'"]]);
+  });
+
+  it.each([
+    ['a dollar tag of letters above ASCII', 'SELECT $é$$é$', ['$é$$é$']],
+    ['a word which starts with such a letter and holds dollars', "SELECT ''é$t$", ["''"]],
+    ['a backslash before a line break in an E string', "SELECT e'\\\n'", ["e'\\\n'"]],
+    ['every further line of a continued E string', "SELECT e''\n'' \n'\\'\\$t$'", ["e''", "''", "'\\'\\$t$'"]],
+    ['a doubled quote in the continuation of an E string', "SELECT e''\n''''", ["e''", "''''"]],
+  ])('reads %s as PostgreSQL does', (_, query, values) => {
+    expect(set(query)).toEqual(values.map((value) => ['value', value]));
   });
 
   it('keeps quotes and dollars inside quoted names and words', () => {

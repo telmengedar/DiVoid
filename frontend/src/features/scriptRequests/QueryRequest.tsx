@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import { formatApiTime } from '@/features/apiKeys/apiKeyRows';
 import type { ScriptRequestDetails, ScriptRequestState } from '@/types/divoid';
 import { PlainText } from './PlainText';
+import { QueryError } from './QueryError';
 import { QueryResultView } from './QueryResultView';
 import { QueryText } from './QueryText';
 import type { RequestContent } from './requestContent';
-import { AgentWords, AskedBy, DecisionRecord, durationOf, Field, TextBlock } from './RequestFields';
+import { AgentWords, AskedBy, DecisionRecord, durationOf, Field } from './RequestFields';
 import { ScriptRequestDecision } from './ScriptRequestDecision';
 import { ScriptRequestStateBadge } from './ScriptRequestStateBadge';
 import type { useDecideScriptRequest } from './useScriptRequests';
@@ -78,9 +79,8 @@ export function QueryRequest({ request, content, alerts, decide }: QueryRequestP
         <ScriptRequestDecision id={request.id} decide={decide} release={{ ...RELEASE, checksum: request.checksum }} />
       )}
 
-      {output && (state === 'Succeeded'
-        ? <QueryResultView output={output} />
-        : <TextBlock title={state === 'Failed' ? 'Error' : 'Output'} text={output} prose />)}
+      {output && state === 'Succeeded' && <QueryResultView output={output} />}
+      {output && state === 'Failed' && <QueryError text={output} />}
 
       <div className="border-t border-border pt-1">
         <details>

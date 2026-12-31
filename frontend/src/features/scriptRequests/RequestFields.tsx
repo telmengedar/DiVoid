@@ -28,13 +28,12 @@ export function Field({ term, children }: { term: string; children: ReactNode })
 /** A long supplied text in a titled block, shown character by character.
  * @param title Heading and accessible name of the block.
  * @param text The text.
- * @param prose Whether lines break between words where they can, for text which is read as sentences.
  */
-export function TextBlock({ title, text, prose = false }: { title: string; text: string; prose?: boolean }) {
+export function TextBlock({ title, text }: { title: string; text: string }) {
   return (
     <section aria-label={title}>
       <h2 className="mb-1 text-sm font-semibold">{title}</h2>
-      <pre className={`rounded-md border border-border bg-muted p-3 text-xs whitespace-pre-wrap ${prose ? 'wrap-anywhere' : 'break-all'}`}>
+      <pre className="rounded-md border border-border bg-muted p-3 text-xs whitespace-pre-wrap break-all">
         <PlainText text={text} />
       </pre>
     </section>
