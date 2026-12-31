@@ -58,6 +58,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         SslMode = SslMode.Disable,
         GssEncryptionMode = GssEncryptionMode.Disable,
         ChannelBinding = ChannelBinding.Disable,
+        RequireAuth = "ScramSHA256",
         Pooling = false,
         CommandTimeout = 0,
         Timezone = "UTC"
