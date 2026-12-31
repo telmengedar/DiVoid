@@ -5,5 +5,5 @@
     { "name": "target", "pattern": "master|main" }
   ],
   "githubToken": true,
-  "link": "https://github.com/{repository}/compare/{target}...{commit}"
+  "link": "https://github.com/{repository}/compare/refs/heads/{target}...{commit}"
 }
