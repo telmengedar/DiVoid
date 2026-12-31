@@ -267,8 +267,10 @@ A listed user must still be enabled to send. A stored value which can not be rea
 |---|---|---|
 | `POST api/script-requests` | `write` | `script`, `parameters`, `reason`, optional `subject`; for a free change `access`, `steps` instead of `script`, `parameters` |
 | `GET api/script-requests`, `GET api/script-requests/{id}` | `read` | list (`state`, `sort`, `count`, `continue`) and read |
-| `POST api/script-requests/{id}/approval` | a browser login of a user on the release list; never an API key | Yes; one run at a time (409 `script_runner_busy`). A free change needs the body `{"checksum": …}` with the `checksum` of the read (409 `script_request_checksum`) |
+| `POST api/script-requests/{id}/approval` | a browser login of a user on the release list; never an API key | Yes; one run at a time (409 `script_runner_busy`). A free change needs the body `{"checksum": …}` with the `checksum` of the read (409 `script_request_checksum`). A known script whose stored text or declaration is not the shipped one is not started (409 `script_request_script_changed`) |
 | `POST api/script-requests/{id}/refusal` | a browser login of a user on the release list; never an API key | No, with an optional `reason` |
+
+The read of a request says with `shipped` whether its stored text and declaration are exactly those of the known script in the running DiVoid; it is `false` for a free change. A request for a script which was changed or removed since stays waiting until it is refused or expires, and has to be asked for again.
 
 A request waits 24 hours, at most ten wait at a time, and the requester gets a message when it is refused or expires.
 

@@ -84,13 +84,13 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                                  .ExecuteAsync(work.Transaction);
         }, true);
 
-        return Details(row);
+        return await DetailsAsync(row);
     }
 
     /// <inheritdoc />
     public async Task<ScriptRequestDetails> GetAsync(long id) =>
-        Details(await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync()
-                ?? throw new NotFoundException<ScriptRequest>(id));
+        await DetailsAsync(await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync()
+                           ?? throw new NotFoundException<ScriptRequest>(id));
 
     /// <inheritdoc />
     public AsyncPageResponseWriter<ScriptRequestDetails> List(ScriptRequestFilter filter) {
@@ -133,7 +133,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                 throw NotWaiting();
 
             await TellAsync(row, deciderId, work);
-            return Details(row);
+            return await DetailsAsync(row);
         }, false);
     }
 
@@ -143,6 +143,10 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync()
                             ?? throw new NotFoundException<ScriptRequest>(id);
         ScriptDeclaration declaration = Json.Read<ScriptDeclaration>(row.Declaration);
+        if (declaration.Kind == null && !await catalog.OffersAsync(row.Script, row.Text, row.Declaration))
+            throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_script_changed",
+                "The script has changed since the request. It has to be asked for again.");
+
         ScriptRun run = declaration.Kind == null ? KnownRun(row, declaration) : CallRun(row, declaration, checksum);
 
         if (!runs.TryReserve())
@@ -165,7 +169,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
             row.State = ScriptRequestState.Running;
             row.DecidedBy = deciderId;
             row.DecidedAt = now;
-            return Details(row);
+            return await DetailsAsync(row);
         } finally {
             if (!started)
                 runs.Release();
@@ -377,14 +381,15 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
 
     async IAsyncEnumerable<ScriptRequestDetails> ReadAsync(LoadOperation<ScriptRequest> operation) {
         await foreach (ScriptRequest row in operation.ExecuteEntitiesAsync())
-            yield return Details(row);
+            yield return await DetailsAsync(row);
     }
 
-    ScriptRequestDetails Details(ScriptRequest row) => new() {
+    async Task<ScriptRequestDetails> DetailsAsync(ScriptRequest row) => new() {
         Id = row.Id,
         Script = row.Script,
         Text = row.Text,
         Declaration = row.Declaration,
+        Shipped = await catalog.OffersAsync(row.Script, row.Text, row.Declaration),
         Checksum = Json.Read<ScriptDeclaration>(row.Declaration).Kind == null ? null : Checksum(row),
         Parameters = Json.Read<Dictionary<string, string>>(row.Parameters),
         Link = row.Link,

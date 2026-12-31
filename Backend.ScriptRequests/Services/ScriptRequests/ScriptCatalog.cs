@@ -28,4 +28,14 @@ public sealed class ScriptCatalog(string directory) {
         ScriptDeclaration checks = Json.Read<ScriptDeclaration>(written);
         return new KnownScript(await File.ReadAllTextAsync(script), written, checks);
     }
+
+    /// <summary>Whether a script of that name is offered with exactly this text and declaration.</summary>
+    /// <param name="name">The name of the script.</param>
+    /// <param name="text">The script text.</param>
+    /// <param name="declaration">The declaration as written.</param>
+    /// <returns>True when both are those of the offered script.</returns>
+    public async Task<bool> OffersAsync(string name, string text, string declaration) {
+        KnownScript script = await FindAsync(name);
+        return script != null && script.Text == text && script.Declaration == declaration;
+    }
 }
