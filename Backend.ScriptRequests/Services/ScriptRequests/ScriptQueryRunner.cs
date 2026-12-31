@@ -23,10 +23,12 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
 
     /// <inheritdoc />
     public async Task<ScriptOutcome> RunAsync(long id, ScriptQueryRun run, CancellationToken ct) {
-        using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        budget.CancelAfter(limits.Run);
-        await using QueryRelay relay = new(id, run.Access.Host, run.Access.Port, logger);
-        using CancellationTokenRegistration end = budget.Token.Register(() => relay.CutAfter(limits.Close));
+        using CancellationTokenSource budget = new(limits.Run);
+        await using QueryRelay relay = new(id, run.Access.Host, run.Access.Port, limits.Run + limits.Close, logger);
+        using CancellationTokenRegistration stop = ct.Register(() => {
+            relay.CutAfter(limits.Close);
+            budget.CancelAfter(TimeSpan.Zero);
+        });
         await using NpgsqlDataSource source = Source(run.Access, relay.Port);
         NpgsqlConnection connection = source.CreateConnection();
         ScriptOutcome outcome;
@@ -42,7 +44,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
             outcome = new(null, "DiVoid got no result from the database", Told: "Error: no result from the database");
         }
 
-        await budget.CancelAsync();
+        relay.CutAfter(limits.Close);
         await CloseAsync(id, connection);
         return outcome;
     }
@@ -56,7 +58,6 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         SslMode = SslMode.Require,
         Pooling = false,
         CommandTimeout = 0,
-        CancellationTimeout = 0,
         Timezone = "UTC"
     }.ConnectionString;
 
@@ -84,7 +85,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         try {
             await connection.DisposeAsync();
         } catch (Exception exception) {
-            logger.LogWarning("event=script-request.query.close.failed id={Id} exception={Exception}", id, exception.GetType().Name);
+            logger.LogWarning(exception, "event=script-request.query.close.failed id={Id}", id);
         }
     }
 

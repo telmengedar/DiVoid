@@ -3,21 +3,23 @@ using System.Net.Sockets;
 
 namespace Backend.Services.ScriptRequests;
 
-/// <summary>
-/// The network way of one query: a port on the loopback address which carries the bytes to the database and back, and which
-/// DiVoid can cut. Closing a connection of the driver takes no limit, so the end of a run is bounded here.
-/// </summary>
+/// <summary>A port on the loopback address which carries the connections of one query to its database until it is cut.</summary>
 public sealed class QueryRelay : IAsyncDisposable {
-    readonly CancellationTokenSource cut = new();
+    readonly CancellationTokenSource lifetime;
+    readonly CancellationTokenSource cut;
     readonly TcpListener listener = new(IPAddress.Loopback, 0);
     readonly Task accepting;
+    int scheduled;
 
     /// <summary>Opens the port.</summary>
     /// <param name="id">The request, for the log.</param>
     /// <param name="host">The database server.</param>
     /// <param name="port">Its port.</param>
+    /// <param name="longest">The time after which every connection is cut in any case.</param>
     /// <param name="logger">The log.</param>
-    public QueryRelay(long id, string host, int port, ILogger logger) {
+    public QueryRelay(long id, string host, int port, TimeSpan longest, ILogger logger) {
+        lifetime = new(longest);
+        cut = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         listener.Start();
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         accepting = AcceptAsync(id, host, port, logger);
@@ -26,15 +28,19 @@ public sealed class QueryRelay : IAsyncDisposable {
     /// <summary>The port on the loopback address.</summary>
     public int Port { get; }
 
-    /// <summary>Cuts every connection once the time has passed. A later call replaces the time.</summary>
+    /// <summary>Cuts every connection once the time has passed, at the latest at the end of the longest time. The first call counts.</summary>
     /// <param name="after">The time which is left.</param>
-    public void CutAfter(TimeSpan after) => cut.CancelAfter(after);
+    public void CutAfter(TimeSpan after) {
+        if (Interlocked.Exchange(ref scheduled, 1) == 0)
+            cut.CancelAfter(after);
+    }
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync() {
         await cut.CancelAsync();
         await accepting;
         cut.Dispose();
+        lifetime.Dispose();
     }
 
     async Task AcceptAsync(long id, string host, int port, ILogger logger) {

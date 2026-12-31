@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Backend.Models.ScriptRequests;
 using Backend.tests.Fixtures;
@@ -235,8 +236,50 @@ public sealed class ScriptQueryRunTests {
 
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
         Assert.That(row.Output, Is.EqualTo("[\"big\"]\ncut after 0 rows"));
+        Assert.That(fixture.Logs.Entries.Where(entry => entry.Exception != null &&
+            entry.Fields.Values.Any(value => value is string text && text.Contains("event=script-request.query.close.failed"))), Is.Not.Empty);
         await UntilAsync(() => database.Sessions() == 0);
+        proxy.Mend();
         Assert.That((await ReadAsync(fixture, "SELECT 2 AS two")).Output, Is.EqualTo("[\"two\"]\n[2]"));
+    }
+
+    [TestCase(2_300), Parallelizable, Category("Unit")]
+    [TestCase(10_000)]
+    public async Task ApproveAsync_EveryConnectionStalls_EndsWithinTheTimeLimitAndTheTimeToClose(int answered) {
+        using QueryDatabase database = new();
+        Dictionary<string, string?> settings = database.Settings();
+        using QueryProxy proxy = new(settings, answered: answered);
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings,
+            queryLimits: new QueryLimits { Run = TimeSpan.FromSeconds(2), Close = TimeSpan.FromSeconds(1) });
+        Stopwatch watch = Stopwatch.StartNew();
+
+        ScriptRequest row = await ReadAsync(fixture, "SELECT repeat('x', 20000) AS wide");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("error 57014: the time limit ended the query"));
+        Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(10)));
+        await UntilAsync(() => database.Sessions() == 0);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task StopAsync_EveryConnectionStalls_EndsWithinTheTimeToClose() {
+        using QueryDatabase database = new();
+        Dictionary<string, string?> settings = database.Settings();
+        using QueryProxy proxy = new(settings, answered: 10_000);
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings,
+            queryLimits: new QueryLimits { Close = TimeSpan.FromSeconds(1) });
+        ScriptRequestDetails request = await ScriptQueryRequests.WaitingAsync(fixture, "SELECT repeat('x', 20000) AS wide");
+        await ScriptQueryRequests.YesAsync(fixture, request.Id, request.Checksum);
+        await UntilAsync(() => proxy.Stalled);
+        await Task.Delay(500);
+        Stopwatch watch = Stopwatch.StartNew();
+
+        await fixture.StopAsync();
+
+        Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(10)));
+        ScriptRequest row = await fixture.RowAsync(request.Id);
+        Assert.That(row.Output, Is.EqualTo("error 57014: DiVoid stopped and ended the query"));
+        await UntilAsync(() => database.Sessions() == 0);
     }
 
     [TestCase(false), Parallelizable, Category("Unit")]

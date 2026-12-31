@@ -12,10 +12,13 @@ public sealed class QueryProxy : IDisposable {
     readonly long answered;
     readonly bool tls;
     readonly bool keeps;
+    long passed;
+    volatile bool mended;
+    volatile bool stalled;
 
     /// <summary>Opens the port.</summary>
     /// <param name="settings">The settings of the access, which are pointed at the port.</param>
-    /// <param name="answered">The bytes of the server a connection passes on before it stalls.</param>
+    /// <param name="answered">The bytes of the server which all connections together pass on before every one of them stalls.</param>
     /// <param name="tls">Whether TLS is passed to the server, otherwise it is refused as by a server without it.</param>
     /// <param name="keeps">Whether the connection to the server stays open when the client has gone.</param>
     public QueryProxy(Dictionary<string, string?> settings, long answered = long.MaxValue, bool tls = true, bool keeps = false) {
@@ -29,6 +32,12 @@ public sealed class QueryProxy : IDisposable {
         settings["Scripts:Access:db:Port"] = ((IPEndPoint)listener.LocalEndpoint).Port.ToString();
         _ = AcceptAsync();
     }
+
+    /// <summary>Whether bytes of the server have been held back.</summary>
+    public bool Stalled => stalled;
+
+    /// <summary>Lets the answers of connections opened from now on pass.</summary>
+    public void Mend() => mended = true;
 
     /// <inheritdoc />
     public void Dispose() {
@@ -52,7 +61,7 @@ public sealed class QueryProxy : IDisposable {
             if (!tls)
                 await RefuseTlsAsync(near.GetStream());
             Task asked = near.GetStream().CopyToAsync(far.GetStream(), stopped.Token);
-            Task answers = AnswerAsync(far.GetStream(), near.GetStream());
+            Task answers = AnswerAsync(far.GetStream(), near.GetStream(), mended);
             await Task.WhenAny(asked, answers);
             if (keeps)
                 await Task.Delay(Timeout.Infinite, stopped.Token);
@@ -66,16 +75,17 @@ public sealed class QueryProxy : IDisposable {
         await client.WriteAsync("N"u8.ToArray(), stopped.Token);
     }
 
-    async Task AnswerAsync(NetworkStream server, NetworkStream client) {
+    async Task AnswerAsync(NetworkStream server, NetworkStream client, bool free) {
         byte[] buffer = new byte[4096];
-        long passed = 0;
         int read;
         while ((read = await server.ReadAsync(buffer, stopped.Token)) > 0) {
-            int left = (int)Math.Min(read, answered - passed);
+            long total = free ? 0 : Interlocked.Add(ref passed, read);
+            int left = (int)Math.Clamp(answered - (total - read), 0, read);
             await client.WriteAsync(buffer.AsMemory(0, left), stopped.Token);
-            passed += left;
-            if (left < read)
+            if (left < read) {
+                stalled = true;
                 await Task.Delay(Timeout.Infinite, stopped.Token);
+            }
         }
     }
 }
