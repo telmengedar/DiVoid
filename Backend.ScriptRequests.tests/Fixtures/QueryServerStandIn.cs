@@ -9,7 +9,7 @@ namespace Backend.tests.Fixtures;
 
 /// <summary>A database server with TLS which asks one login for what it is told to and keeps what comes back.</summary>
 public sealed class QueryServerStandIn : IDisposable {
-    static readonly byte[] Ready = [(byte)'Z', 0, 0, 0, 5, (byte)'I'];
+    static readonly byte[] Welcome = [.. "S\0\0\0\u0018server_version\017.0\0"u8, .. "Z\0\0\0\u0005I"u8];
 
     readonly CancellationTokenSource stopped = new(TimeSpan.FromSeconds(30));
     readonly TcpListener listener = new(IPAddress.Loopback, 0);
@@ -51,7 +51,7 @@ public sealed class QueryServerStandIn : IDisposable {
         BinaryPrimitives.WriteInt32BigEndian(request.AsSpan(1), 8 + salt.Length);
         BinaryPrimitives.WriteInt32BigEndian(request.AsSpan(5), method);
         salt.CopyTo(request, 9);
-        await encrypted.WriteAsync(method == 0 ? request.Concat(Ready).ToArray() : request, stopped.Token);
+        await encrypted.WriteAsync(method == 0 ? request.Concat(Welcome).ToArray() : request, stopped.Token);
 
         byte[] received = new byte[1024];
         int read = await encrypted.ReadAsync(received, stopped.Token);

@@ -35,6 +35,25 @@ public sealed class QueryRelayTests {
     }
 
     [Test, Parallelizable, Category("Unit")]
+    public async Task DisposeAsync_ServerStallsInTheHandshake_EndsTheConnection() {
+        using TcpListener server = new(IPAddress.Loopback, 0);
+        server.Start();
+        QueryRelay relay = Relay(((IPEndPoint)server.LocalEndpoint).Port);
+        using TcpClient driver = new();
+        await driver.ConnectAsync(IPAddress.Loopback, relay.Port);
+        using TcpClient database = await server.AcceptTcpClientAsync();
+        await database.GetStream().ReadExactlyAsync(new byte[8]);
+        await database.GetStream().WriteAsync("S"u8.ToArray());
+        byte[] hello = new byte[1];
+        await database.GetStream().ReadExactlyAsync(hello);
+        Assert.That(hello[0], Is.EqualTo(0x16));
+
+        await relay.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+
+        await database.GetStream().CopyToAsync(Stream.Null).WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
     public async Task CutAfter_CalledAgain_DoesNotPutTheCutOff() {
         using TcpListener server = new(IPAddress.Loopback, 0);
         server.Start();

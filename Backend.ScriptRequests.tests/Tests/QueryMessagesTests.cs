@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using Backend.Services.ScriptRequests;
+using Backend.tests.Fixtures;
 
 namespace Backend.tests.Tests;
 
@@ -17,8 +18,10 @@ public sealed class QueryMessagesTests {
 
     static byte[] Fields(params string[] fields) => Encoding.ASCII.GetBytes(string.Concat(fields.Select(field => field + '\0')) + '\0');
 
-    static async Task<byte[]> CopyAsync(params byte[][] messages) {
-        using MemoryStream server = new(messages.SelectMany(message => message).ToArray());
+    static Task<byte[]> CopyAsync(params byte[][] messages) => CopyInPiecesAsync(int.MaxValue, messages);
+
+    static async Task<byte[]> CopyInPiecesAsync(int piece, params byte[][] messages) {
+        using PiecewiseStream server = new(messages.SelectMany(message => message).ToArray(), piece);
         using MemoryStream driver = new();
         await QueryMessages.CopyAsync(server, driver, CancellationToken.None);
         return driver.ToArray();
@@ -34,6 +37,21 @@ public sealed class QueryMessagesTests {
 
         byte[] kept = Encoding.ASCII.GetBytes("C22P02\0M" + text[..(QueryMessages.Longest - 10)] + "\0\0");
         Assert.That(copied, Is.EqualTo(Message(type, kept).Concat(ready).ToArray()));
+    }
+
+    [TestCase(1), Parallelizable, Category("Unit")]
+    [TestCase(3)]
+    [TestCase(4096)]
+    public async Task CopyAsync_MessagesArrivingInPieces_AreCopiedAsWholeOnes(int piece) {
+        byte[] columns = Message('T', Enumerable.Range(0, 12_000).Select(i => (byte)(i % 251)).ToArray());
+        byte[] row = Message('D', Enumerable.Range(0, QueryMessages.Longest + 100).Select(i => (byte)(i % 251)).ToArray());
+        byte[] error = Message('E', Fields("C22P02", "M" + new string('x', QueryMessages.Longest)));
+        byte[] ready = Message('Z', [(byte)'E']);
+
+        byte[] copied = await CopyInPiecesAsync(piece, columns, row, error, ready);
+
+        byte[] kept = Encoding.ASCII.GetBytes("C22P02\0M" + new string('x', QueryMessages.Longest - 10) + "\0\0");
+        Assert.That(copied, Is.EqualTo(new[] { columns, row, Message('E', kept), ready }.SelectMany(message => message).ToArray()));
     }
 
     [Test, Parallelizable, Category("Unit")]
