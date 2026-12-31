@@ -94,7 +94,8 @@ describe('ScriptRequestsPage', () => {
     const user = open();
     await user.click(await screen.findByRole('link', { name: /#9 promote/ }));
 
-    expect(await screen.findByRole('heading', { name: '#9 promote' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'promote' })).toBeInTheDocument();
+    expect(screen.getByText('#9')).toBeInTheDocument();
   });
 
   it('says so when nothing is there', async () => {

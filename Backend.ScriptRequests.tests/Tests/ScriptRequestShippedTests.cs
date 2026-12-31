@@ -88,6 +88,39 @@ public sealed class ScriptRequestShippedTests {
         Assert.That((await fixture.MessagesAsync()).Single().RecipientId, Is.EqualTo(fixture.AgentId));
     }
 
+    [TestCase(ScriptRequestState.Succeeded), Parallelizable, Category("Unit")]
+    [TestCase(ScriptRequestState.Refused)]
+    [TestCase(ScriptRequestState.Expired)]
+    public async Task ApproveAsync_NoLongerWaitingAndAnotherScript_SaysItNoLongerWaits(ScriptRequestState ended) {
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(expiryWorker: false);
+        ScriptRequestDetails request = await fixture.RequestAsync();
+        string token = fixture.Token(fixture.ReleaserId);
+        switch (ended) {
+            case ScriptRequestState.Succeeded:
+                await fixture.ApproveAsync(request.Id, token);
+                await fixture.WaitForRunsAsync(1);
+                fixture.Runner.End(new(0, "promoted\n"));
+                await fixture.WaitForAsync(request.Id, ended);
+                break;
+            case ScriptRequestState.Refused:
+                await fixture.RefuseAsync(request.Id, token);
+                break;
+            case ScriptRequestState.Expired:
+                await fixture.MakeDueAsync(request.Id);
+                break;
+        }
+
+        Assert.That((await ReadAsync(fixture, request.Id)).State, Is.EqualTo(ended));
+        Ship(fixture, "text");
+        int runs = fixture.Runner.Runs.Count;
+
+        (HttpStatusCode status, string body) = await fixture.ApproveAsync(request.Id, token);
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.Conflict), body);
+        Assert.That(body, Does.Contain("script_request_not_waiting"));
+        Assert.That(fixture.Runner.Runs.Count, Is.EqualTo(runs));
+    }
+
     [Test, Parallelizable, Category("Unit")]
     public async Task GetAsync_FreeChange_SaysNotShipped() {
         using ApiStandIn api = new();

@@ -144,13 +144,15 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                             ?? throw new NotFoundException<ScriptRequest>(id);
         ScriptDeclaration declaration = Json.Read<ScriptDeclaration>(row.Declaration);
         if (declaration.Kind == null && !await catalog.OffersAsync(row.Script, row.Text, row.Declaration))
-            throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_script_changed",
-                "The script has changed since the request. It has to be asked for again.");
+            throw Waits(row)
+                ? new MessageReplyException(HttpStatusCode.Conflict, "script_request_script_changed",
+                    "The script has changed since the request. It has to be asked for again.")
+                : NotWaiting();
 
         ScriptRun run = declaration.Kind == null ? KnownRun(row, declaration) : CallRun(row, declaration, checksum);
 
         if (!runs.TryReserve())
-            throw row.State == ScriptRequestState.Waiting && row.ExpiresAt > Now
+            throw Waits(row)
                 ? new MessageReplyException(HttpStatusCode.Conflict, "script_runner_busy", "No script can be started now.")
                 : NotWaiting();
 
@@ -301,6 +303,8 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     static string Checksum(ScriptRequest row) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Json.WriteString(new object[] {
         row.Script, row.Text, row.Declaration, row.Parameters, row.Link, row.Reason, row.RequesterId, row.Subject
     }))));
+
+    bool Waits(ScriptRequest row) => row.State == ScriptRequestState.Waiting && row.ExpiresAt > Now;
 
     static MessageReplyException NotWaiting() =>
         new(HttpStatusCode.Conflict, "script_request_not_waiting", "The script request no longer waits for a decision.");

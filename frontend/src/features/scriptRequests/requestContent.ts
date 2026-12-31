@@ -40,8 +40,11 @@ const step = z.preprocess(lowerNames, z.discriminatedUnion('form', [
   z.strictObject({ ...shared, form: z.literal('change'), field: names.min(1), old: written.optional(), new: written }),
 ]));
 
+const parameter = z.preprocess(lowerNames, z.object({ name: z.string(), repository: z.boolean().default(false) }));
+
 const declaration = z.preprocess(lowerNames, z.object({
   kind: z.string().nullish(),
+  parameters: z.array(parameter).default([]),
   target: z.preprocess(lowerNames, z.object({ description: z.string().nullish(), address: z.string() })).nullish(),
   timelimitseconds: z.number().default(0),
   githubtoken: z.boolean().default(false),
@@ -50,12 +53,15 @@ const declaration = z.preprocess(lowerNames, z.object({
 /** One condition of a call, with the names of its fields in lower case. */
 export type ScriptStepCondition = z.output<typeof condition>;
 
+/** A parameter as the declaration of a known script names it. */
+export type ScriptParameter = z.output<typeof parameter>;
+
 /** One step of a free change, with the names of its fields in lower case. */
 export type ScriptStep = z.output<typeof step>;
 
 /** What a request runs, as far as this page can show it. */
 export type RequestContent =
-  | { kind: 'script'; timeLimitSeconds: number; githubToken: boolean }
+  | { kind: 'script'; parameters: ScriptParameter[]; timeLimitSeconds: number; githubToken: boolean }
   | { kind: 'calls'; description?: string | null; address: string; steps: ScriptStep[] }
   | { kind: 'unknown' };
 
@@ -97,10 +103,11 @@ export function readRequestContent(declarationText: string, text: string): Reque
   const declared = declaration.safeParse(parsed(declarationText));
   if (!declared.success) return { kind: 'unknown' };
 
-  const { kind, target, timelimitseconds, githubtoken } = declared.data;
+  const { kind, parameters, target, timelimitseconds, githubtoken } = declared.data;
   if (kind == null) {
     const isShorter = timelimitseconds > 0 && timelimitseconds < MAXIMUM_RUN_SECONDS;
-    return { kind: 'script', timeLimitSeconds: isShorter ? timelimitseconds : MAXIMUM_RUN_SECONDS, githubToken: githubtoken };
+    const timeLimit = isShorter ? timelimitseconds : MAXIMUM_RUN_SECONDS;
+    return { kind: 'script', parameters, timeLimitSeconds: timeLimit, githubToken: githubtoken };
   }
 
   const steps = z.array(step).min(1).safeParse(parsed(text));
