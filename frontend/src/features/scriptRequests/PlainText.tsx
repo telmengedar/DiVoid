@@ -4,12 +4,12 @@ function nameOf(character: string): string {
   return `[U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}]`;
 }
 
-/** Shows text from others with invisible and direction-control characters named; right-to-left letters still draw right to left.
+/** Shows text from others in stored order, with invisible and direction-control characters named.
  * @param text Text to show.
  */
 export function PlainText({ text }: { text: string }) {
   return (
-    <>
+    <bdo dir="ltr">
       {text.split(HIDDEN).map((part, index) =>
         index % 2 === 0 ? (
           part
@@ -19,6 +19,6 @@ export function PlainText({ text }: { text: string }) {
           </mark>
         ),
       )}
-    </>
+    </bdo>
   );
 }

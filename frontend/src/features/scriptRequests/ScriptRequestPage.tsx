@@ -5,28 +5,46 @@ import { ROUTES } from '@/lib/constants';
 import { DivoidApiError, type ScriptRequestDetails } from '@/types/divoid';
 import { Failure, Loading, reasonOf } from './Notice';
 import { PlainText } from './PlainText';
+import { readRequestContent, type RequestContent } from './requestContent';
 import { decisionFailure, ScriptRequestDecision } from './ScriptRequestDecision';
 import { ScriptRequestStateBadge } from './ScriptRequestStateBadge';
+import { StepCard } from './StepCard';
 import { UserName } from './UserName';
 import { useDecideScriptRequest, useScriptRequest } from './useScriptRequests';
 
-function outcomeOf(request: ScriptRequestDetails): string {
+function outcomeOf(request: ScriptRequestDetails, isScript: boolean): string {
   switch (request.state) {
     case 'Waiting':
       return `Waiting for a decision until ${formatApiTime(request.expiresAt)}.`;
     case 'Refused':
-      return 'Refused. The script did not run.';
+      return isScript ? 'Refused. The script did not run.' : 'Refused. Nothing was sent.';
     case 'Expired':
-      return 'Expired without a decision. The script did not run.';
+      return isScript ? 'Expired without a decision. The script did not run.' : 'Expired without a decision. Nothing was sent.';
     case 'Running':
-      return 'Released. The script is running.';
+      return isScript ? 'Released. The script is running.' : 'Released. The calls are being sent.';
     case 'Succeeded':
-      return 'The script ran and succeeded.';
+      return isScript ? 'The script ran and succeeded.' : 'Every call was accepted. That does not prove its effect.';
     case 'Failed':
-      return 'The script ran and failed.';
+      return isScript ? 'The script ran and failed.' : 'The run failed. The output says how far it got.';
     case 'Unknown':
       return 'Nobody knows how far the run got. Look at the target before asking again.';
   }
+}
+
+function releaseOf(content: RequestContent, checksum?: string | null) {
+  switch (content.kind) {
+    case 'script':
+      return { label: 'Yes, run it', effect: 'Yes runs the script once.' };
+    case 'calls':
+      return { label: 'Yes, send it', effect: 'Yes sends what is shown above once.', checksum };
+    case 'unknown':
+      return null;
+  }
+}
+
+function durationOf(seconds: number): string {
+  if (seconds % 60 !== 0) return `${seconds} seconds`;
+  return seconds === 60 ? '1 minute' : `${seconds / 60} minutes`;
 }
 
 function Field({ term, children }: { term: string; children: ReactNode }) {
@@ -63,6 +81,22 @@ function RequestView({ id }: { id: number }) {
     );
   }
 
+  const content = readRequestContent(request.declaration, request.text);
+  const isScript = content.kind === 'script';
+  const asker = (
+    <>
+      <Field term="Asked by">
+        <UserName id={request.requesterId} />
+        {request.subject && <PlainText text={` (${request.subject})`} />}
+      </Field>
+      {!isScript && (
+        <Field term="Reason">
+          <PlainText text={request.reason} />
+        </Field>
+      )}
+    </>
+  );
+
   return (
     <article className="space-y-5">
       <header className="flex items-center justify-between gap-2">
@@ -74,17 +108,45 @@ function RequestView({ id }: { id: number }) {
 
       {query.error && <Failure message={`The request could not be reloaded. ${reasonOf(query.error)}`} />}
       {decide.error && <Failure message={decisionFailure(decide.error)} />}
-      <p role="status" className="text-sm font-medium">{outcomeOf(request)}</p>
+      <p role="status" className="text-sm font-medium">{outcomeOf(request, isScript)}</p>
+
+      {content.kind === 'calls' && (
+        <>
+          <p className="text-sm font-medium break-words">
+            <PlainText
+              text={`Changes in ${content.description ?? request.script} (${content.address}): ${content.steps.length} ${content.steps.length === 1 ? 'step' : 'steps'}, one after the other. If one fails, the earlier ones stay.`}
+            />
+          </p>
+          <ol className="space-y-3">
+            {content.steps.map((step, index) => <StepCard key={index} step={step} number={index + 1} />)}
+          </ol>
+        </>
+      )}
+
+      {!isScript && (
+        <section
+          aria-label="The agent's words"
+          className="rounded-md border-2 border-dashed border-amber-600 bg-amber-50 p-3 [&_dd]:whitespace-break-spaces dark:border-amber-400 dark:bg-amber-950"
+        >
+          <h2 className="sticky top-0 -mx-3 mb-2 bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950 dark:bg-amber-900 dark:text-amber-100">
+            The agent&apos;s words, not checked by DiVoid
+          </h2>
+          <dl className="space-y-3">{asker}</dl>
+        </section>
+      )}
 
       <dl className="space-y-3">
-        <Field term="Asked by">
-          <UserName id={request.requesterId} />
-          {request.subject && <PlainText text={` (${request.subject})`} />}
-        </Field>
+        {isScript && asker}
         <Field term="Asked at">{formatApiTime(request.createdAt)}</Field>
-        <Field term="Reason">
-          <PlainText text={request.reason} />
-        </Field>
+        {content.kind === 'script' && (
+          <>
+            <Field term="Reason">
+              <PlainText text={request.reason} />
+            </Field>
+            <Field term="Time limit">{durationOf(content.timeLimitSeconds)}</Field>
+            <Field term="GitHub token">{content.githubToken ? 'Used by this run' : 'Not used'}</Field>
+          </>
+        )}
         {Object.entries(request.parameters).map(([name, value]) => (
           <Field key={name} term={`Parameter ${name}`}>
             <PlainText text={value} />
@@ -112,9 +174,12 @@ function RequestView({ id }: { id: number }) {
       </dl>
 
       {request.output && <TextBlock title="Output" text={request.output} />}
-      <TextBlock title="Script" text={request.text} />
+      {content.kind === 'script' && <TextBlock title="Script" text={request.text} />}
+      {content.kind === 'unknown' && <TextBlock title="Request as stored" text={request.text} />}
 
-      {request.state === 'Waiting' && <ScriptRequestDecision id={request.id} decide={decide} />}
+      {request.state === 'Waiting' && (
+        <ScriptRequestDecision id={request.id} decide={decide} release={releaseOf(content, request.checksum)} />
+      )}
     </article>
   );
 }

@@ -1,0 +1,117 @@
+import { z } from 'zod';
+import { readJsonText, type JsonNode } from './jsonText';
+
+const MAXIMUM_RUN_SECONDS = 600;
+
+function lowerNames(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name.toLowerCase(), entry]));
+}
+
+const written = z.string().transform((text, context): JsonNode => {
+  try {
+    return readJsonText(text);
+  } catch {
+    context.addIssue({ code: 'custom', message: 'not JSON' });
+    return z.NEVER;
+  }
+});
+
+const names = z.array(z.string());
+
+const condition = z.preprocess(lowerNames, z.strictObject({
+  path: z.string(),
+  field: names,
+  expect: z.enum(['value', 'empty', 'missing', 'count']),
+  value: written.optional(),
+  oldvalue: z.boolean(),
+}).refine((read) => (read.value !== undefined) === (read.expect === 'value' || read.expect === 'count')));
+
+const shared = {
+  method: z.string(),
+  path: z.string(),
+  title: z.string().optional(),
+  keepsworking: z.boolean(),
+  notes: names,
+};
+
+const step = z.preprocess(lowerNames, z.discriminatedUnion('form', [
+  z.strictObject({ ...shared, form: z.literal('call'), body: written.optional(), conditions: z.array(condition) }),
+  z.strictObject({ ...shared, form: z.literal('change'), field: names.min(1), old: written.optional(), new: written }),
+]));
+
+const declaration = z.preprocess(lowerNames, z.object({
+  kind: z.string().nullish(),
+  target: z.preprocess(lowerNames, z.object({ description: z.string().nullish(), address: z.string() })).nullish(),
+  timelimitseconds: z.number().default(0),
+  githubtoken: z.boolean().default(false),
+}));
+
+/** One condition of a call, with the names of its fields in lower case. */
+export type ScriptStepCondition = z.output<typeof condition>;
+
+/** One step of a free change, with the names of its fields in lower case. */
+export type ScriptStep = z.output<typeof step>;
+
+/** What a request runs, as far as this page can show it. */
+export type RequestContent =
+  | { kind: 'script'; timeLimitSeconds: number; githubToken: boolean }
+  | { kind: 'calls'; description?: string | null; address: string; steps: ScriptStep[] }
+  | { kind: 'unknown' };
+
+/** A JSON Patch entry of a body which does something else than replace, with its parts as written. */
+export interface OtherOperation {
+  operation?: string;
+  path?: string;
+}
+
+/** Finds the entries of a JSON Patch body whose value is not simply the new value.
+ * @param method The method of the call.
+ * @param body The body of the call; a list is a patch when the method is `PATCH` or an entry names an `op`.
+ * @returns One per entry whose `op` is absent or not `replace`; names and `replace` are matched whatever their case.
+ */
+export function otherOperationsOf(method: string, body: JsonNode): OtherOperation[] {
+  if (body.kind !== 'array') return [];
+  if (method !== 'PATCH' && !body.entries.some((entry) => memberOf(entry, 'op'))) return [];
+
+  return body.entries.flatMap((entry) => {
+    const operation = memberOf(entry, 'op');
+    if (operation?.kind === 'string' && /^"replace"$/i.test(operation.written)) return [];
+    const path = memberOf(entry, 'path');
+    return [{
+      operation: operation && ('written' in operation ? operation.written : 'not a text'),
+      path: path && 'written' in path ? path.written : undefined,
+    }];
+  });
+}
+
+function memberOf(node: JsonNode, name: string): JsonNode | undefined {
+  return node.kind === 'object' ? node.members.find((member) => member.name.toLowerCase() === name)?.value : undefined;
+}
+
+/** Reads what a request runs from its frozen strings; anything not fully understood is `unknown`.
+ * @param declarationText The frozen declaration as JSON text.
+ * @param text The script, or the steps of a free change as JSON text.
+ */
+export function readRequestContent(declarationText: string, text: string): RequestContent {
+  const declared = declaration.safeParse(parsed(declarationText));
+  if (!declared.success) return { kind: 'unknown' };
+
+  const { kind, target, timelimitseconds, githubtoken } = declared.data;
+  if (kind == null) {
+    const isShorter = timelimitseconds > 0 && timelimitseconds < MAXIMUM_RUN_SECONDS;
+    return { kind: 'script', timeLimitSeconds: isShorter ? timelimitseconds : MAXIMUM_RUN_SECONDS, githubToken: githubtoken };
+  }
+
+  const steps = z.array(step).min(1).safeParse(parsed(text));
+  if (kind !== 'http' || !target || !steps.success) return { kind: 'unknown' };
+  return { kind: 'calls', description: target.description, address: target.address, steps: steps.data };
+}
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}

@@ -27,10 +27,12 @@ interface ScriptRequestDecisionProps {
   id: number;
   /** Sends the decision and keeps its outcome. */
   decide: ReturnType<typeof useDecideScriptRequest>;
+  /** What a Yes says and sends back; null when the request must not be released here. */
+  release: { label: string; effect: string; checksum?: string | null } | null;
 }
 
 /** Yes and No for a waiting request; nothing is sent before a button is pressed. */
-export function ScriptRequestDecision({ id, decide }: ScriptRequestDecisionProps) {
+export function ScriptRequestDecision({ id, decide, release }: ScriptRequestDecisionProps) {
   const auth = useAuth();
   const [isRefusing, setRefusing] = useState(false);
   const [reason, setReason] = useState('');
@@ -46,7 +48,8 @@ export function ScriptRequestDecision({ id, decide }: ScriptRequestDecisionProps
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
-        Only people on the release list of this installation can decide. Yes runs the script once.
+        Only people on the release list of this installation can decide.{' '}
+        {release ? release.effect : 'This page does not know how to show this request, so it offers no Yes. No refuses it.'}
       </p>
       {isRefusing ? (
         <form
@@ -76,15 +79,17 @@ export function ScriptRequestDecision({ id, decide }: ScriptRequestDecisionProps
           </div>
         </form>
       ) : (
-        <div className="flex justify-between gap-3">
-          <button
-            type="button"
-            disabled={decide.isPending}
-            onClick={() => decide.mutate({ id, decision: { approve: true } })}
-            className={`${BUTTON} bg-primary text-primary-foreground`}
-          >
-            Yes, run it
-          </button>
+        <div className={release ? 'flex justify-between gap-3' : 'flex justify-end gap-3'}>
+          {release && (
+            <button
+              type="button"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id, decision: { approve: true, checksum: release.checksum } })}
+              className={`${BUTTON} bg-primary text-primary-foreground`}
+            >
+              {release.label}
+            </button>
+          )}
           <button
             type="button"
             disabled={decide.isPending}
