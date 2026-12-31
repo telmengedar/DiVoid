@@ -13,4 +13,10 @@ public sealed class ScriptDeclaration {
 
     /// <summary>The address showing what goes live, with <c>{name}</c> placeholders of parameters.</summary>
     public string Link { get; set; }
+
+    /// <summary>The kind of a free change, null for a known script.</summary>
+    public string Kind { get; set; }
+
+    /// <summary>The frozen access of a free change.</summary>
+    public ScriptTarget Target { get; set; }
 }

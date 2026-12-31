@@ -17,6 +17,9 @@ public sealed class ScriptRequestDetails {
     /// <summary>The declaration of the script which was requested.</summary>
     public string Declaration { get; set; }
 
+    /// <summary>What a Yes to a free change sends back, null for a known script.</summary>
+    public string Checksum { get; set; }
+
     /// <summary>The parameter values by name.</summary>
     public Dictionary<string, string> Parameters { get; set; }
 

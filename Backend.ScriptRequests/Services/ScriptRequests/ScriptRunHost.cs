@@ -3,8 +3,8 @@ using Backend.Models.ScriptRequests;
 namespace Backend.Services.ScriptRequests;
 
 /// <inheritdoc cref="IScriptRunHost" />
-public sealed class ScriptRunHost(IScriptRunner runner, IGitHubApp gitHub, IServiceScopeFactory scopes, ILogger<ScriptRunHost> logger)
-    : IScriptRunHost, IHostedService, IDisposable {
+public sealed class ScriptRunHost(IScriptRunner runner, IScriptCallRunner calls, IGitHubApp gitHub, IServiceScopeFactory scopes,
+    ILogger<ScriptRunHost> logger) : IScriptRunHost, IHostedService, IDisposable {
     static readonly TimeSpan GitHubBudget = TimeSpan.FromSeconds(15);
     readonly CancellationTokenSource stopping = new();
     Task current = Task.CompletedTask;
@@ -36,7 +36,8 @@ public sealed class ScriptRunHost(IScriptRunner runner, IGitHubApp gitHub, IServ
             logger.LogInformation("event=script-request.run.started id={Id}", id);
             ScriptOutcome outcome;
             try {
-                outcome = run.Repository == null ? await runner.RunAsync(run, stopping.Token) : await RunInRepositoryAsync(id, run);
+                outcome = run.Calls != null ? await calls.RunAsync(id, run.Calls, progress => SaveAsync(id, progress), stopping.Token)
+                    : run.Repository == null ? await runner.RunAsync(run, stopping.Token) : await RunInRepositoryAsync(id, run);
             } catch (Exception exception) {
                 logger.LogError(exception, "event=script-request.run.failed id={Id}", id);
                 outcome = new(null, "[DiVoid lost the run]", true);
@@ -50,6 +51,11 @@ public sealed class ScriptRunHost(IScriptRunner runner, IGitHubApp gitHub, IServ
         } finally {
             Release();
         }
+    }
+
+    async Task<bool> SaveAsync(long id, string progress) {
+        using IServiceScope scope = scopes.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<IScriptRequestService>().NoteAsync(id, progress);
     }
 
     async Task<ScriptOutcome> RunInRepositoryAsync(long id, ScriptRun run) {

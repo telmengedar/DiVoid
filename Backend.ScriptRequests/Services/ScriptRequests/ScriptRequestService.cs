@@ -1,5 +1,7 @@
 using System.Net;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Backend.Auth;
 using Backend.Errors.Exceptions;
@@ -24,11 +26,14 @@ namespace Backend.Services.ScriptRequests;
 /// <inheritdoc />
 public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog catalog, ScriptRequestOptions options, IMessageService messages,
     UnitOfWorkRunner units, TimeProvider clock, ISettingStore settings, ScriptRepositoriesSetting repositoriesSetting,
-    ILogger<ScriptRequestService> logger, IScriptRunHost runs, IGitHubApp gitHub) : IScriptRequestService {
+    ILogger<ScriptRequestService> logger, IScriptRunHost runs, IGitHubApp gitHub, ScriptAccessList accesses) : IScriptRequestService {
     const int MaximumWaiting = 10;
     const int MaximumWaitingPerRequester = 5;
     const int MaximumMessageOutputLength = 4000;
     const int MaximumSubjectLength = 200;
+    const int MaximumFreeReasonLength = 1000;
+    const string CallsKind = "http";
+    const string FreeParameter = "free change";
     static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
     static readonly TimeSpan MaximumRunTime = TimeSpan.FromMinutes(10);
     static readonly TimeSpan RunGrace = TimeSpan.FromMinutes(1);
@@ -42,26 +47,18 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         if (request.Subject?.Length > MaximumSubjectLength)
             throw new ArgumentException($"Subject must not exceed {MaximumSubjectLength} characters");
 
-        KnownScript script = await catalog.FindAsync(request.Script);
-        if (script == null || script.Checks.GithubToken && !gitHub.Configured)
-            throw new ArgumentException($"Unknown script '{request.Script}'");
-        string[] repositories = await settings.Read(repositoriesSetting) ?? [];
-        Dictionary<string, string> parameters = Check(script.Checks, request.Parameters ?? [], repositories);
+        bool free = request.Access != null || request.Steps != null;
+        if (free && (request.Script != null || request.Parameters != null))
+            throw new ArgumentException("A request names a known script or an access with steps, not both");
 
         DateTime now = Now;
-        ScriptRequest row = new() {
-            Script = request.Script,
-            Text = script.Text,
-            Declaration = script.Declaration,
-            Parameters = Json.WriteString(parameters),
-            Link = Fill(script.Checks.Link, parameters),
-            Reason = request.Reason,
-            RequesterId = requesterId,
-            Subject = request.Subject,
-            CreatedAt = now,
-            ExpiresAt = now + Lifetime,
-            State = ScriptRequestState.Waiting
-        };
+        ScriptRequest row = free ? Free(request) : await KnownAsync(request);
+        row.Reason = request.Reason;
+        row.RequesterId = requesterId;
+        row.Subject = request.Subject;
+        row.CreatedAt = now;
+        row.ExpiresAt = now + Lifetime;
+        row.State = ScriptRequestState.Waiting;
 
         row.Id = await units.RunAsync(async work => {
             long waiting = await database.Load<ScriptRequest>(DB.Count())
@@ -141,15 +138,12 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     }
 
     /// <inheritdoc />
-    public async Task<ScriptRequestDetails> ApproveAsync(ClaimsPrincipal caller, long id) {
+    public async Task<ScriptRequestDetails> ApproveAsync(ClaimsPrincipal caller, long id, string checksum) {
         long deciderId = await RequireReleaserAsync(caller);
         ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync()
                             ?? throw new NotFoundException<ScriptRequest>(id);
         ScriptDeclaration declaration = Json.Read<ScriptDeclaration>(row.Declaration);
-        Dictionary<string, string> parameters = Json.Read<Dictionary<string, string>>(row.Parameters);
-        string repository = declaration.GithubToken ? parameters[declaration.Parameters.First(parameter => parameter.Repository).Name] : null;
-        ScriptRun run = new(row.Text, declaration.Parameters.Select(parameter => parameters[parameter.Name]).ToArray(), RunTime(declaration),
-            repository);
+        ScriptRun run = declaration.Kind == null ? KnownRun(row, declaration) : CallRun(row, declaration, checksum);
 
         if (!runs.TryReserve())
             throw row.State == ScriptRequestState.Waiting && row.ExpiresAt > Now
@@ -179,9 +173,16 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     }
 
     /// <inheritdoc />
+    public async Task<bool> NoteAsync(long id, string progress) =>
+        await database.Update<ScriptRequest>()
+                      .Set(r => r.Output == progress)
+                      .Where(r => r.Id == id && r.State == ScriptRequestState.Running)
+                      .ExecuteAsync() > 0;
+
+    /// <inheritdoc />
     public Task FinishAsync(long id, ScriptOutcome outcome) {
         ScriptRequestState state = outcome.Interrupted ? ScriptRequestState.Unknown
-            : outcome.ExitCode == 0 ? ScriptRequestState.Succeeded : ScriptRequestState.Failed;
+            : outcome.Accepted || outcome.ExitCode == 0 ? ScriptRequestState.Succeeded : ScriptRequestState.Failed;
         return EndRunAsync(id, state, outcome.ExitCode, outcome.Output, default);
     }
 
@@ -208,15 +209,15 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                 return changed;
             }, false, ct);
 
-        List<long> lost = [];
+        List<ScriptRequest> lost = [];
         await foreach (ScriptRequest row in database.Load<ScriptRequest>()
                                                     .Where(r => r.State == ScriptRequestState.Running)
                                                     .ExecuteEntitiesAsync())
             if (row.DecidedAt + RunTime(Json.Read<ScriptDeclaration>(row.Declaration)) + RunGrace <= now)
-                lost.Add(row.Id);
+                lost.Add(row);
 
-        foreach (long id in lost)
-            await EndRunAsync(id, ScriptRequestState.Unknown, null, null, ct);
+        foreach (ScriptRequest row in lost)
+            await EndRunAsync(row.Id, ScriptRequestState.Unknown, null, row.Output, ct);
     }
 
     Task EndRunAsync(long id, ScriptRequestState state, int? exitCode, string output, CancellationToken ct) =>
@@ -233,6 +234,69 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
 
             return changed;
         }, false, ct);
+
+    async Task<ScriptRequest> KnownAsync(ScriptRequestParameters request) {
+        KnownScript script = await catalog.FindAsync(request.Script);
+        if (script == null || script.Checks.GithubToken && !gitHub.Configured)
+            throw new ArgumentException($"Unknown script '{request.Script}'");
+        string[] repositories = await settings.Read(repositoriesSetting) ?? [];
+        Dictionary<string, string> parameters = Check(script.Checks, request.Parameters ?? [], repositories);
+
+        return new() {
+            Script = request.Script,
+            Text = script.Text,
+            Declaration = script.Declaration,
+            Parameters = Json.WriteString(parameters),
+            Link = Fill(script.Checks.Link, parameters)
+        };
+    }
+
+    ScriptRequest Free(ScriptRequestParameters request) {
+        if (request.Reason.Length > MaximumFreeReasonLength)
+            throw new ArgumentException($"The reason of a free change must not exceed {MaximumFreeReasonLength} characters");
+        ScriptText.Require(request.Reason, "The reason");
+        ScriptText.Require(request.Subject, "The subject");
+        ScriptAccess access = accesses.Find(request.Access)
+                              ?? throw new ArgumentException($"Unknown access '{request.Access}'");
+        ScriptStep[] steps = ScriptStepCheck.Freeze(request.Steps, access);
+
+        return new() {
+            Script = request.Access,
+            Text = Json.WriteString(steps),
+            Declaration = Json.WriteString(new ScriptDeclaration {
+                Kind = CallsKind,
+                Target = ScriptAccessList.Target(request.Access, access),
+                Parameters = [new() { Name = FreeParameter }]
+            }),
+            Parameters = Json.WriteString(new Dictionary<string, string>())
+        };
+    }
+
+    static ScriptRun KnownRun(ScriptRequest row, ScriptDeclaration declaration) {
+        Dictionary<string, string> parameters = Json.Read<Dictionary<string, string>>(row.Parameters);
+        string repository = declaration.GithubToken ? parameters[declaration.Parameters.First(parameter => parameter.Repository).Name] : null;
+        return new(row.Text, declaration.Parameters.Select(parameter => parameters[parameter.Name]).ToArray(), RunTime(declaration), repository);
+    }
+
+    ScriptRun CallRun(ScriptRequest row, ScriptDeclaration declaration, string checksum) {
+        if (declaration.Kind != CallsKind)
+            throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_unknown_kind",
+                "This version can not run a request of this kind.");
+        if (checksum != Checksum(row))
+            throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_checksum",
+                "The Yes does not carry the checksum of this request.");
+
+        ScriptAccess access = accesses.Find(row.Script);
+        if (access == null || Json.WriteString(ScriptAccessList.Target(row.Script, access)) != Json.WriteString(declaration.Target))
+            throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_target_changed",
+                "The access is no longer configured as the request shows it.");
+
+        return new(row.Text, [], RunTime(declaration), Calls: new(access, Json.Read<ScriptStep[]>(row.Text)));
+    }
+
+    static string Checksum(ScriptRequest row) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Json.WriteString(new object[] {
+        row.Script, row.Text, row.Declaration, row.Parameters, row.Link, row.Reason, row.RequesterId, row.Subject
+    }))));
 
     static MessageReplyException NotWaiting() =>
         new(HttpStatusCode.Conflict, "script_request_not_waiting", "The script request no longer waits for a decision.");
@@ -321,6 +385,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         Script = row.Script,
         Text = row.Text,
         Declaration = row.Declaration,
+        Checksum = Json.Read<ScriptDeclaration>(row.Declaration).Kind == null ? null : Checksum(row),
         Parameters = Json.Read<Dictionary<string, string>>(row.Parameters),
         Link = row.Link,
         Reason = row.Reason,

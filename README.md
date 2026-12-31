@@ -261,13 +261,13 @@ A listed user must still be enabled to send. A stored value which can not be rea
 
 ### Script requests
 
-`Backend.ScriptRequests` is an optional module of the `Backend.Host` distribution. An agent asks to run a known script, a person decides. A known script is a file `scripts/<name>.sh` with its declaration `scripts/<name>.json` next to the binaries. After a Yes the script runs once.
+`Backend.ScriptRequests` is an optional module of the `Backend.Host` distribution. An agent asks to run a known script or to send a free change, a fixed list of API calls; a person decides. A known script is a file `scripts/<name>.sh` with its declaration `scripts/<name>.json` next to the binaries. After a Yes the script runs, or the calls are sent, once.
 
 | Route | Who | What |
 |---|---|---|
-| `POST api/script-requests` | `write` | `script`, `parameters`, `reason`, optional `subject` |
+| `POST api/script-requests` | `write` | `script`, `parameters`, `reason`, optional `subject`; for a free change `access`, `steps` instead of `script`, `parameters` |
 | `GET api/script-requests`, `GET api/script-requests/{id}` | `read` | list (`state`, `sort`, `count`, `continue`) and read |
-| `POST api/script-requests/{id}/approval` | a browser login of a user on the release list; never an API key | Yes; the script runs once, one script at a time (409 `script_runner_busy`) |
+| `POST api/script-requests/{id}/approval` | a browser login of a user on the release list; never an API key | Yes; one run at a time (409 `script_runner_busy`). A free change needs the body `{"checksum": …}` with the `checksum` of the read (409 `script_request_checksum`) |
 | `POST api/script-requests/{id}/refusal` | a browser login of a user on the release list; never an API key | No, with an optional `reason` |
 
 A request waits 24 hours, at most ten wait at a time, and the requester gets a message when it is refused or expires.
@@ -279,6 +279,23 @@ A script runs with `bash` as that user, without capabilities and without a way t
 The shipped script `promote` fast-forwards `master` or `main` of a repository to a commit of `dev`: parameters `repository` (owner/name), `commit` (all 40 characters) and `target`. A request links the GitHub comparison from target to commit. It is offered only with a GitHub app configured (`Scripts:GitHubAppId`, `Scripts:GitHubPrivateKey` with the key as PEM); the app needs the repository permission *Contents: read and write* and an installation on the repository. For each run DiVoid creates a token for that one repository, clones it without file contents, trees and tags as the script user, runs the script in that clone with the token in `GITHUB_TOKEN`, and revokes the token.
 
 Which repositories a request may name is the setting `script-requests.repositories`, a list of `owner/name` which an administrator changes while DiVoid runs (`PUT /api/settings/script-requests.repositories`). Unset or empty allows none. It is read when a request is created; stored requests keep theirs.
+
+#### Free changes
+
+A free change has 1 to 10 steps, at most 4000 characters together, and a reason of at most 1000. A step is a call (`method` POST, PUT, PATCH or DELETE, `path`, optional `body`, optional `conditions`) or changing one field (`path`, `field` as a list of names, `old`, `new`), for which DiVoid reads the record, sends it back with that field replaced and reads it again. `body`, `old`, `new` and the `value` of a condition are JSON written as a string. A condition is `path`, `field`, `expect` (`value`, `empty`, `missing` or `count`) and `value`; it is checked before anything is sent and again before its step.
+
+The accesses are deployment configuration, `Scripts:Access:<name>`: `Kind` (`http`), `Description`, `Address` (an https origin), `TokenAddress`, `ClientId`, `ClientSecret`, optional `User` and `Password`, and `Paths`, the allowed calls. A line has a `Method` and a `Path`, in which `*` is one segment; reads need `GET` lines. Optional limits of a line:
+
+| Key | Meaning |
+|---|---|
+| `ChangeField` | only changing one field |
+| `KeepsWorking`, `Note` | shown with the step |
+| `ValueField` with `Values` | the body field may only have these values |
+| `Require` | list of body fields which must be present and not empty |
+| `NegativeField` with `NegativeRequiresTrue` | a negative number needs the other field `true` |
+| `PatchPaths` | the body is a JSON Patch list which only replaces these paths, each once with its `value`; every replaced path needs a condition on its old value |
+
+An access with an unknown key, a single value where a list belongs or half a limit is left out, and the log says why (`event=script-access.refused`).
 
 ### Optional Google Cloud Monitoring alerts
 

@@ -3,17 +3,18 @@ using Backend.Models.ScriptRequests;
 using Backend.Services.ScriptRequests;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
 
 namespace Backend.Controllers.V1;
 
-/// <summary>Takes and decides requests to run known scripts.</summary>
+/// <summary>Takes and decides requests to run known scripts or to send free changes.</summary>
 [Route("api/script-requests")]
 [ApiController]
 public class ScriptRequestController(ILogger<ScriptRequestController> logger, IScriptRequestService requests) : ControllerBase {
 
-    /// <summary>Asks to run a known script.</summary>
-    /// <param name="request">Script, parameters, reason and optional subject.</param>
+    /// <summary>Asks to run a known script or to send a free change.</summary>
+    /// <param name="request">Script and parameters or access and steps, with reason and optional subject.</param>
     /// <returns>The waiting request with the path of its page.</returns>
     [HttpPost]
     [Authorize(Policy = "write")]
@@ -50,8 +51,9 @@ public class ScriptRequestController(ILogger<ScriptRequestController> logger, IS
     [ProducesResponseType(404)]
     public Task<ScriptRequestDetails> Get(long id) => requests.GetAsync(id);
 
-    /// <summary>Says Yes to a waiting request and starts its script; only a browser login on the release list may.</summary>
+    /// <summary>Says Yes to a waiting request and starts it; only a browser login on the release list may.</summary>
     /// <param name="id">The identifier.</param>
+    /// <param name="approval">The checksum of a free change, no body for a known script.</param>
     /// <returns>The running request.</returns>
     [HttpPost("{id:long}/approval")]
     [Authorize]
@@ -60,9 +62,9 @@ public class ScriptRequestController(ILogger<ScriptRequestController> logger, IS
     [ProducesResponseType(403)]
     [ProducesResponseType(404)]
     [ProducesResponseType(409)]
-    public Task<ScriptRequestDetails> Approve(long id) {
+    public Task<ScriptRequestDetails> Approve(long id, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ScriptApproval approval = null) {
         logger.LogInformation("event=script-request.approve id={Id}", id);
-        return requests.ApproveAsync(User, id);
+        return requests.ApproveAsync(User, id, approval?.Checksum);
     }
 
     /// <summary>Says No to a waiting request; only a browser login on the release list may.</summary>

@@ -11,6 +11,12 @@ public sealed class ScriptRequestParameters {
     /// <summary>The parameter values by name.</summary>
     public Dictionary<string, string> Parameters { get; set; }
 
+    /// <summary>The name of the access a free change uses.</summary>
+    public string Access { get; set; }
+
+    /// <summary>The steps of a free change.</summary>
+    public ScriptStepParameters[] Steps { get; set; }
+
     /// <summary>Why the run is asked for.</summary>
     public string Reason { get; set; }
 
