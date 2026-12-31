@@ -71,6 +71,8 @@ public sealed class ScriptAccessList {
         if (new[] { access.Description, access.Host, access.Database, access.User, access.Password }.Any(string.IsNullOrEmpty) ||
             access.Port <= 0)
             return "target_incomplete";
+        if (Uri.CheckHostName(access.Host) == UriHostNameType.Unknown)
+            return "host_is_no_host_name";
         if (IsOwnDatabase(access, configuration))
             return "own_database";
         return access.Rights switch {
@@ -82,7 +84,7 @@ public sealed class ScriptAccessList {
 
     static bool IsOwnDatabase(ScriptAccess access, IConfiguration configuration) =>
         configuration["Database:Type"] != "Sqlite" &&
-        string.Equals(access.Host, configuration["Database:Host"], StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(access.Host.TrimEnd('.'), configuration["Database:Host"]?.TrimEnd('.'), StringComparison.OrdinalIgnoreCase) &&
         access.Port == configuration.GetValue("Database:Port", 5432) &&
         string.Equals(access.Database, configuration["Database:Instance"], StringComparison.OrdinalIgnoreCase);
 

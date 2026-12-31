@@ -7,6 +7,8 @@ public sealed class QueryDatabase : IDisposable {
     const string Schema = """
         CREATE TABLE item (id int PRIMARY KEY, name text, secret text);
         INSERT INTO item VALUES (1, 'first', 'hidden-one'), (2, 'second', 'hidden-two');
+        CREATE VIEW item_view AS SELECT * FROM item;
+        CREATE MATERIALIZED VIEW item_copy AS SELECT * FROM item;
         CREATE SEQUENCE item_ids;
         CREATE FUNCTION bump() RETURNS int LANGUAGE sql AS 'UPDATE item SET name = ''changed'' RETURNING id';
         CREATE FUNCTION unlock() RETURNS int LANGUAGE plpgsql AS
@@ -82,13 +84,22 @@ public sealed class QueryDatabase : IDisposable {
         return (T)command.ExecuteScalar()!;
     }
 
-    /// <summary>The names and secrets of the items as they are stored.</summary>
+    /// <summary>The ids and names of the items as they are stored.</summary>
     /// <returns>One text of all of them.</returns>
     public string Items() => Scalar<string>("SELECT string_agg(id || ':' || name, ',' ORDER BY id) FROM item");
 
     /// <summary>How many sessions of the login run a statement now.</summary>
     /// <returns>The number.</returns>
     public long Running() => Scalar<long>($"SELECT count(*) FROM pg_stat_activity WHERE usename = '{name}' AND state = 'active'");
+
+    /// <summary>How many sessions the login has now.</summary>
+    /// <returns>The number.</returns>
+    public long Sessions() => Scalar<long>($"SELECT count(*) FROM pg_stat_activity WHERE usename = '{name}'");
+
+    /// <summary>How many sessions of the login wait inside a transaction.</summary>
+    /// <returns>The number.</returns>
+    public long InTransaction() =>
+        Scalar<long>($"SELECT count(*) FROM pg_stat_activity WHERE usename = '{name}' AND state = 'idle in transaction'");
 
     /// <inheritdoc />
     public void Dispose() {

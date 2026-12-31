@@ -41,6 +41,7 @@ public sealed class ScriptQueryRequestTests {
     [TestCase("PostgreSQL", "db.internal", "5432", "divoid"), Parallelizable, Category("Unit")]
     [TestCase("PostgreSQL", "DB.Internal", "5432", "DiVoid")]
     [TestCase("", "db.internal", "5432", "divoid")]
+    [TestCase("PostgreSQL", "db.internal.", "5432", "divoid")]
     public void Find_OwnDatabaseIsRefusedAsAccess_AndSaysWhy(string type, string host, string port, string database) {
         (ScriptAccess? found, LogCapture logs) = Offered(Own(type, host, port, database));
 
@@ -56,6 +57,32 @@ public sealed class ScriptQueryRequestTests {
         (ScriptAccess? found, _) = Offered(Own(type, host, port, database));
 
         Assert.That(found, Is.Not.Null);
+    }
+
+    [TestCase(null, "db.internal"), Parallelizable, Category("Unit")]
+    [TestCase("5432", "db.internal.")]
+    public void Find_OwnDatabaseWrittenDifferentlyInDiVoidsConfiguration_IsRefused(string? port, string host) {
+        Dictionary<string, string?> settings = Own("PostgreSQL", "db.internal", "5432", "divoid");
+        settings["Database:Host"] = host;
+        if (port == null)
+            settings.Remove("Database:Port");
+
+        (ScriptAccess? found, LogCapture logs) = Offered(settings);
+
+        Assert.That(found, Is.Null);
+        Assert.That(Refused(logs, "own_database"), Is.True);
+    }
+
+    [TestCase("db.internal:5432"), Parallelizable, Category("Unit")]
+    [TestCase(",db.internal")]
+    [TestCase("other.internal,db.internal")]
+    [TestCase(" db.internal")]
+    [TestCase("tcp://db.internal:5432")]
+    public void Find_HostWhichIsNoHostName_IsNotOffered(string host) {
+        (ScriptAccess? found, LogCapture logs) = Offered(Own("PostgreSQL", host, "5432", "mamgo"));
+
+        Assert.That(found, Is.Null);
+        Assert.That(Refused(logs, "host_is_no_host_name"), Is.True);
     }
 
     [TestCase(null, "rights_missing"), Parallelizable, Category("Unit")]
@@ -246,6 +273,7 @@ public sealed class ScriptQueryRequestTests {
         Assert.That(row.Output, Is.EqualTo("DiVoid got no result from the database"));
         Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
             $"Script request {request.Id} (db) was released.\nState: failed\nError: no result from the database\nPage: /script-requests/{request.Id}"));
+        Assert.That(fixture.Logs.Messages.Where(message => message.Contains("event=script-request.query.connection.broken")), Is.Not.Empty);
     }
 
     [Test, Parallelizable, Category("Unit")]

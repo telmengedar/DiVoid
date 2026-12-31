@@ -54,7 +54,7 @@ public sealed class ScriptRequest {
     /// <summary>The exit code of the script, null when it did not end by itself.</summary>
     public int? ExitCode { get; set; }
 
-    /// <summary>The end of the output of the run.</summary>
+    /// <summary>The kept output of the run: the first rows of a query, otherwise its end.</summary>
     public string Output { get; set; }
 
     /// <summary>When the run ended, UTC.</summary>

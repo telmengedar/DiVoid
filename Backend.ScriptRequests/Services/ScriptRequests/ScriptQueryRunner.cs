@@ -1,4 +1,5 @@
 using System.Data;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using Backend.Extensions;
@@ -14,6 +15,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
     const uint Boolean = 16;
     const string Cursor = "divoid_query";
     const string NotPermitted = "42501";
+    static readonly Regex Relation = new("^permission denied for (table|view|materialized view) ");
     const string ColumnHint = "Rights to read are given per column: name only columns the login may read. " +
                               "SELECT * and a whole row fail when one column is not granted.";
     static readonly uint[] Numbers = [20, 21, 23, 26, 700, 701, 1700];
@@ -23,44 +25,74 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
     public async Task<ScriptOutcome> RunAsync(long id, ScriptQueryRun run, CancellationToken ct) {
         using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(limits.Run);
+        await using QueryRelay relay = new(id, run.Access.Host, run.Access.Port, logger);
+        using CancellationTokenRegistration end = budget.Token.Register(() => relay.CutAfter(limits.Close));
+        await using NpgsqlDataSource source = Source(run.Access, relay.Port);
+        NpgsqlConnection connection = source.CreateConnection();
+        ScriptOutcome outcome;
         try {
-            await using NpgsqlConnection connection = new(ConnectionString(run.Access));
-            await connection.OpenAsync(budget.Token);
-            await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(budget.Token);
-            await using (NpgsqlCommand setup = new(
-                             $"SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = {(long)limits.Run.TotalMilliseconds}; " +
-                             $"SET LOCAL lock_timeout = {(long)limits.LockWait.TotalMilliseconds}", connection, transaction))
-                await setup.ExecuteNonQueryAsync(budget.Token);
-
-            return await ReadAsync(connection, transaction, run.Query, budget.Token);
+            outcome = await ExchangeAsync(connection, run.Query, budget.Token);
         } catch (Exception) when (budget.IsCancellationRequested) {
-            return Failed("57014", ct.IsCancellationRequested ? "DiVoid stopped and ended the query" : "the time limit ended the query");
+            outcome = Failed("57014", ct.IsCancellationRequested ? "DiVoid stopped and ended the query" : "the time limit ended the query");
         } catch (PostgresException exception) {
             logger.LogInformation("event=script-request.query.refused id={Id} code={Code}", id, exception.SqlState);
-            return Failed(exception.SqlState, exception.MessageText);
+            outcome = Failed(exception.SqlState, exception.MessageText);
         } catch (Exception exception) {
             logger.LogError(exception, "event=script-request.query.failed id={Id}", id);
-            return new(null, "DiVoid got no result from the database", Told: "Error: no result from the database");
+            outcome = new(null, "DiVoid got no result from the database", Told: "Error: no result from the database");
         }
+
+        await budget.CancelAsync();
+        await CloseAsync(id, connection);
+        return outcome;
     }
 
-    static string ConnectionString(ScriptAccess access) => new NpgsqlConnectionStringBuilder {
-        Host = access.Host,
-        Port = access.Port,
+    static string ConnectionString(ScriptAccess access, int relay) => new NpgsqlConnectionStringBuilder {
+        Host = IPAddress.Loopback.ToString(),
+        Port = relay,
         Database = access.Database,
         Username = access.User,
         Password = access.Password,
         SslMode = SslMode.Require,
         Pooling = false,
         CommandTimeout = 0,
+        CancellationTimeout = 0,
         Timezone = "UTC"
     }.ConnectionString;
+
+    static NpgsqlDataSource Source(ScriptAccess access, int relay) {
+        NpgsqlDataSourceBuilder builder = new(ConnectionString(access, relay));
+        builder.ConfigureTypeLoading(loading => loading.EnableTypeLoading(false));
+        return builder.Build();
+    }
+
+    async Task<ScriptOutcome> ExchangeAsync(NpgsqlConnection connection, string query, CancellationToken ct) {
+        await connection.OpenAsync(ct);
+        NpgsqlTransaction transaction = await connection.BeginTransactionAsync(ct);
+        long run = (long)limits.Run.TotalMilliseconds;
+        await using (NpgsqlCommand setup = new(
+                         $"SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = {run}; " +
+                         $"SET LOCAL lock_timeout = {(long)limits.LockWait.TotalMilliseconds}; " +
+                         $"SELECT set_config(name, '{run}', true) FROM pg_settings WHERE name = 'transaction_timeout'",
+                         connection, transaction))
+            await setup.ExecuteNonQueryAsync(ct);
+
+        return await ReadAsync(connection, transaction, query, ct);
+    }
+
+    async Task CloseAsync(long id, NpgsqlConnection connection) {
+        try {
+            await connection.DisposeAsync();
+        } catch (Exception exception) {
+            logger.LogWarning("event=script-request.query.close.failed id={Id} exception={Exception}", id, exception.GetType().Name);
+        }
+    }
 
     static ScriptOutcome Failed(string code, string message) {
         string error = $"error {code}: {message}";
         if (error.Length > MaximumErrorLength)
             error = error[..(error.SplitsSurrogatePair(MaximumErrorLength) ? MaximumErrorLength - 1 : MaximumErrorLength)];
-        if (code == NotPermitted)
+        if (code == NotPermitted && Relation.IsMatch(message))
             error += $"\n{ColumnHint}";
         return new(null, error, Told: $"Error: {code}");
     }
@@ -78,7 +110,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         int rows = 0;
         bool cut = false;
         for (bool first = true; !cut; first = false) {
-            await using NpgsqlDataReader reader = await fetch.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct);
+            NpgsqlDataReader reader = await fetch.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct);
             if (first) {
                 string header = Json.WriteString(Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray());
                 left -= Encoding.UTF8.GetByteCount(header);
@@ -96,6 +128,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
                 result.Append('\n').Append(line);
                 left -= Encoding.UTF8.GetByteCount(line) + 1;
                 rows++;
+                await reader.DisposeAsync();
             }
         }
 

@@ -56,9 +56,9 @@ public sealed class ScriptQueryRunTests {
 
         ScriptRequest row = await ReadAsync(fixture,
             "SELECT ssl, current_setting('transaction_read_only'), current_setting('statement_timeout'), " +
-            "current_setting('lock_timeout') FROM pg_stat_ssl WHERE pid = pg_backend_pid()");
+            "current_setting('lock_timeout'), current_setting('transaction_timeout') FROM pg_stat_ssl WHERE pid = pg_backend_pid()");
 
-        Assert.That(row.Output.Split('\n').Last(), Is.EqualTo("[true,\"on\",\"1min\",\"10s\"]"), row.Output);
+        Assert.That(row.Output.Split('\n').Last(), Is.EqualTo("[true,\"on\",\"1min\",\"10s\",\"1min\"]"), row.Output);
     }
 
     [TestCase("SELECT bump()", "25006"), Parallelizable, Category("Unit")]
@@ -139,6 +139,19 @@ public sealed class ScriptQueryRunTests {
             "read. SELECT * and a whole row fail when one column is not granted."));
     }
 
+    [TestCase("SELECT id FROM item_view", "view item_view", true), Parallelizable, Category("Unit")]
+    [TestCase("SELECT id FROM item_copy", "materialized view item_copy", true)]
+    [TestCase("SELECT pg_read_file('x')", "function pg_read_file", false)]
+    public async Task ApproveAsync_RightMissing_NamesTheColumnsOnlyForATableOrView(string query, string what, bool columns) {
+        using QueryDatabase database = new();
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ReadAsync(fixture, query);
+
+        Assert.That(row.Output, Does.StartWith($"error 42501: permission denied for {what}"));
+        Assert.That(row.Output.Contains("Rights to read are given per column"), Is.EqualTo(columns), row.Output);
+    }
+
     [TestCase(200, 200, false), Parallelizable, Category("Unit")]
     [TestCase(201, 200, true)]
     [TestCase(100000, 200, true)]
@@ -170,6 +183,7 @@ public sealed class ScriptQueryRunTests {
     }
 
     [TestCase(25, "[\"a\",\"b\"]\n[\"xxxx\",\"yyyy\"]"), Parallelizable, Category("Unit")]
+    [TestCase(9, "[\"a\",\"b\"]\ncut after 0 rows")]
     [TestCase(24, "[\"a\",\"b\"]\ncut after 0 rows")]
     [TestCase(8, "cut after 0 rows")]
     public async Task ApproveAsync_ResultStopsAtRowAndSizeLimit_CountsTheLineAsAWhole(int bytes, string expected) {
@@ -196,6 +210,65 @@ public sealed class ScriptQueryRunTests {
         Assert.That(row.Output, Does.StartWith("error 57014: "));
         await UntilAsync(() => database.Running() == 0);
         Assert.That(await ToldAsync(fixture), Does.Contain("\nState: failed\nError: 57014\n"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_TimeLimitCoversAllRowsTogether_AndFails() {
+        using QueryDatabase database = new();
+        using ScriptRequestFixture fixture = await HostAsync(database, new QueryLimits { Run = TimeSpan.FromSeconds(3) });
+
+        ScriptRequest row = await ReadAsync(fixture, "SELECT n, pg_sleep(0.5) FROM generate_series(1, 40) n");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("error 57014: the time limit ended the query"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_ConnectionStallsAfterTheLastWantedByte_KeepsTheResultAndEndsTheRun() {
+        using QueryDatabase database = new();
+        Dictionary<string, string?> settings = database.Settings();
+        using QueryProxy proxy = new(settings, answered: 5_000_000);
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings,
+            queryLimits: new QueryLimits { Close = TimeSpan.FromSeconds(1) });
+
+        ScriptRequest row = await ReadAsync(fixture, "SELECT repeat('x', 200000000) AS big");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(row.Output, Is.EqualTo("[\"big\"]\ncut after 0 rows"));
+        await UntilAsync(() => database.Sessions() == 0);
+        Assert.That((await ReadAsync(fixture, "SELECT 2 AS two")).Output, Is.EqualTo("[\"two\"]\n[2]"));
+    }
+
+    [TestCase(false), Parallelizable, Category("Unit")]
+    [TestCase(true)]
+    public async Task ApproveAsync_ConnectionStallsBeforeTheAnswer_FailsAtTheTimeLimitAndLeavesNoSession(bool serverHearsNothing) {
+        using QueryDatabase database = new();
+        Dictionary<string, string?> settings = database.Settings();
+        using QueryProxy proxy = new(settings, answered: 10_000, keeps: serverHearsNothing);
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings,
+            queryLimits: new QueryLimits { Run = TimeSpan.FromSeconds(3), Close = TimeSpan.FromSeconds(1) });
+
+        ScriptRequestDetails request = await ScriptQueryRequests.WaitingAsync(fixture, "SELECT repeat('x', 20000) AS wide");
+        await ScriptQueryRequests.YesAsync(fixture, request.Id, request.Checksum);
+        await UntilAsync(() => database.InTransaction() == 1);
+        ScriptRequest row = await ScriptQueryRequests.EndedAsync(fixture, request.Id);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("error 57014: the time limit ended the query"));
+        await UntilAsync(() => database.Sessions() == 0);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_ServerWithoutTls_IsNotAskedAnything() {
+        using QueryDatabase database = new();
+        Dictionary<string, string?> settings = database.Settings();
+        using QueryProxy proxy = new(settings, tls: false);
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings);
+
+        ScriptRequest row = await ReadAsync(fixture, "SELECT 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("DiVoid got no result from the database"));
     }
 
     [Test, Parallelizable, Category("Unit")]
@@ -265,5 +338,16 @@ public sealed class ScriptQueryRunTests {
 
         Assert.That(row.Output, Does.StartWith("error 22P02: ").And.EndsWith("yyy"));
         Assert.That(row.Output, Has.Length.EqualTo(500));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_LongError_IsNotCutInsideACharacterOfTwoUnits() {
+        using QueryDatabase database = new();
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ReadAsync(fixture, "SELECT CAST(repeat(chr(128512), 1000) AS int)");
+
+        Assert.That(row.Output, Has.Length.EqualTo(499));
+        Assert.That(row.Output, Does.EndWith(char.ConvertFromUtf32(128512)));
     }
 }
