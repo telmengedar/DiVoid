@@ -55,7 +55,9 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         Database = access.Database,
         Username = access.User,
         Password = access.Password,
-        SslMode = SslMode.Require,
+        SslMode = SslMode.Disable,
+        GssEncryptionMode = GssEncryptionMode.Disable,
+        ChannelBinding = ChannelBinding.Disable,
         Pooling = false,
         CommandTimeout = 0,
         Timezone = "UTC"

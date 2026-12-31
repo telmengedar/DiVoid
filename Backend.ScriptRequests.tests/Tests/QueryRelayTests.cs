@@ -43,6 +43,8 @@ public sealed class QueryRelayTests {
         await driver.ConnectAsync(IPAddress.Loopback, relay.Port);
         using TcpClient database = await server.AcceptTcpClientAsync();
 
+        await database.GetStream().ReadExactlyAsync(new byte[8]);
+
         relay.CutAfter(TimeSpan.FromMilliseconds(100));
         relay.CutAfter(TimeSpan.FromMinutes(1));
         int read = await database.GetStream().ReadAsync(new byte[1]).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
