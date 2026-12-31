@@ -4,6 +4,14 @@ import type { ScriptRequestDetails } from '@/types/divoid';
 import { PlainText } from './PlainText';
 import { UserName } from './UserName';
 
+/** Words a time limit, in minutes when it is a whole number of them.
+ * @param seconds The limit.
+ */
+export function durationOf(seconds: number): string {
+  if (seconds % 60 !== 0) return `${seconds} seconds`;
+  return seconds === 60 ? '1 minute' : `${seconds / 60} minutes`;
+}
+
 /** One named value of a request inside a description list.
  * @param term Name of the value.
  * @param children The value.

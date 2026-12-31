@@ -23,9 +23,13 @@ public sealed class ScriptQueryRunTests {
     static async Task<string> ToldAsync(ScriptRequestFixture fixture) => (await fixture.MessagesAsync()).Single().Body;
 
     static async Task UntilAsync(Func<bool> reached) {
-        for (int attempt = 0; attempt < 250 && !reached(); attempt++)
+        for (int attempt = 0; attempt < 250; attempt++) {
+            if (reached())
+                return;
             await Task.Delay(20);
-        Assert.That(reached(), Is.True);
+        }
+
+        Assert.Fail("The awaited state was not reached.");
     }
 
     [TestCase(false), Parallelizable, Category("Unit")]
@@ -60,6 +64,20 @@ public sealed class ScriptQueryRunTests {
             "current_setting('lock_timeout'), current_setting('transaction_timeout') FROM pg_stat_ssl WHERE pid = pg_backend_pid()");
 
         Assert.That(row.Output.Split('\n').Last(), Is.EqualTo("[true,\"on\",\"1min\",\"10s\",\"1min\"]"), row.Output);
+    }
+
+    [TestCase("standard_conforming_strings = off", "SELECT 'a\\', ' AS b'",
+        "[\"?column?\",\"?column?\"]\n[\"a\\\\\",\" AS b\"]"), Parallelizable, Category("Unit")]
+    [TestCase("backslash_quote = off", "SELECT E'a\\'b' AS v", "[\"v\"]\n[\"a'b\"]")]
+    public async Task ApproveAsync_ReadingQuery_ReadsTextValuesTheSameWhateverTheLoginSets(string setting, string query, string expected) {
+        using QueryDatabase database = new();
+        Dictionary<string, string?> settings = database.Settings();
+        database.Execute($"ALTER ROLE {settings["Scripts:Access:db:User"]} SET {setting}");
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings);
+
+        ScriptRequest row = await ReadAsync(fixture, query);
+
+        Assert.That(row.Output, Is.EqualTo(expected));
     }
 
     [TestCase("SELECT bump()", "25006"), Parallelizable, Category("Unit")]
@@ -203,13 +221,13 @@ public sealed class ScriptQueryRunTests {
         using ScriptRequestFixture fixture = await HostAsync(database, new QueryLimits { Run = TimeSpan.FromSeconds(2) });
         ScriptRequestDetails request = await ScriptQueryRequests.WaitingAsync(fixture, query);
         await ScriptQueryRequests.YesAsync(fixture, request.Id, request.Checksum);
-        await UntilAsync(() => database.Running() == 1);
+        await UntilAsync(() => database.Sleeping() == 1);
 
         ScriptRequest row = await ScriptQueryRequests.EndedAsync(fixture, request.Id);
 
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
         Assert.That(row.Output, Does.StartWith("error 57014: "));
-        await UntilAsync(() => database.Running() == 0);
+        await UntilAsync(() => database.Sessions() == 0);
         Assert.That(await ToldAsync(fixture), Does.Contain("\nState: failed\nError: 57014\n"));
     }
 
@@ -320,14 +338,14 @@ public sealed class ScriptQueryRunTests {
         using ScriptRequestFixture fixture = await HostAsync(database);
         ScriptRequestDetails request = await ScriptQueryRequests.WaitingAsync(fixture, "SELECT pg_sleep(60)");
         await ScriptQueryRequests.YesAsync(fixture, request.Id, request.Checksum);
-        await UntilAsync(() => database.Running() == 1);
+        await UntilAsync(() => database.Sleeping() == 1);
 
         await fixture.StopAsync();
 
         ScriptRequest row = await fixture.RowAsync(request.Id);
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed));
         Assert.That(row.Output, Is.EqualTo("error 57014: DiVoid stopped and ended the query"));
-        await UntilAsync(() => database.Running() == 0);
+        await UntilAsync(() => database.Sessions() == 0);
     }
 
     [Test, Parallelizable, Category("Unit")]

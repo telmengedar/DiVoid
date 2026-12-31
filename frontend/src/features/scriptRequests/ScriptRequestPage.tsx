@@ -5,6 +5,7 @@ import { DivoidApiError, type ScriptRequestDetails } from '@/types/divoid';
 import { KnownScriptRequest } from './KnownScriptRequest';
 import { Failure, Loading, reasonOf } from './Notice';
 import { PlainText } from './PlainText';
+import { QueryRequest } from './QueryRequest';
 import { readRequestContent, type RequestContent } from './requestContent';
 import { AgentWords, AskedBy, DecisionRecord, Field, TextBlock } from './RequestFields';
 import { decisionFailure, ScriptRequestDecision } from './ScriptRequestDecision';
@@ -31,7 +32,7 @@ function outcomeOf(request: ScriptRequestDetails, isScript: boolean): string {
   }
 }
 
-type ChangeContent = Exclude<RequestContent, { kind: 'script' }>;
+type ChangeContent = Exclude<RequestContent, { kind: 'script' | 'query' }>;
 
 function releaseOf(content: ChangeContent, checksum?: string | null) {
   return content.kind === 'calls'
@@ -71,6 +72,10 @@ function RequestView({ id }: { id: number }) {
         decide={decide}
       />
     );
+  }
+
+  if (content.kind === 'query') {
+    return <QueryRequest request={request} content={content} alerts={alerts} decide={decide} />;
   }
 
   return (
