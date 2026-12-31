@@ -7,5 +7,6 @@ namespace Backend.Models.ScriptRequests;
 /// <param name="Repository">The repository as owner/name the run needs a token for, null without one.</param>
 /// <param name="Checkout">The clone the script runs in, null without one.</param>
 /// <param name="Calls">The calls of a free change which runs instead of a script.</param>
+/// <param name="Query">The query which runs instead of a script.</param>
 public sealed record ScriptRun(string Text, string[] Arguments, TimeSpan TimeLimit, string Repository = null, ScriptCheckout Checkout = null,
-    ScriptCallRun Calls = null);
+    ScriptCallRun Calls = null, ScriptQueryRun Query = null);

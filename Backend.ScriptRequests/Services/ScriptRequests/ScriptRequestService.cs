@@ -26,13 +26,15 @@ namespace Backend.Services.ScriptRequests;
 /// <inheritdoc />
 public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog catalog, ScriptRequestOptions options, IMessageService messages,
     UnitOfWorkRunner units, TimeProvider clock, ISettingStore settings, ScriptRepositoriesSetting repositoriesSetting,
-    ILogger<ScriptRequestService> logger, IScriptRunHost runs, IGitHubApp gitHub, ScriptAccessList accesses) : IScriptRequestService {
+    ILogger<ScriptRequestService> logger, IScriptRunHost runs, IGitHubApp gitHub, ScriptAccessList accesses,
+    QueryLimits queryLimits) : IScriptRequestService {
     const int MaximumWaiting = 10;
     const int MaximumWaitingPerRequester = 5;
     const int MaximumMessageOutputLength = 4000;
     const int MaximumSubjectLength = 200;
     const int MaximumFreeReasonLength = 1000;
     const string CallsKind = "http";
+    const string QueryKind = "postgres";
     const string FreeParameter = "free change";
     static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
     static readonly TimeSpan MaximumRunTime = TimeSpan.FromMinutes(10);
@@ -47,9 +49,9 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         if (request.Subject?.Length > MaximumSubjectLength)
             throw new ArgumentException($"Subject must not exceed {MaximumSubjectLength} characters");
 
-        bool free = request.Access != null || request.Steps != null;
+        bool free = request.Access != null || request.Steps != null || request.Query != null;
         if (free && (request.Script != null || request.Parameters != null))
-            throw new ArgumentException("A request names a known script or an access with steps, not both");
+            throw new ArgumentException("A request names a known script or an access with steps or a query, not both");
 
         DateTime now = Now;
         ScriptRequest row = free ? Free(request) : await KnownAsync(request);
@@ -132,7 +134,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
             if (changed == 0)
                 throw NotWaiting();
 
-            await TellAsync(row, deciderId, work);
+            await TellAsync(row, deciderId, work, null);
             return await DetailsAsync(row);
         }, false);
     }
@@ -149,7 +151,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                     "The script has changed since the request. It has to be asked for again.")
                 : NotWaiting();
 
-        ScriptRun run = declaration.Kind == null ? KnownRun(row, declaration) : CallRun(row, declaration, checksum);
+        ScriptRun run = declaration.Kind == null ? KnownRun(row, declaration) : FreeRun(row, declaration, checksum);
 
         if (!runs.TryReserve())
             throw Waits(row)
@@ -189,7 +191,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     public Task FinishAsync(long id, ScriptOutcome outcome) {
         ScriptRequestState state = outcome.Interrupted ? ScriptRequestState.Unknown
             : outcome.Accepted || outcome.ExitCode == 0 ? ScriptRequestState.Succeeded : ScriptRequestState.Failed;
-        return EndRunAsync(id, state, outcome.ExitCode, outcome.Output, default);
+        return EndRunAsync(id, state, outcome.ExitCode, outcome.Output, outcome.Told, default);
     }
 
     /// <inheritdoc />
@@ -209,7 +211,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                                              .ExecuteAsync(work.Transaction);
                 if (changed > 0) {
                     ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync(work.Transaction);
-                    await TellAsync(row, row.RequesterId, work);
+                    await TellAsync(row, row.RequesterId, work, null);
                 }
 
                 return changed;
@@ -223,10 +225,10 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                 lost.Add(row);
 
         foreach (ScriptRequest row in lost)
-            await EndRunAsync(row.Id, ScriptRequestState.Unknown, null, row.Output, ct);
+            await EndRunAsync(row.Id, ScriptRequestState.Unknown, null, row.Output, null, ct);
     }
 
-    Task EndRunAsync(long id, ScriptRequestState state, int? exitCode, string output, CancellationToken ct) =>
+    Task EndRunAsync(long id, ScriptRequestState state, int? exitCode, string output, string told, CancellationToken ct) =>
         units.RunAsync(async work => {
             DateTime now = Now;
             long changed = await database.Update<ScriptRequest>()
@@ -235,7 +237,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                                          .ExecuteAsync(work.Transaction);
             if (changed > 0) {
                 ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync(work.Transaction);
-                await TellAsync(row, row.DecidedBy!.Value, work);
+                await TellAsync(row, row.DecidedBy!.Value, work, told);
             }
 
             return changed;
@@ -264,16 +266,25 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         ScriptText.Require(request.Subject, "The subject");
         ScriptAccess access = accesses.Find(request.Access)
                               ?? throw new ArgumentException($"Unknown access '{request.Access}'");
-        ScriptStep[] steps = ScriptStepCheck.Freeze(request.Steps, access);
+        bool query = access.Kind == QueryKind;
+        if (query ? request.Steps != null : request.Query != null)
+            throw new ArgumentException($"The access '{request.Access}' takes {(query ? "a query, no steps" : "steps, no query")}");
+
+        ScriptDeclaration declaration = new() {
+            Kind = access.Kind,
+            Target = ScriptAccessList.Target(request.Access, access),
+            Parameters = [new() { Name = FreeParameter }]
+        };
+        if (query) {
+            declaration.TimeLimitSeconds = (int)queryLimits.Run.TotalSeconds;
+            declaration.MaximumRows = queryLimits.Rows;
+            declaration.MaximumBytes = queryLimits.Bytes;
+        }
 
         return new() {
             Script = request.Access,
-            Text = Json.WriteString(steps),
-            Declaration = Json.WriteString(new ScriptDeclaration {
-                Kind = CallsKind,
-                Target = ScriptAccessList.Target(request.Access, access),
-                Parameters = [new() { Name = FreeParameter }]
-            }),
+            Text = query ? ScriptQueryCheck.Freeze(request.Query) : Json.WriteString(ScriptStepCheck.Freeze(request.Steps, access)),
+            Declaration = Json.WriteString(declaration),
             Parameters = Json.WriteString(new Dictionary<string, string>())
         };
     }
@@ -284,8 +295,8 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         return new(row.Text, declaration.Parameters.Select(parameter => parameters[parameter.Name]).ToArray(), RunTime(declaration), repository);
     }
 
-    ScriptRun CallRun(ScriptRequest row, ScriptDeclaration declaration, string checksum) {
-        if (declaration.Kind != CallsKind)
+    ScriptRun FreeRun(ScriptRequest row, ScriptDeclaration declaration, string checksum) {
+        if (declaration.Kind is not (CallsKind or QueryKind))
             throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_unknown_kind",
                 "This version can not run a request of this kind.");
         if (checksum != Checksum(row))
@@ -293,11 +304,13 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                 "The Yes does not carry the checksum of this request.");
 
         ScriptAccess access = accesses.Find(row.Script);
-        if (access == null || Json.WriteString(ScriptAccessList.Target(row.Script, access)) != Json.WriteString(declaration.Target))
+        if (access == null || access.Kind != declaration.Kind || Json.WriteString(ScriptAccessList.Target(row.Script, access)) != Json.WriteString(declaration.Target))
             throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_target_changed",
                 "The access is no longer configured as the request shows it.");
 
-        return new(row.Text, [], RunTime(declaration), Calls: new(access, Json.Read<ScriptStep[]>(row.Text)));
+        return declaration.Kind == QueryKind
+            ? new(row.Text, [], RunTime(declaration), Query: new(access, row.Text))
+            : new(row.Text, [], RunTime(declaration), Calls: new(access, Json.Read<ScriptStep[]>(row.Text)));
     }
 
     static string Checksum(ScriptRequest row) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Json.WriteString(new object[] {
@@ -308,6 +321,8 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
 
     static MessageReplyException NotWaiting() =>
         new(HttpStatusCode.Conflict, "script_request_not_waiting", "The script request no longer waits for a decision.");
+
+    static string PagePath(long id) => $"/script-requests/{id}";
 
     static string End(string output) {
         int start = Math.Max(0, output.Length - MaximumMessageOutputLength);
@@ -334,7 +349,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         return userId;
     }
 
-    async Task TellAsync(ScriptRequest row, long authorId, UnitOfWork work) {
+    async Task TellAsync(ScriptRequest row, long authorId, UnitOfWork work, string told) {
         string state = row.State.ToString().ToLowerInvariant();
         bool released = row.State is not (ScriptRequestState.Refused or ScriptRequestState.Expired);
         string body = $"Script request {row.Id} ({row.Script}) {(released ? "was released" : "was not run")}.\nState: {state}";
@@ -344,7 +359,9 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
             body += $"\nExit code: {row.ExitCode}";
         if (row.State == ScriptRequestState.Unknown)
             body += "\nLook at the target before asking again.";
-        if (!string.IsNullOrEmpty(row.Output))
+        if (Json.Read<ScriptDeclaration>(row.Declaration).Kind == QueryKind)
+            body += $"{(told == null ? "" : "\n" + told)}\nPage: {PagePath(row.Id)}";
+        else if (!string.IsNullOrEmpty(row.Output))
             body += $"\nEnd of the output:\n{End(row.Output)}";
 
         try {
@@ -409,6 +426,6 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         ExitCode = row.ExitCode,
         Output = row.Output,
         FinishedAt = row.FinishedAt,
-        Path = $"/script-requests/{row.Id}"
+        Path = PagePath(row.Id)
     };
 }

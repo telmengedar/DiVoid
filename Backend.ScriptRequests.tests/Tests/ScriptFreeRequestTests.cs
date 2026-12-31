@@ -133,7 +133,7 @@ public sealed class ScriptFreeRequestTests {
         await NothingStartedAsync(fixture, api, request.Id);
     }
 
-    [TestCase("postgres"), Parallelizable, Category("Unit")]
+    [TestCase("mysql"), Parallelizable, Category("Unit")]
     [TestCase("")]
     public async Task ApproveAsync_UnknownKindNeverStarts_ButCanBeRefused(string kind) {
         using ApiStandIn api = new();
@@ -241,7 +241,7 @@ public sealed class ScriptFreeRequestTests {
         Assert.That(checksums, Is.Unique.And.Count.EqualTo(9));
     }
 
-    [TestCase("Kind", "postgres", "unknown_kind"), Parallelizable, Category("Unit")]
+    [TestCase("Kind", "mysql", "unknown_kind"), Parallelizable, Category("Unit")]
     [TestCase("Address", "http://localhost:1", "address_is_no_https_origin")]
     [TestCase("Address", "https://localhost:1/api", "address_is_no_https_origin")]
     [TestCase("Address", "https://user@localhost:1", "address_is_no_https_origin")]

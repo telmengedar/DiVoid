@@ -3,7 +3,7 @@ using Backend.Models.ScriptRequests;
 namespace Backend.Services.ScriptRequests;
 
 /// <inheritdoc cref="IScriptRunHost" />
-public sealed class ScriptRunHost(IScriptRunner runner, IScriptCallRunner calls, IGitHubApp gitHub, IServiceScopeFactory scopes,
+public sealed class ScriptRunHost(IScriptRunner runner, IScriptCallRunner calls, IScriptQueryRunner queries, IGitHubApp gitHub, IServiceScopeFactory scopes,
     ILogger<ScriptRunHost> logger) : IScriptRunHost, IHostedService, IDisposable {
     static readonly TimeSpan GitHubBudget = TimeSpan.FromSeconds(15);
     readonly CancellationTokenSource stopping = new();
@@ -37,6 +37,7 @@ public sealed class ScriptRunHost(IScriptRunner runner, IScriptCallRunner calls,
             ScriptOutcome outcome;
             try {
                 outcome = run.Calls != null ? await calls.RunAsync(id, run.Calls, progress => SaveAsync(id, progress), stopping.Token)
+                    : run.Query != null ? await queries.RunAsync(id, run.Query, stopping.Token)
                     : run.Repository == null ? await runner.RunAsync(run, stopping.Token) : await RunInRepositoryAsync(id, run);
             } catch (Exception exception) {
                 logger.LogError(exception, "event=script-request.run.failed id={Id}", id);

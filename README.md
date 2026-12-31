@@ -261,16 +261,16 @@ A listed user must still be enabled to send. A stored value which can not be rea
 
 ### Script requests
 
-`Backend.ScriptRequests` is an optional module of the `Backend.Host` distribution. An agent asks to run a known script or to send a free change, a fixed list of API calls; a person decides. A known script is a file `scripts/<name>.sh` with its declaration `scripts/<name>.json` next to the binaries. After a Yes the script runs, or the calls are sent, once.
+`Backend.ScriptRequests` is an optional module of the `Backend.Host` distribution. An agent asks to run a known script, to send a free change (a fixed list of API calls) or to read a database with one query; a person decides. A known script is a file `scripts/<name>.sh` with its declaration `scripts/<name>.json` next to the binaries. After a Yes the script runs, the calls are sent or the query is run, once.
 
 | Route | Who | What |
 |---|---|---|
-| `POST api/script-requests` | `write` | `script`, `parameters`, `reason`, optional `subject`; for a free change `access`, `steps` instead of `script`, `parameters` |
+| `POST api/script-requests` | `write` | `script`, `parameters`, `reason`, optional `subject`; instead of `script`, `parameters` for a free change `access`, `steps`, for a query `access`, `query` |
 | `GET api/script-requests`, `GET api/script-requests/{id}` | `read` | list (`state`, `sort`, `count`, `continue`) and read |
-| `POST api/script-requests/{id}/approval` | a browser login of a user on the release list; never an API key | Yes; one run at a time (409 `script_runner_busy`). A free change needs the body `{"checksum": …}` with the `checksum` of the read (409 `script_request_checksum`). A known script whose stored text or declaration is not the shipped one is not started (409 `script_request_script_changed`) |
+| `POST api/script-requests/{id}/approval` | a browser login of a user on the release list; never an API key | Yes; one run at a time (409 `script_runner_busy`). A free change and a query need the body `{"checksum": …}` with the `checksum` of the read (409 `script_request_checksum`). A known script whose stored text or declaration is not the shipped one is not started (409 `script_request_script_changed`) |
 | `POST api/script-requests/{id}/refusal` | a browser login of a user on the release list; never an API key | No, with an optional `reason` |
 
-The read of a request says with `shipped` whether its stored text and declaration are exactly those of the known script in the running DiVoid; it is `false` for a free change. A request for a script which was changed or removed since stays waiting until it is refused or expires, and has to be asked for again.
+The read of a request says with `shipped` whether its stored text and declaration are exactly those of the known script in the running DiVoid; it is `false` for a free change and a query. A request for a script which was changed or removed since stays waiting until it is refused or expires, and has to be asked for again.
 
 A request waits 24 hours, at most ten wait at a time, and the requester gets a message when it is refused or expires.
 
@@ -298,6 +298,14 @@ The accesses are deployment configuration, `Scripts:Access:<name>`: `Kind` (`htt
 | `PatchPaths` | the body is a JSON Patch list which only replaces these paths, each once with its `value`; every replaced path needs a condition on its old value |
 
 An access with an unknown key, a single value where a list belongs or half a limit is left out, and the log says why (`event=script-access.refused`).
+
+#### Queries
+
+A query reads a PostgreSQL database. It begins with `SELECT` or `WITH`, has at most 2000 characters and 60 lines, holds no `--` or `/*` (also not inside a text value) and only the characters a free change may hold; the reason has the limit of a free change. It is not tried or explained before the Yes.
+
+Its access is `Scripts:Access:<name>` with `Kind` `postgres`, `Description`, `Host`, `Port`, `Database`, `User`, `Password` and `Rights`, which is `read`. An access without `Rights`, one with `change` (changing data is not built), one missing a part, one whose `Host` is not a plain host name or address (no port, list or scheme) and one naming DiVoid's own database (compared by host, port and database of `Database:*`, so another name for the same server is not recognised) are left out, and the log says why (`event=script-access.refused`). The login's rights in the database decide what a query can see: everybody with `read` in DiVoid sees the result, and no operation deletes it.
+
+DiVoid connects with TLS (the server must offer it) and without pooling, declares the query as a cursor in a read-only transaction, so that the server refuses a second statement, fetches row by row and never commits. The whole run may take 60 seconds, a lock is waited for 10 seconds. After the 60 seconds, after the last wanted byte or when DiVoid stops, the connection has 5 seconds to end; then DiVoid cuts it (its connection runs over a port on the loopback address for that), so the run is over after 65 seconds at most. The server is given the 60 seconds too, per statement and, from PostgreSQL 17 on, for the transaction. The result is stored in the `output` of the request: the column names as a JSON list, then one line per row with its values as a JSON list (numbers and booleans as such, everything else as the text PostgreSQL writes), at most 200 rows and 32 KB, with a last line `cut after <n> rows` when more was there. A failed query stores `error <code>: <message of the server>`, at most 500 characters; where the server refuses a table or view for missing rights (`42501`), a line follows which says that rights are given per column, so that `SELECT *` fails. A query uses one connection. The message to the requester holds the state, the number of rows, whether the result was cut or the error code, and the path of the page; never a value or the server's message.
 
 ### Optional Google Cloud Monitoring alerts
 
