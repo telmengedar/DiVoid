@@ -216,7 +216,7 @@ public static class ScriptStepCheck {
         if (names.Length < minimum || names.Any(string.IsNullOrEmpty))
             throw new ArgumentException("A field is named by a list of names");
         foreach (string name in names)
-            ScriptText.RequirePlain(name, "A field name");
+            ScriptText.Require(name, "A field name");
     }
 
     static string[] Notes(ScriptAccessPath[] lines) => lines.Select(line => line.Note).Where(note => note != null).Distinct().ToArray();

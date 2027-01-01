@@ -7,12 +7,12 @@ public static class ScriptText {
     /// <summary>Refuses a name or query holding another character than printable ASCII, tab, line break or a Latin letter up to U+00FF.</summary>
     /// <param name="text">The text, null passes.</param>
     /// <param name="what">What the text is, for the refusal.</param>
-    public static void RequirePlain(string text, string what) {
+    public static void Require(string text, string what) {
         if (text != null && !text.All(Plain))
             throw new ArgumentException($"{what} may only hold printable ASCII, tab, line break and Latin letters up to U+00FF");
     }
 
-    /// <summary>Like <see cref="RequirePlain"/> for a value or a sentence, which may also hold German punctuation and signs.</summary>
+    /// <summary>Like <see cref="Require"/> for a value or a sentence, which may also hold German punctuation and signs.</summary>
     /// <param name="text">The text, null passes.</param>
     /// <param name="what">What the text is, for the refusal.</param>
     public static void RequireProse(string text, string what) {

@@ -71,7 +71,7 @@ public static class ScriptJson {
             case JsonValueKind.Object:
                 HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
                 foreach (JsonProperty property in element.EnumerateObject()) {
-                    ScriptText.RequirePlain(property.Name, what);
+                    ScriptText.Require(property.Name, what);
                     if (!names.Add(property.Name))
                         throw new ArgumentException($"{what} names '{property.Name}' twice");
                     Check(property.Value, what);

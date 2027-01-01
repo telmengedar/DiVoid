@@ -287,7 +287,7 @@ Which repositories a request may name is the setting `script-requests.repositori
 
 A free change has 1 to 10 steps, at most 4000 characters together, and a reason of at most 1000. A step is a call (`method` POST, PUT, PATCH or DELETE, `path`, optional `body`, optional `conditions`) or changing one field (`path`, `field` as a list of names, `old`, `new`), for which DiVoid reads the record, sends it back with that field replaced and reads it again. `body`, `old`, `new` and the `value` of a condition are JSON written as a string. A condition is `path`, `field`, `expect` (`value`, `empty`, `missing` or `count`) and `value`; it is checked before anything is sent and again before its step.
 
-Names of fields, in a body, in `old`, `new` and the `value` of a condition and in `field`, may only hold printable ASCII, tab, line break and the Latin letters U+00C0 to U+00FF without `×` and `÷`. Text values there, the `reason` and the `subject` may also hold `§ « ° » – — ‘ ’ ‚ “ „ … ‹ › €`. The rule applies to the character however it is written, also as a JSON escape.
+Names of fields, in a body, in `old`, `new` and the `value` of a condition and in `field`, may only hold printable ASCII, tab, line break and the Latin letters U+00C0 to U+00FF without `×` and `÷`. Text values there, the `reason` and the `subject` may also hold `§ « ° » – — ‘ ’ ‚ “ „ … ‹ › €`. The rule applies to the character however it is written, also as a JSON escape. A query may only hold what a name may.
 
 The accesses are deployment configuration, `Scripts:Access:<name>`: `Kind` (`http`), `Description`, `Address` (an https origin), `TokenAddress`, `ClientId`, `ClientSecret`, optional `User` and `Password`, and `Paths`, the allowed calls. A line has a `Method` and a `Path`, in which `*` is one segment; reads need `GET` lines. Optional limits of a line:
 
@@ -304,7 +304,7 @@ An access with an unknown key, a single value where a list belongs or half a lim
 
 #### Queries
 
-A query reads a PostgreSQL database. It begins with `SELECT` or `WITH`, has at most 2000 characters and 60 lines, holds no `--` or `/*` (also not inside a text value) and only the characters a name in a free change may hold; the reason has the length limit and the characters of the reason of a free change. It is not tried or explained before the Yes.
+A query reads a PostgreSQL database. It begins with `SELECT` or `WITH`, has at most 2000 characters and 60 lines, holds no `--` or `/*` (also not inside a text value) and only the characters a free change may hold; the reason has the limit of a free change. It is not tried or explained before the Yes.
 
 Its access is `Scripts:Access:<name>` with `Kind` `postgres`, `Description`, `Host`, `Port`, `Database`, `User`, `Password` and `Rights`, which is `read`. The password of the login must be stored as SCRAM-SHA-256 on the server: DiVoid logs in no other way, so where the server asks for the password in clear text or as MD5, or asks for no login, the query fails. An access without `Rights`, one with `change` (changing data is not built), one missing a part, one whose `Host` is not a plain host name or address (no port, list or scheme) and one naming DiVoid's own database (compared by host, port and database of `Database:*`, so another name for the same server is not recognised) are left out, and the log says why (`event=script-access.refused`). The login's rights in the database decide what a query can see. The result is read by the requester and the users on the release list as described above, and one of the latter can remove it.
 

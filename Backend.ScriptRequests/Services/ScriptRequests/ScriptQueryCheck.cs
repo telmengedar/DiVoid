@@ -20,7 +20,7 @@ public static class ScriptQueryCheck {
             throw new ArgumentException($"A query must not exceed {MaximumLines} lines");
         if (query.Contains("--") || query.Contains("/*"))
             throw new ArgumentException("A query must not hold a comment, also not inside a text value");
-        ScriptText.RequirePlain(query, "The query");
+        ScriptText.Require(query, "The query");
         return query;
     }
 }
