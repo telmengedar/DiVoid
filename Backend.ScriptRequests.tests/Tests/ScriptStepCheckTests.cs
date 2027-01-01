@@ -342,7 +342,7 @@ public sealed class ScriptStepCheckTests {
     [TestCase("/v1/items/1?detail=true")]
     public void Freeze_ConditionOnAPathWrittenEarlierIsRefused_WithTheHint(string read) {
         Assert.That(Refused(Call("PATCH", "/v1/items/1", "{}"), Call("POST", "/v1/items", null, When(read, "empty", null, "a"))),
-            Does.Contain("second request"));
+            Does.Contain("second request after this one has run"));
         Assert.That(Refused(Change("/v1/specs/1", "1", "2", "a"), Change("/v1/specs/1", "1", "2", "b")), Does.Contain("second request"));
     }
 

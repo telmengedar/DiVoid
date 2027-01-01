@@ -23,6 +23,8 @@ public class ScriptRequestController(ILogger<ScriptRequestController> logger, IS
     [ProducesResponseType(401)]
     [ProducesResponseType(403)]
     [ProducesResponseType(409)]
+    [ProducesResponseType(429)]
+    [ProducesResponseType(503)]
     public Task<ScriptRequestDetails> Create([FromBody] ScriptRequestParameters request) {
         long callerId = User.GetDivoidUserId();
         logger.LogInformation("event=script-request.create requester={CallerId}", callerId);

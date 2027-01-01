@@ -27,7 +27,7 @@ namespace Backend.Services.ScriptRequests;
 public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog catalog, ScriptRequestOptions options, IMessageService messages,
     UnitOfWorkRunner units, TimeProvider clock, ISettingStore settings, ScriptRepositoriesSetting repositoriesSetting,
     ILogger<ScriptRequestService> logger, IScriptRunHost runs, IGitHubApp gitHub, ScriptAccessList accesses,
-    QueryLimits queryLimits) : IScriptRequestService {
+    QueryLimits queryLimits, IScriptCallRunner calls, ScriptCheckQuota quota) : IScriptRequestService {
     const int MaximumWaiting = 10;
     const int MaximumWaitingPerRequester = 5;
     const int MaximumSubjectLength = 200;
@@ -63,6 +63,9 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         row.CreatedAt = now;
         row.ExpiresAt = now + Lifetime;
         row.State = ScriptRequestState.Waiting;
+
+        if (request.Steps != null)
+            await RequireFittingStepsAsync(requesterId, request.Access, Json.Read<ScriptStep[]>(row.Text));
 
         row.Id = await units.RunAsync(async work => {
             long waiting = await database.Load<ScriptRequest>(DB.Count())
@@ -324,6 +327,36 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
             Parameters = Json.WriteString(new Dictionary<string, string>())
         };
     }
+
+    async Task RequireFittingStepsAsync(long requesterId, string access, ScriptStep[] steps) {
+        if (steps.All(step => step.Form == "call" && step.Conditions.Length == 0))
+            return;
+        if (!quota.TryReserve())
+            throw Unchecked("Another check of steps is running, nothing was created. Ask again.");
+
+        Guid check = Guid.NewGuid();
+        int[] unfit;
+        try {
+            if (!quota.TryTake(requesterId))
+                throw new MessageReplyException(HttpStatusCode.TooManyRequests, "script_request_checks",
+                    $"Your {ScriptCheckQuota.Maximum} checks of steps in 24 hours are used up.");
+
+            unfit = await calls.CheckAsync(check, accesses.Find(access), steps);
+        } finally {
+            quota.Release();
+        }
+
+        logger.LogInformation("event=script-request.steps.checked check={Check} requester={RequesterId} access={Access} result={Result}",
+            check, requesterId, access, unfit == null ? "unchecked" : unfit.Length == 0 ? "fits" : "unfit");
+        if (unfit == null)
+            throw Unchecked("The steps could not be checked, nothing was created. Ask again, or split a long request.");
+        if (unfit.Length > 0)
+            throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_condition",
+                $"Steps whose condition or old value does not fit or could not be read: {string.Join(", ", unfit)}. " +
+                "All of them have to fit before the first step is sent; nothing was created.");
+    }
+
+    static MessageReplyException Unchecked(string text) => new(HttpStatusCode.ServiceUnavailable, "script_request_unchecked", text);
 
     static ScriptRun KnownRun(ScriptRequest row, ScriptDeclaration declaration) {
         Dictionary<string, string> parameters = Json.Read<Dictionary<string, string>>(row.Parameters);

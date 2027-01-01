@@ -287,7 +287,21 @@ Which repositories a request may name is the setting `script-requests.repositori
 
 #### Free changes
 
-A free change has 1 to 50 steps, at most 20000 characters together, and a reason of at most 1000. A run has ten minutes, which hold the login, the checks of every step before anything is sent and the calls themselves; one call has two minutes. A run which is out of time, or which DiVoid stops, sends nothing further and names the steps it did not send. A step is a call (`method` POST, PUT, PATCH or DELETE, `path`, optional `body`, optional `conditions`) or changing one field (`path`, `field` as a list of names, `old`, `new`), for which DiVoid reads the record, sends it back with that field replaced and reads it again. `body`, `old`, `new` and the `value` of a condition are JSON written as a string. A condition is `path`, `field`, `expect` (`value`, `empty`, `missing` or `count`) and `value`; it is checked before anything is sent and again before its step.
+A free change has 1 to 50 steps, at most 20000 characters together, and a reason of at most 1000. A run has ten minutes, which hold the login, the checks of every step before anything is sent and the calls themselves; one call has two minutes. A run which is out of time, or which DiVoid stops, sends nothing further and names the steps it did not send. A step is a call (`method` POST, PUT, PATCH or DELETE, `path`, optional `body`, optional `conditions`) or changing one field (`path`, `field` as a list of names, `old`, `new`), for which DiVoid reads the record, sends it back with that field replaced and reads it again. `body`, `old`, `new` and the `value` of a condition are JSON written as a string. A condition is `path`, `field`, `expect` (`value`, `empty`, `missing` or `count`) and `value`.
+
+All conditions and old values are read before the first step is sent, and each one again just before its own step. So no condition may state what an earlier step of the same request brings about, also not through another path. A change which needs the effect of another one is asked for after that one has run.
+
+The same reads happen when the request is created, with the login of the access, before anybody has decided; the target's log shows them. Only the login and `GET` calls are made. A request which does not fit is not stored:
+
+| Answer of `POST api/script-requests` | When |
+|---|---|
+| 409 `script_request_condition` | one or more steps do not fit, or a read of theirs was not answered with a usable 2xx; the message names their numbers and nothing of what was read |
+| 503 `script_request_unchecked` | there was no login, the check took more than 20 seconds, or another check was running; ask again, or split a long request |
+| 429 `script_request_checks` | the requester started 30 checks within 24 hours; nothing is read. A request without a condition and without a changed field is not checked and not counted. The count is kept in memory and a restart forgets it |
+
+One check runs at a time, whoever asks, so that checks never hold more answers in memory than one run does. A request which arrives meanwhile is answered 503 at once, without a read, and is not counted. The log line of a check (`event=script-request.steps.checked`) and the lines of its failed login or reads carry the same value, as `check` and as `id`.
+
+A request which passes may still fail when it runs, because the run checks everything again.
 
 The characters a free change may hold are printable ASCII, tab, line break and the Latin letters U+00C0 to U+00FF without `×` and `÷`; names of fields, in a body, in `old`, `new` and the `value` of a condition and in `field`, and the text of a query hold no others. Text values there, the `reason` and the `subject` may also hold `§ « ° » – — ‘ ’ ‚ “ „ … ‹ › €`. A `path` in the body of a JSON Patch is such a text value, although it names a field. The rule applies to the character however it is written, also as a JSON escape.
 
