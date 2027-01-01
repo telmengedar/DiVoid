@@ -121,15 +121,25 @@ public sealed class ScriptRequestAccessTests {
         Assert.That(status, Is.EqualTo(HttpStatusCode.BadRequest), body);
     }
 
-    static Task<(HttpStatusCode Status, string Body)> EmptyAsync(ScriptRequestFixture fixture, long id, string bearer) =>
+    [Test, Parallelizable, Category("Unit")]
+    public void FieldNames_SortableFields_AreNoneOfTheWithheldOnes() =>
+        Assert.That(new ScriptRequestMapper().FieldNames, Is.EquivalentTo(new[] { "id", "createdat" }));
+
+    static Task<(HttpStatusCode Status, string Body)> EmptyAsync(ScriptRequestFixture fixture, long id, string? bearer) =>
         fixture.SendAsync(HttpMethod.Delete, ScriptRequestFixture.Url(id.ToString(), "output"), bearer);
 
-    [TestCase(false), Parallelizable, Category("Unit")]
-    [TestCase(true)]
-    public async Task EmptyOutputAsync_ReleaserLogin_RemovesTheResultAndKeepsTheRecord(bool postgres) {
+    [TestCase(ScriptRequestState.Failed, false), Parallelizable, Category("Unit")]
+    [TestCase(ScriptRequestState.Failed, true)]
+    [TestCase(ScriptRequestState.Succeeded, false)]
+    [TestCase(ScriptRequestState.Unknown, false)]
+    [TestCase(ScriptRequestState.Waiting, false)]
+    [TestCase(ScriptRequestState.Refused, false)]
+    [TestCase(ScriptRequestState.Expired, false)]
+    public async Task EmptyOutputAsync_ReleaserLogin_RemovesTheResultAndKeepsTheRecord(ScriptRequestState state, bool postgres) {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres);
         long id = await RanAsync(fixture);
         long untouched = await RanAsync(fixture);
+        await fixture.Database.Update<ScriptRequest>().Set(r => r.State == state).Where(r => r.Id == id).ExecuteAsync();
         ScriptRequest before = await fixture.RowAsync(id);
         Assert.That(before.Output, Is.EqualTo(Result));
 
@@ -157,6 +167,17 @@ public sealed class ScriptRequestAccessTests {
         (HttpStatusCode status, string body) = await EmptyAsync(fixture, id, await BearerAsync(fixture, who));
 
         Assert.That(status, Is.EqualTo(HttpStatusCode.Forbidden), body);
+        Assert.That((await fixture.RowAsync(id)).Output, Is.EqualTo(Result));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task EmptyOutputAsync_Anonymous_IsUnauthorizedAndKeepsTheResult() {
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync();
+        long id = await RanAsync(fixture);
+
+        (HttpStatusCode status, string body) = await EmptyAsync(fixture, id, null);
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.Unauthorized), body);
         Assert.That((await fixture.RowAsync(id)).Output, Is.EqualTo(Result));
     }
 

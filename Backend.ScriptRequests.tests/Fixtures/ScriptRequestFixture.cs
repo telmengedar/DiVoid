@@ -237,12 +237,13 @@ public sealed class ScriptRequestFixture : IDisposable {
     /// <summary>Sends a request.</summary>
     /// <param name="method">The verb.</param>
     /// <param name="url">The address.</param>
-    /// <param name="bearer">The key or token.</param>
+    /// <param name="bearer">The key or token, null for none.</param>
     /// <param name="body">The JSON body.</param>
     /// <returns>Status and text of the answer.</returns>
-    public async Task<(HttpStatusCode Status, string Body)> SendAsync(HttpMethod method, string url, string bearer, string? body = null) {
+    public async Task<(HttpStatusCode Status, string Body)> SendAsync(HttpMethod method, string url, string? bearer, string? body = null) {
         using HttpRequestMessage request = new(method, url);
-        request.Headers.Authorization = new("Bearer", bearer);
+        if (bearer != null)
+            request.Headers.Authorization = new("Bearer", bearer);
         if (body != null)
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         using HttpResponseMessage response = await http.Send<HttpResponseMessage>(request, null);
