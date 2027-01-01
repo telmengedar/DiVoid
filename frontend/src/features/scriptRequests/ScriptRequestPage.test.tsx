@@ -267,6 +267,15 @@ describe('ScriptRequestPage of a checked script, what is seen first', () => {
     expect(screen.getByRole('button', { name: 'No' })).toBeEnabled();
   });
 
+  it('says that the requester withdrew the request and offers neither Yes nor No', async () => {
+    stored = { ...waiting, state: 'Withdrawn' };
+    open();
+
+    expect(await screen.findByText('Withdrawn by the requester. The script did not run.')).toBeInTheDocument();
+    expect(screen.getByText('withdrawn')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Yes|No)/ })).not.toBeInTheDocument();
+  });
+
   it.each([true, false])('says nothing about checking once decided, with shipped %s', async (shipped) => {
     stored = { ...waiting, shipped, state: 'Succeeded' };
     open();
@@ -333,6 +342,7 @@ describe('ScriptRequestPage deciding', () => {
     ['Expired', 'Expired without a decision. The script did not run.'],
     ['Failed', 'The script ran and failed.'],
     ['Unknown', 'Nobody knows how far the run got. Look at the target before asking again.'],
+    ['Withdrawn', 'Withdrawn by the requester. The script did not run.'],
   ] as const)('reloads a request which became %s meanwhile and says so', async (state, outcome) => {
     failWith(409, 'script_request_not_waiting', 'The script request no longer waits for a decision.');
     const user = open();
@@ -340,7 +350,9 @@ describe('ScriptRequestPage deciding', () => {
     stored = { ...waiting, state };
     await user.click(yes);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('already decided or has expired');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This request was already decided, was withdrawn or has expired. Your decision changed nothing.',
+    );
     expect(await screen.findByText(outcome)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Yes, run it' })).not.toBeInTheDocument();
   });
@@ -638,6 +650,14 @@ describe('ScriptRequestPage of a free change', () => {
     expect(screen.queryByRole('region', { name: 'Script' })).not.toBeInTheDocument();
     expect(screen.queryByText('Time limit')).not.toBeInTheDocument();
     expect(decisions).toEqual([]);
+  });
+
+  it('says that the requester withdrew the calls and offers neither Yes nor No', async () => {
+    await openChange({ state: 'Withdrawn' });
+
+    expect(screen.getByRole('status')).toHaveTextContent('Withdrawn by the requester. Nothing was sent.');
+    expect(screen.getAllByRole('region', { name: /^Step / })).toHaveLength(6);
+    expect(screen.queryByRole('button', { name: /^(Yes|No)/ })).not.toBeInTheDocument();
   });
 
   it('shows all of the most steps a request may have, with the decision after them', async () => {

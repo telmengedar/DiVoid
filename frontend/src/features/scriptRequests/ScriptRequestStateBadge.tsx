@@ -9,6 +9,7 @@ const COLOURS: Record<ScriptRequestState, string> = {
   Unknown: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400',
   Refused: 'bg-muted text-muted-foreground',
   Expired: 'bg-muted text-muted-foreground',
+  Withdrawn: 'bg-muted text-muted-foreground',
 };
 
 /** State of a script request as a coloured pill.

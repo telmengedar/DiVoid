@@ -346,6 +346,13 @@ public sealed class ScriptRequestFixture : IDisposable {
     public Task<(HttpStatusCode Status, string Body)> RefuseAsync(long id, string bearer) =>
         SendAsync(HttpMethod.Post, Url(id.ToString(), "refusal"), bearer, "{\"reason\":\"not today\"}");
 
+    /// <summary>Withdraws over HTTP.</summary>
+    /// <param name="id">The request.</param>
+    /// <param name="bearer">The key or token.</param>
+    /// <returns>Status and text of the answer.</returns>
+    public Task<(HttpStatusCode Status, string Body)> WithdrawAsync(long id, string bearer) =>
+        SendAsync(HttpMethod.Post, Url(id.ToString(), "withdrawal"), bearer);
+
     /// <summary>The stored row of a request.</summary>
     /// <param name="id">The request.</param>
     /// <returns>The row.</returns>

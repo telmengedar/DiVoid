@@ -72,13 +72,26 @@ describe('ScriptRequestsPage', () => {
     expect(region('Waiting for a decision').getByText('reason <b>9</b>')).toBeInTheDocument();
     expect(await region('Running and finished').findByText('succeeded')).toBeInTheDocument();
     expect(queries).toContain('?state=Waiting&count=50');
-    expect(queries).toContain('?state=Running,Succeeded,Failed,Unknown,Refused,Expired&count=50');
+    expect(queries).toContain('?state=Running,Succeeded,Failed,Unknown,Refused,Expired,Withdrawn&count=50');
 
     await user.click(screen.getByRole('button', { name: 'Load older' }));
 
     expect(await region('Running and finished').findByRole('link', { name: /#3 promote/ })).toBeInTheDocument();
     expect(region('Running and finished').getByRole('link', { name: /#5 promote/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Load older' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a withdrawn request under those which no longer wait', async () => {
+    server.use(http.get(url('/script-requests'), ({ request: incoming }) => {
+      const states = new URL(incoming.url).searchParams.get('state')?.split(',') ?? [];
+      const result = states.includes('Withdrawn') ? [request(4, 'Withdrawn')] : [];
+      return HttpResponse.json({ result, total: result.length });
+    }));
+    open();
+
+    expect(await screen.findByText('Nothing is waiting.')).toBeInTheDocument();
+    const entry = await region('Running and finished').findByRole('link', { name: /#4 promote/ });
+    expect(within(entry).getByText('withdrawn')).toHaveClass('bg-muted', 'text-muted-foreground');
   });
 
   it('names hidden characters in the reason of a list entry', async () => {

@@ -24,6 +24,8 @@ function outcomeOf(request: ScriptRequestDetails, isScript: boolean): string {
       return isScript ? 'Refused. The script did not run.' : 'Refused. Nothing was sent.';
     case 'Expired':
       return isScript ? 'Expired without a decision. The script did not run.' : 'Expired without a decision. Nothing was sent.';
+    case 'Withdrawn':
+      return isScript ? 'Withdrawn by the requester. The script did not run.' : 'Withdrawn by the requester. Nothing was sent.';
     case 'Running':
       return isScript ? 'Released. The script is running.' : 'Released. The calls are being sent.';
     case 'Succeeded':

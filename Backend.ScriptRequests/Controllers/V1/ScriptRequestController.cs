@@ -84,6 +84,22 @@ public class ScriptRequestController(ILogger<ScriptRequestController> logger, IS
         return requests.RefuseAsync(User, id, refusal.Reason);
     }
 
+    /// <summary>Takes a waiting request back; only its requester may.</summary>
+    /// <param name="id">The identifier.</param>
+    /// <returns>The withdrawn request.</returns>
+    [HttpPost("{id:long}/withdrawal")]
+    [Authorize(Policy = "write")]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    public Task<ScriptRequestDetails> Withdraw(long id) {
+        long callerId = User.GetDivoidUserId();
+        logger.LogInformation("event=script-request.withdraw id={Id} requester={CallerId}", id, callerId);
+        return requests.WithdrawAsync(callerId, id);
+    }
+
     /// <summary>Removes the stored result of a request which does not run; only a browser login on the release list may.</summary>
     /// <param name="id">The identifier.</param>
     /// <returns>The request without its result.</returns>

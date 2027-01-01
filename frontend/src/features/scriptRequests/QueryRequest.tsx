@@ -17,6 +17,7 @@ const RELEASE = { label: 'Yes, run it', effect: 'Yes runs exactly this query onc
 const OUTCOMES: Record<Exclude<ScriptRequestState, 'Waiting'>, string> = {
   Refused: 'Refused. The query did not run.',
   Expired: 'Expired without a decision. The query did not run.',
+  Withdrawn: 'Withdrawn by the requester. The query did not run.',
   Running: 'Released. The query is running.',
   Succeeded: 'The query ran and succeeded.',
   Failed: 'The query failed.',

@@ -9,7 +9,7 @@ import { isFeatureOff, useScriptRequestList } from './useScriptRequests';
 import { isShown, kindWords, WITHHELD } from './withheld';
 
 const WAITING: ScriptRequestState[] = ['Waiting'];
-const OTHERS: ScriptRequestState[] = ['Running', 'Succeeded', 'Failed', 'Unknown', 'Refused', 'Expired'];
+const OTHERS: ScriptRequestState[] = ['Running', 'Succeeded', 'Failed', 'Unknown', 'Refused', 'Expired', 'Withdrawn'];
 
 function RequestEntry({ request }: { request: ScriptRequestRead }) {
   return (
