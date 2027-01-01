@@ -90,7 +90,6 @@ public sealed class ScriptFreeRequestTests {
         Assert.That(read.Output, Is.EqualTo(row.Output));
         Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
             $"Script request {request.Id} was released.\nState: succeeded\nPage: /script-requests/{request.Id}"));
-        TestContext.Out.WriteLine($"stored text {row.Text.Length}, declaration {row.Declaration.Length}, output {row.Output.Length}");
     }
 
     [Test, Parallelizable, Category("Unit")]

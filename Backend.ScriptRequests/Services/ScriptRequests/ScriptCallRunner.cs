@@ -23,7 +23,7 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
 
         string token = await TokenAsync(id, run.Access, deadline.Token);
         if (token == null)
-            return Failed(["no login; nothing sent"]);
+            return deadline.IsCancellationRequested ? Ended([], 1, run) : Failed(["no login; nothing sent"]);
 
         for (int i = 0; i < run.Steps.Length; i++)
             if (!await FitsAsync(id, run.Access, token, run.Steps[i], deadline.Token))
