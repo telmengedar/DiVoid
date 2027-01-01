@@ -64,10 +64,11 @@ public sealed class ScriptRunHost(IScriptRunner runner, IScriptCallRunner calls,
         try {
             using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
             budget.CancelAfter(GitHubBudget);
-            checkout = await gitHub.CheckoutAsync(run.Repository, budget.Token);
+            checkout = await gitHub.CheckoutAsync(run.Repository, run.Workflows, budget.Token);
         } catch (Exception exception) {
             logger.LogError(exception, "event=script-request.token.refused id={Id}", id);
-            return new(null, "[DiVoid did not start the script: no GitHub token]");
+            string right = run.Workflows == GitHubWorkflowsRight.Required ? " with the right to change workflows" : "";
+            return new(null, $"[DiVoid did not start the script: no GitHub token{right}]");
         }
 
         try {

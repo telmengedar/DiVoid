@@ -10,9 +10,10 @@ public interface IGitHubApp {
 
     /// <summary>Creates a token for one repository.</summary>
     /// <param name="repository">The repository as owner/name.</param>
+    /// <param name="workflows">Whether the token carries the right to change workflow files.</param>
     /// <param name="ct">Cancels the calls to GitHub.</param>
     /// <returns>The repository with its token.</returns>
-    Task<ScriptCheckout> CheckoutAsync(string repository, CancellationToken ct);
+    Task<ScriptCheckout> CheckoutAsync(string repository, GitHubWorkflowsRight workflows, CancellationToken ct);
 
     /// <summary>Ends the validity of a token.</summary>
     /// <param name="checkout">The checkout holding the token.</param>

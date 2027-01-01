@@ -91,6 +91,89 @@ public sealed class ScriptRequestGitHubTests {
         Assert.That(github.Grants.Single(), Is.EqualTo("{\"repositories\":[\"name\"],\"permissions\":{\"contents\":\"write\"}}"));
     }
 
+    [TestCase(false, "{\"contents\":\"write\"}"), Parallelizable, Category("Unit")]
+    [TestCase(true, "{\"contents\":\"write\",\"workflows\":\"write\"}")]
+    public async Task ApproveAsync_Promote_AsksForTheWorkflowRightOnlyWhenTheAppHoldsIt(bool held, string permissions) {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        github.HoldsWorkflows = held;
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(github: github);
+        ScriptRequestDetails request = await ApprovedAsync(fixture);
+
+        await fixture.WaitForRunsAsync(1);
+        fixture.Runner.End(new(0, "done"));
+        ScriptRequest row = await fixture.WaitForAsync(request.Id, ScriptRequestState.Succeeded);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(github.Grants.Single(), Is.EqualTo($"{{\"repositories\":[\"name\"],\"permissions\":{permissions}}}"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_ScriptWithoutTheWorkflowMark_AsksForContentsOnlyThoughTheAppHoldsTheRight() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        github.HoldsWorkflows = true;
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(github: github);
+        fixture.UseShippedPromote();
+        string declaration = Path.Combine(fixture.Scripts, "promote.json");
+        File.WriteAllText(declaration, File.ReadAllText(declaration).Replace("\"githubWorkflows\": \"ifGranted\",", ""));
+        Assert.That(File.ReadAllText(declaration), Does.Not.Contain("githubWorkflows"));
+        (HttpStatusCode created, string body) = await fixture.PromoteAsync();
+        Assert.That(created, Is.EqualTo(HttpStatusCode.OK), body);
+        long id = Json.Read<ScriptRequestDetails>(body).Id;
+        (HttpStatusCode approved, string answer) = await fixture.ApproveAsync(id, fixture.Token(fixture.ReleaserId));
+        Assert.That(approved, Is.EqualTo(HttpStatusCode.OK), answer);
+
+        await fixture.WaitForRunsAsync(1);
+        fixture.Runner.End(new(0, "done"));
+        await fixture.WaitForAsync(id, ScriptRequestState.Succeeded);
+
+        Assert.That(github.Grants.Single(), Is.EqualTo("{\"repositories\":[\"name\"],\"permissions\":{\"contents\":\"write\"}}"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_WorkflowChange_RunsWithTheWorkflowRightAndTheFrozenFiles() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        github.HoldsWorkflows = true;
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(github: github);
+        fixture.UseShipped("workflow");
+        (HttpStatusCode created, string body) = await fixture.WorkflowAsync("dev",
+            new ScriptFile { Path = ".github/workflows/ci.yml", OldText = "a\n", NewText = "b\n" });
+        Assert.That(created, Is.EqualTo(HttpStatusCode.OK), body);
+        long id = Json.Read<ScriptRequestDetails>(body).Id;
+        (HttpStatusCode approved, string answer) = await fixture.ApproveAsync(id, fixture.Token(fixture.ReleaserId));
+        Assert.That(approved, Is.EqualTo(HttpStatusCode.OK), answer);
+
+        await fixture.WaitForRunsAsync(1);
+        ScriptRun run = fixture.Runner.Runs.Single();
+        fixture.Runner.End(new(0, "done"));
+        await fixture.WaitForAsync(id, ScriptRequestState.Succeeded);
+
+        Assert.That(github.Grants.Single(), Is.EqualTo("{\"repositories\":[\"name\"],\"permissions\":{\"contents\":\"write\",\"workflows\":\"write\"}}"));
+        Assert.That(run.Arguments, Is.EqualTo(new[] { "owner/name", "dev" }));
+        Assert.That(run.Files!.Select(file => (file.Path, file.OldText, file.NewText)),
+            Is.EqualTo(new[] { (".github/workflows/ci.yml", "a\n", "b\n") }));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_WorkflowChangeWhileTheAppHoldsNoWorkflowRight_FailsWithoutStartingTheScript() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(github: github);
+        fixture.UseShipped("workflow");
+        (HttpStatusCode created, string body) = await fixture.WorkflowAsync("dev",
+            new ScriptFile { Path = ".github/workflows/ci.yml", OldText = "a\n", NewText = "b\n" });
+        Assert.That(created, Is.EqualTo(HttpStatusCode.OK), body);
+        long id = Json.Read<ScriptRequestDetails>(body).Id;
+        (HttpStatusCode approved, string answer) = await fixture.ApproveAsync(id, fixture.Token(fixture.ReleaserId));
+        Assert.That(approved, Is.EqualTo(HttpStatusCode.OK), answer);
+
+        ScriptRequest row = await fixture.WaitForAsync(id, ScriptRequestState.Failed);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed));
+        Assert.That(row.Output, Is.EqualTo("[DiVoid did not start the script: no GitHub token with the right to change workflows]"));
+        Assert.That(fixture.Runner.Runs, Is.Empty);
+        Assert.That(github.Issued, Is.Empty);
+        Assert.That(fixture.Logs.Messages, Has.Some.Contains("GitHub answered 422"));
+    }
+
     [Test, Parallelizable, Category("Unit")]
     public async Task ApproveAsync_HostStoppingDuringTheRun_StillRevokesTheToken() {
         await using GitHubStandIn github = await GitHubStandIn.StartAsync();

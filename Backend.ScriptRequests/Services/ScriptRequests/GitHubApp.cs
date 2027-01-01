@@ -22,16 +22,19 @@ public sealed class GitHubApp(ScriptRequestOptions options, GitHubAddresses addr
     public bool Configured => !string.IsNullOrWhiteSpace(options.GitHubAppId) && !string.IsNullOrWhiteSpace(options.GitHubPrivateKey);
 
     /// <inheritdoc />
-    public async Task<ScriptCheckout> CheckoutAsync(string repository, CancellationToken ct) {
+    public async Task<ScriptCheckout> CheckoutAsync(string repository, GitHubWorkflowsRight workflows, CancellationToken ct) {
         string[] parts = repository.Split('/');
         string app = AppToken();
         Dictionary<string, object> installation = await SendAsync(HttpMethod.Get,
             Rest.Path(addresses.Api, "repos", parts[0], parts[1], "installation"), app, null, ct);
+        Dictionary<string, object> permissions = new() { ["contents"] = "write" };
+        if (workflows == GitHubWorkflowsRight.Required || workflows == GitHubWorkflowsRight.IfGranted && HoldsWorkflows(installation))
+            permissions["workflows"] = "write";
         Dictionary<string, object> access = await SendAsync(HttpMethod.Post,
             Rest.Path(addresses.Api, "app", "installations", installation["id"], "access_tokens"), app,
             Json.WriteString(new Dictionary<string, object> {
                 ["repositories"] = new[] { parts[1] },
-                ["permissions"] = new Dictionary<string, object> { ["contents"] = "write" }
+                ["permissions"] = permissions
             }), ct);
         return new(Rest.Path(addresses.Git, parts[0], parts[1] + ".git"), (string)access["token"]);
     }
@@ -39,6 +42,10 @@ public sealed class GitHubApp(ScriptRequestOptions options, GitHubAddresses addr
     /// <inheritdoc />
     public Task RevokeAsync(ScriptCheckout checkout, CancellationToken ct) =>
         SendAsync(HttpMethod.Delete, Rest.Path(addresses.Api, "installation", "token"), checkout.Token, null, ct);
+
+    static bool HoldsWorkflows(Dictionary<string, object> installation) =>
+        installation.TryGetValue("permissions", out object granted) && granted is IDictionary<string, object> held &&
+        held.TryGetValue("workflows", out object level) && level is "write";
 
     string AppToken() {
         using RSA rsa = RSA.Create();

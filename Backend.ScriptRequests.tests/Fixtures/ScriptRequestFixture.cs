@@ -90,10 +90,24 @@ public sealed class ScriptRequestFixture : IDisposable {
     public string AgentKey { get; private set; } = "";
 
     /// <summary>Makes the promote script which ships the one this host knows.</summary>
-    public void UseShippedPromote() {
-        string shipped = System.IO.Path.Combine(AppContext.BaseDirectory, "scripts", "promote");
-        WriteScript(Scripts, "promote", File.ReadAllText(shipped + ".json"), File.ReadAllText(shipped + ".sh"));
+    public void UseShippedPromote() => UseShipped("promote");
+
+    /// <summary>Offers a shipped script.</summary>
+    /// <param name="name">The script name.</param>
+    public void UseShipped(string name) {
+        string shipped = System.IO.Path.Combine(AppContext.BaseDirectory, "scripts", name);
+        WriteScript(Scripts, name, File.ReadAllText(shipped + ".json"), File.ReadAllText(shipped + ".sh"));
     }
+
+    /// <summary>Asks over HTTP to change workflow files.</summary>
+    /// <param name="target">The target branch.</param>
+    /// <param name="files">The files.</param>
+    /// <returns>Status and text of the answer.</returns>
+    public Task<(HttpStatusCode Status, string Body)> WorkflowAsync(string target, params ScriptFile[] files) =>
+        SendAsync(HttpMethod.Post, Url(), AgentKey, Json.WriteString(new ScriptRequestParameters {
+            Script = "workflow", Reason = "build", Files = files,
+            Parameters = new() { ["repository"] = "owner/name", ["target"] = target }
+        }));
 
     /// <summary>Asks over HTTP to promote.</summary>
     /// <param name="commit">The commit.</param>

@@ -1,0 +1,9 @@
+{
+  "parameters": [
+    { "name": "repository", "repository": true },
+    { "name": "target", "pattern": "dev|workflow/[A-Za-z0-9][A-Za-z0-9_-]{0,60}" },
+    { "name": "files", "workflowFiles": true }
+  ],
+  "githubToken": true,
+  "githubWorkflows": "required"
+}

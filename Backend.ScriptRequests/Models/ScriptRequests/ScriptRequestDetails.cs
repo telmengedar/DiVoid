@@ -29,6 +29,9 @@ public sealed class ScriptRequestDetails {
     /// <summary>The parameter values by name.</summary>
     public Dictionary<string, string> Parameters { get; set; }
 
+    /// <summary>The difference each workflow file makes; null without files and in a listing.</summary>
+    public ScriptFileDifference[] Files { get; set; }
+
     /// <summary>The address showing what goes live.</summary>
     public string Link { get; set; }
 

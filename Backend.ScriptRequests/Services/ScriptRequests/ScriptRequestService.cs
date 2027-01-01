@@ -50,7 +50,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
             throw new ArgumentException($"Subject must not exceed {MaximumSubjectLength} characters");
 
         bool free = request.Access != null || request.Steps != null || request.Query != null;
-        if (free && (request.Script != null || request.Parameters != null))
+        if (free && (request.Script != null || request.Parameters != null || request.Files != null))
             throw new ArgumentException("A request names a known script or an access with steps or a query, not both");
 
         DateTime now = Now;
@@ -78,9 +78,9 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                     $"{MaximumWaitingPerRequester} of your script requests already wait for a decision.");
 
             return await database.Insert<ScriptRequest>()
-                                 .Columns(r => r.Script, r => r.Text, r => r.Declaration, r => r.Parameters, r => r.Link, r => r.Reason,
-                                     r => r.RequesterId, r => r.Subject, r => r.CreatedAt, r => r.ExpiresAt, r => r.State)
-                                 .Values(row.Script, row.Text, row.Declaration, row.Parameters, row.Link, row.Reason,
+                                 .Columns(r => r.Script, r => r.Text, r => r.Declaration, r => r.Parameters, r => r.Files, r => r.Link,
+                                     r => r.Reason, r => r.RequesterId, r => r.Subject, r => r.CreatedAt, r => r.ExpiresAt, r => r.State)
+                                 .Values(row.Script, row.Text, row.Declaration, row.Parameters, row.Files, row.Link, row.Reason,
                                      row.RequesterId, row.Subject, row.CreatedAt, row.ExpiresAt, row.State)
                                  .ReturnID()
                                  .ExecuteAsync(work.Transaction);
@@ -266,12 +266,18 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
             throw new ArgumentException($"Unknown script '{request.Script}'");
         string[] repositories = await settings.Read(repositoriesSetting) ?? [];
         Dictionary<string, string> parameters = Check(script.Checks, request.Parameters ?? [], repositories);
+        bool takesFiles = script.Checks.Parameters.Any(parameter => parameter.WorkflowFiles);
+        if (takesFiles)
+            ScriptFilesCheck.Require(request.Files);
+        else if (request.Files != null)
+            throw new ArgumentException($"The script '{request.Script}' takes no files");
 
         return new() {
             Script = request.Script,
             Text = script.Text,
             Declaration = script.Declaration,
             Parameters = Json.WriteString(parameters),
+            Files = takesFiles ? Json.WriteString(request.Files) : null,
             Link = Fill(script.Checks.Link, parameters)
         };
     }
@@ -309,8 +315,12 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     static ScriptRun KnownRun(ScriptRequest row, ScriptDeclaration declaration) {
         Dictionary<string, string> parameters = Json.Read<Dictionary<string, string>>(row.Parameters);
         string repository = declaration.GithubToken ? parameters[declaration.Parameters.First(parameter => parameter.Repository).Name] : null;
-        return new(row.Text, declaration.Parameters.Select(parameter => parameters[parameter.Name]).ToArray(), RunTime(declaration), repository);
+        string[] arguments = declaration.Parameters.Where(parameter => !parameter.WorkflowFiles)
+                                        .Select(parameter => parameters[parameter.Name]).ToArray();
+        return new(row.Text, arguments, RunTime(declaration), repository, Workflows: declaration.GithubWorkflows, Files: Files(row));
     }
+
+    static ScriptFile[] Files(ScriptRequest row) => row.Files == null ? null : Json.Read<ScriptFile[]>(row.Files);
 
     ScriptRun FreeRun(ScriptRequest row, ScriptDeclaration declaration, string checksum) {
         if (declaration.Kind is not (CallsKind or QueryKind))
@@ -389,11 +399,12 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     }
 
     static Dictionary<string, string> Check(ScriptDeclaration declaration, Dictionary<string, string> supplied, string[] repositories) {
-        string unknown = supplied.Keys.FirstOrDefault(key => declaration.Parameters.All(p => p.Name != key));
+        ScriptParameterDeclaration[] values = declaration.Parameters.Where(p => !p.WorkflowFiles).ToArray();
+        string unknown = supplied.Keys.FirstOrDefault(key => values.All(p => p.Name != key));
         if (unknown != null)
             throw new ArgumentException($"Unknown parameter '{unknown}'");
 
-        foreach (ScriptParameterDeclaration parameter in declaration.Parameters) {
+        foreach (ScriptParameterDeclaration parameter in values) {
             if (!supplied.TryGetValue(parameter.Name, out string value) || value == null)
                 throw new ArgumentException($"Parameter '{parameter.Name}' is missing");
 
@@ -415,11 +426,11 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
 
     async IAsyncEnumerable<ScriptRequestDetails> ReadAsync(ClaimsPrincipal caller, LoadOperation<ScriptRequest> operation) {
         await foreach (ScriptRequest row in operation.ExecuteEntitiesAsync())
-            yield return await ShownAsync(caller, row);
+            yield return await ShownAsync(caller, row, false);
     }
 
-    async Task<ScriptRequestDetails> ShownAsync(ClaimsPrincipal caller, ScriptRequest row) =>
-        ReadsContent(caller, row) ? await DetailsAsync(row) : Summary(row);
+    async Task<ScriptRequestDetails> ShownAsync(ClaimsPrincipal caller, ScriptRequest row, bool differences = true) =>
+        ReadsContent(caller, row) ? await DetailsAsync(row, differences) : Summary(row);
 
     ScriptRequestDetails Summary(ScriptRequest row) => new() {
         Id = row.Id,
@@ -432,7 +443,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         Path = PagePath(row.Id)
     };
 
-    async Task<ScriptRequestDetails> DetailsAsync(ScriptRequest row) {
+    async Task<ScriptRequestDetails> DetailsAsync(ScriptRequest row, bool differences = true) {
         ScriptRequestDetails details = Summary(row);
         details.Script = row.Script;
         details.Text = row.Text;
@@ -440,6 +451,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         details.Shipped = await catalog.OffersAsync(row.Script, row.Text, row.Declaration);
         details.Checksum = details.Kind == ScriptKind ? null : Checksum(row);
         details.Parameters = Json.Read<Dictionary<string, string>>(row.Parameters);
+        details.Files = differences ? Files(row)?.Select(ScriptDifference.Of).ToArray() : null;
         details.Link = row.Link;
         details.Reason = row.Reason;
         details.RequesterId = row.RequesterId;
