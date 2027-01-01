@@ -69,13 +69,15 @@ public static class ScriptCallCheck {
         List<(string Field, string Name, bool BuiltIn, bool Volatile)> calls = await CallsAsync(transaction, Checked, ct);
         await transaction.RollbackAsync(Savepoint, ct);
 
-        string[] refused = calls.Where(call => !Allowed(call.Field, call.Name, call.BuiltIn, call.Volatile))
-            .Select(call => call.Name).Distinct().Order(StringComparer.Ordinal).ToArray();
+        (string Name, bool BuiltIn)[] refused = calls.Where(call => !Allowed(call.Field, call.Name, call.BuiltIn, call.Volatile))
+            .Select(call => (call.Name, call.BuiltIn)).Distinct().ToArray();
         if (refused.Length == 0)
             return null;
 
         logger.LogInformation("event=script-request.change.call-refused id={Id}", id);
-        string names = string.Join(", ", refused.Where(name => Name.IsMatch(name)).Take(5));
+        string names = string.Join(", ", refused.Where(function => Name.IsMatch(function.Name))
+            .Select(function => function.BuiltIn ? function.Name : $"{function.Name} (not built in)")
+            .Order(StringComparer.Ordinal).Take(5));
         return ScriptStatement.NotRun(names.Length == 0
             ? "DiVoid did not run the statement: it calls a function which is not allowed"
             : $"DiVoid did not run the statement: it calls functions which are not allowed: {names}");

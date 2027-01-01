@@ -69,7 +69,7 @@ public sealed class ScriptCallCheckTests {
 
         ScriptOutcome? outcome = await CheckAsync(database, statement);
 
-        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}{named}\nNothing changed."));
+        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}{named} (not built in)\nNothing changed."));
     }
 
     [TestCase("UPDATE item SET name = lower(trim(coalesce(name, chr(65), format('%s', now()))))"), Parallelizable, Category("Unit")]
@@ -137,7 +137,7 @@ public sealed class ScriptCallCheckTests {
         ScriptRequest row = await ChangeAsync(fixture, $"UPDATE item SET name = {name}(1, 2, 3) WHERE id = 1");
 
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
-        Assert.That(row.Output, Is.EqualTo($"{Refusal}{name}\nNothing changed."));
+        Assert.That(row.Output, Is.EqualTo($"{Refusal}{name} (not built in)\nNothing changed."));
         Assert.That(database.Scalar<bool>("SELECT is_called FROM item_ids"), Is.False);
         Assert.That(database.Items(), Is.EqualTo(Unchanged));
     }
@@ -152,7 +152,30 @@ public sealed class ScriptCallCheckTests {
         ScriptOutcome? outcome = await CheckAsync(database,
             "UPDATE item SET id = own(1) + own('a'::text) + (SELECT zeta(id) FROM item)");
 
-        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}own, zeta\nNothing changed."));
+        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}own (not built in), zeta (not built in)\nNothing changed."));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RefuseAsync_OwnFunctionNamedLikeARefusedBuiltIn_NamesBothApart() {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("CREATE FUNCTION public.pg_sleep(text) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT 1'");
+
+        ScriptOutcome? outcome = await CheckAsync(database, "UPDATE item SET name = pg_sleep('a'::text)::text || pg_sleep(0)::text");
+
+        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}pg_sleep, pg_sleep (not built in)\nNothing changed."));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RefuseAsync_OwnFunctionWithAnotherSignatureThanTheBuiltIn_IsPickedUnlessTheBuiltInIsQualified() {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("CREATE FUNCTION public.date_trunc(text, date) RETURNS date LANGUAGE sql IMMUTABLE AS 'SELECT $2'");
+
+        ScriptOutcome? plain = await CheckAsync(database, "UPDATE item SET name = date_trunc('month', current_date)::text");
+        ScriptOutcome? qualified = await CheckAsync(database,
+            "UPDATE item SET name = pg_catalog.date_trunc('month', current_date)::text");
+
+        Assert.That(plain?.Output, Is.EqualTo($"{Refusal}date_trunc (not built in)\nNothing changed."));
+        Assert.That(qualified, Is.Null);
     }
 
     [Test, Parallelizable, Category("Unit")]
