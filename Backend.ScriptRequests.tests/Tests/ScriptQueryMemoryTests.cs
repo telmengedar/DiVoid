@@ -46,7 +46,7 @@ public sealed class ScriptQueryMemoryTests {
     public async Task ApproveAsync_HugeNoticeIsNotLoaded_AndTheResultIsStored() {
         using QueryDatabase database = new();
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: database.Settings());
-        ScriptRequestDetails request = await ScriptQueryRequests.WaitingAsync(fixture, "SELECT shout(100000000) AS told");
+        ScriptRequestDetails request = await ScriptQueryRequests.WaitingAsync(fixture, "SELECT told FROM shouting");
         long before = GC.GetTotalAllocatedBytes(true);
 
         await ScriptQueryRequests.YesAsync(fixture, request.Id, request.Checksum);
