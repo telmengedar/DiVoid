@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Pooshit.Http;
 using Pooshit.Http.Paths;
 using Pooshit.Json;
+using Pooshit.Ocelot.Clients;
 
 namespace Backend.tests.Tests;
 
@@ -47,6 +48,22 @@ public sealed class ScriptRequestWithdrawalTests {
         Assert.That(await ListedAsync(fixture, "withdrawn"), Is.EqualTo(new[] { id }));
         Assert.That(await fixture.MessagesAsync(), Is.Empty);
         Assert.That(fixture.Logs.Messages, Has.Some.EqualTo($"event=script-request.withdraw id={id} requester={fixture.AgentId}"));
+    }
+
+    [TestCase(false), Parallelizable, Category("Unit")]
+    [TestCase(true)]
+    public async Task WithdrawAsync_OneOfSeveralWaiting_LeavesTheOthers(bool postgres) {
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres);
+        long own = (await fixture.RequestAsync()).Id;
+        long withdrawn = (await fixture.RequestAsync()).Id;
+        long foreign = (await fixture.RequestAsync(requesterId: 1000)).Id;
+
+        (HttpStatusCode status, string body) = await fixture.WithdrawAsync(withdrawn, fixture.AgentKey);
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        Assert.That((await fixture.RowAsync(withdrawn)).State, Is.EqualTo(ScriptRequestState.Withdrawn));
+        Assert.That((await fixture.RowAsync(own)).State, Is.EqualTo(ScriptRequestState.Waiting));
+        Assert.That((await fixture.RowAsync(foreign)).State, Is.EqualTo(ScriptRequestState.Waiting));
     }
 
     [Test, Parallelizable, Category("Unit")]
@@ -171,6 +188,52 @@ public sealed class ScriptRequestWithdrawalTests {
             Is.EquivalentTo(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
         Assert.That((await fixture.RowAsync(id)).State,
             Is.EqualTo(ran ? ScriptRequestState.Running : ScriptRequestState.Withdrawn));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    [Description("A Yes which lands between the check and the write wins. Needs PostgreSQL: a row lock holds the write back.")]
+    public async Task WithdrawAsync_YesCommittedBeforeTheWrite_Conflicts() {
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(true, expiryWorker: false);
+        long id = (await fixture.RequestAsync()).Id;
+        using Transaction yes = fixture.Database.Transaction();
+        await fixture.Database.Update<ScriptRequest>().Set(r => r.State == ScriptRequestState.Running).Where(r => r.Id == id)
+            .ExecuteAsync(yes);
+        Task<(HttpStatusCode Status, string Body)> withdrawal = fixture.WithdrawAsync(id, fixture.AgentKey);
+        long blocked = 0;
+        for (int attempt = 0; attempt < 500 && blocked == 0; attempt++) {
+            await Task.Delay(20);
+            blocked = Convert.ToInt64(await fixture.Database.DBClient.ScalarAsync(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"));
+        }
+
+        Assert.That(blocked, Is.EqualTo(1));
+
+        yes.Commit();
+        (HttpStatusCode status, string body) = await withdrawal;
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.Conflict), body);
+        Assert.That(body, Does.Contain("script_request_not_waiting"));
+        Assert.That((await fixture.RowAsync(id)).State, Is.EqualTo(ScriptRequestState.Running));
+    }
+
+    [TestCase(0, ScriptRequestState.Waiting), Parallelizable, Category("Unit")]
+    [TestCase(1, ScriptRequestState.Refused)]
+    [TestCase(2, ScriptRequestState.Expired)]
+    [TestCase(3, ScriptRequestState.Running)]
+    [TestCase(4, ScriptRequestState.Succeeded)]
+    [TestCase(5, ScriptRequestState.Failed)]
+    [TestCase(6, ScriptRequestState.Unknown)]
+    [TestCase(7, ScriptRequestState.Withdrawn)]
+    [Description("Stored rows hold the number, so a state keeps its number.")]
+    public async Task GetAsync_StoredStateNumber_ReadsAsThatState(int number, ScriptRequestState expected) {
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(expiryWorker: false);
+        long id = (await fixture.RequestAsync()).Id;
+        ScriptRequestState stored = (ScriptRequestState)number;
+        await fixture.Database.Update<ScriptRequest>().Set(r => r.State == stored).Where(r => r.Id == id).ExecuteAsync();
+
+        ScriptRequestDetails read = await fixture.ReadAsync(id);
+
+        Assert.That(read.State, Is.EqualTo(expected));
     }
 
     [Test, Parallelizable, Category("Unit")]
