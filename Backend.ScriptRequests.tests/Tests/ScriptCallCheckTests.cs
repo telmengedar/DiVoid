@@ -78,6 +78,7 @@ public sealed class ScriptCallCheckTests {
     [TestCase("UPDATE item SET id = (SELECT count(*) FROM item) + (SELECT row_number() OVER () FROM item LIMIT 1)")]
     [TestCase("UPDATE item SET id = CAST(name AS int) FROM generate_series(1, 2) n WHERE item.id = ANY (ARRAY[n])")]
     [TestCase("UPDATE item SET id = 1 WHERE id ==== 1")]
+    [TestCase("UPDATE item SET name = table_to_xmlschema('item'::regclass, true, false, '')::text")]
     public async Task RefuseAsync_HarmlessBuiltInsAndStableOperators_AreAllowed(string statement) {
         using QueryDatabase database = new(writes: true);
         database.Execute("CREATE FUNCTION even(int, int) RETURNS bool LANGUAGE sql IMMUTABLE AS 'SELECT true'; " +
@@ -86,6 +87,20 @@ public sealed class ScriptCallCheckTests {
         ScriptOutcome? outcome = await CheckAsync(database, statement);
 
         Assert.That(outcome, Is.Null);
+    }
+
+    [TestCase("table_to_xml", "to_regclass((SELECT name FROM item WHERE id = 2)), true, false, ''"), Parallelizable, Category("Unit")]
+    [TestCase("table_to_xml_and_xmlschema", "'item'::regclass, true, false, ''")]
+    [TestCase("schema_to_xml", "'public', true, false, ''")]
+    [TestCase("schema_to_xml_and_xmlschema", "'public', true, false, ''")]
+    [TestCase("database_to_xml", "true, false, ''")]
+    [TestCase("database_to_xml_and_xmlschema", "true, false, ''")]
+    public async Task RefuseAsync_BuiltInCopyingTablesItDoesNotName_IsNamed(string function, string arguments) {
+        using QueryDatabase database = new(writes: true);
+
+        ScriptOutcome? outcome = await CheckAsync(database, $"UPDATE item SET name = {function}({arguments})::text WHERE id = 1");
+
+        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}{function}\nNothing changed."));
     }
 
     [Test, Parallelizable, Category("Unit")]

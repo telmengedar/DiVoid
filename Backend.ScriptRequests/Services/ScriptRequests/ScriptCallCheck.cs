@@ -4,7 +4,7 @@ using Npgsql;
 
 namespace Backend.Services.ScriptRequests;
 
-/// <summary>Asks the server which functions a changing statement calls and refuses those which can act outside its transaction.</summary>
+/// <summary>Asks the server which functions a changing statement calls and refuses those which can act outside its transaction or copy unnamed tables.</summary>
 public static class ScriptCallCheck {
     const string Savepoint = "divoid_call_check";
     const string Probe = "pg_temp.divoid_probe";
@@ -30,6 +30,11 @@ public static class ScriptCallCheck {
         [("funcid", "pg_sleep"), ("opfuncid", "int4pl"), ("aggfnoid", "count"), ("winfnoid", "row_number")];
 
     static readonly string[] Harmless = ["random", "gen_random_uuid", "clock_timestamp"];
+    static readonly string[] CopiesUnnamedTables = [
+        "table_to_xml", "table_to_xml_and_xmlschema", "schema_to_xml", "schema_to_xml_and_xmlschema", "database_to_xml",
+        "database_to_xml_and_xmlschema"
+    ];
+
     static readonly Regex Name = new(@"^[A-Za-z0-9_]{1,63}\z", RegexOptions.CultureInvariant);
 
     /// <summary>Analyses the statement on the server without running it and leaves the transaction as it was.</summary>
@@ -77,7 +82,9 @@ public static class ScriptCallCheck {
     }
 
     static bool Allowed(string field, string name, bool builtIn, bool isVolatile) =>
-        builtIn ? !isVolatile || Harmless.Contains(name) : field == "opfuncid" && !isVolatile;
+        builtIn
+            ? isVolatile ? Harmless.Contains(name) : !CopiesUnnamedTables.Contains(name)
+            : field == "opfuncid" && !isVolatile;
 
     static async Task CreateAsync(NpgsqlTransaction transaction, string function, string body, CancellationToken ct) {
         await using NpgsqlBatch create = new(transaction.Connection, transaction);
