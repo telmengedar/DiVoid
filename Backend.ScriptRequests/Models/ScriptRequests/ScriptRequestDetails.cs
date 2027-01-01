@@ -23,7 +23,7 @@ public sealed class ScriptRequestDetails {
     /// <summary>Whether text and declaration are those of the known script shipped with the running image, false for a free change.</summary>
     public bool? Shipped { get; set; }
 
-    /// <summary>What a Yes to a free change sends back, null for a known script.</summary>
+    /// <summary>What a Yes to a free change or a request with files sends back, null otherwise.</summary>
     public string Checksum { get; set; }
 
     /// <summary>The parameter values by name.</summary>

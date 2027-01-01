@@ -5,10 +5,9 @@ namespace Backend.Services.ScriptRequests;
 
 /// <summary>Calculates what the two texts of a file differ in.</summary>
 public static partial class ScriptDifference {
-    const long MaximumCells = 4_000_000;
 
     /// <summary>The difference a file of a request makes.</summary>
-    /// <param name="file">The file with both texts.</param>
+    /// <param name="file">The file with both texts, of at most the lines a request may hold.</param>
     /// <returns>Every line of both texts in order.</returns>
     public static ScriptFileDifference Of(ScriptFile file) => new() {
         Path = file.Path,
@@ -33,16 +32,15 @@ public static partial class ScriptDifference {
     }
 
     static IEnumerable<ScriptDifferenceLine> Between(string[] before, string[] after) {
-        bool compared = (long)before.Length * after.Length <= MaximumCells;
-        int[,] common = compared ? Common(before, after) : null;
+        ushort[,] common = Common(before, after);
 
         int old = 0, next = 0;
         while (old < before.Length || next < after.Length) {
-            if (compared && old < before.Length && next < after.Length && before[old] == after[next]) {
+            if (old < before.Length && next < after.Length && before[old] == after[next]) {
                 yield return Read(ScriptLineKind.Same, before[old]);
                 old++;
                 next++;
-            } else if (old < before.Length && (next == after.Length || !compared || common[old + 1, next] >= common[old, next + 1])) {
+            } else if (old < before.Length && (next == after.Length || common[old + 1, next] >= common[old, next + 1])) {
                 yield return Read(ScriptLineKind.Removed, before[old++]);
             } else {
                 yield return Read(ScriptLineKind.Added, after[next++]);
@@ -50,12 +48,12 @@ public static partial class ScriptDifference {
         }
     }
 
-    static int[,] Common(string[] before, string[] after) {
-        int[,] common = new int[before.Length + 1, after.Length + 1];
+    static ushort[,] Common(string[] before, string[] after) {
+        ushort[,] common = new ushort[before.Length + 1, after.Length + 1];
         for (int old = before.Length - 1; old >= 0; old--)
             for (int next = after.Length - 1; next >= 0; next--)
                 common[old, next] = before[old] == after[next]
-                    ? common[old + 1, next + 1] + 1
+                    ? (ushort)(common[old + 1, next + 1] + 1)
                     : Math.Max(common[old + 1, next], common[old, next + 1]);
         return common;
     }

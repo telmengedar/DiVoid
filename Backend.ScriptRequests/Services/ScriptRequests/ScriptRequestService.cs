@@ -151,6 +151,9 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                     "The script has changed since the request. It has to be asked for again.")
                 : NotWaiting();
 
+        if (declaration.Kind == null && row.Files != null)
+            RequireChecksum(row, checksum);
+
         ScriptRun run = declaration.Kind == null ? KnownRun(row, declaration) : FreeRun(row, declaration, checksum);
 
         if (!runs.TryReserve())
@@ -326,9 +329,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         if (declaration.Kind is not (CallsKind or QueryKind))
             throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_unknown_kind",
                 "This version can not run a request of this kind.");
-        if (checksum != Checksum(row))
-            throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_checksum",
-                "The Yes does not carry the checksum of this request.");
+        RequireChecksum(row, checksum);
 
         ScriptAccess access = accesses.Find(row.Script);
         if (access == null || access.Kind != declaration.Kind || Json.WriteString(ScriptAccessList.Target(row.Script, access)) != Json.WriteString(declaration.Target))
@@ -341,8 +342,14 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     }
 
     static string Checksum(ScriptRequest row) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Json.WriteString(new object[] {
-        row.Script, row.Text, row.Declaration, row.Parameters, row.Link, row.Reason, row.RequesterId, row.Subject
+        row.Script, row.Text, row.Declaration, row.Parameters, row.Files, row.Link, row.Reason, row.RequesterId, row.Subject
     }))));
+
+    static void RequireChecksum(ScriptRequest row, string checksum) {
+        if (checksum != Checksum(row))
+            throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_checksum",
+                "The Yes does not carry the checksum of this request.");
+    }
 
     bool Waits(ScriptRequest row) => row.State == ScriptRequestState.Waiting && row.ExpiresAt > Now;
 
@@ -449,7 +456,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         details.Text = row.Text;
         details.Declaration = row.Declaration;
         details.Shipped = await catalog.OffersAsync(row.Script, row.Text, row.Declaration);
-        details.Checksum = details.Kind == ScriptKind ? null : Checksum(row);
+        details.Checksum = details.Kind == ScriptKind && row.Files == null ? null : Checksum(row);
         details.Parameters = Json.Read<Dictionary<string, string>>(row.Parameters);
         details.Files = differences ? Files(row)?.Select(ScriptDifference.Of).ToArray() : null;
         details.Link = row.Link;

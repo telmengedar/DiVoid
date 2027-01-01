@@ -35,7 +35,7 @@ public interface IScriptRequestService {
     /// <summary>Says Yes to a waiting request and starts its script or its calls once.</summary>
     /// <param name="caller">The principal of the request which decides.</param>
     /// <param name="id">The identifier.</param>
-    /// <param name="checksum">The checksum a free change was read with, not looked at for a known script.</param>
+    /// <param name="checksum">The checksum a free change or a request with files was read with, not looked at otherwise.</param>
     /// <returns>The running request.</returns>
     Task<ScriptRequestDetails> ApproveAsync(ClaimsPrincipal caller, long id, string checksum);
 

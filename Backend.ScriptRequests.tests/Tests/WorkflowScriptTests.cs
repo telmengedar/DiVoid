@@ -22,7 +22,7 @@ public sealed class WorkflowScriptTests {
     static ScriptFile File(string path, string oldText, string newText) => new() { Path = path, OldText = oldText, NewText = newText };
 
     static async Task<ScriptRequestFixture> HostAsync(GitHubStandIn github) {
-        github.HoldsWorkflows = true;
+        github.Workflows = "write";
         ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(github: github, processes: new ProcessScriptRunner(new ScriptLimits()));
         fixture.UseShipped("workflow");
         return fixture;
@@ -31,8 +31,9 @@ public sealed class WorkflowScriptTests {
     static async Task<ScriptRequest> RunAsync(ScriptRequestFixture fixture, string target, params ScriptFile[] files) {
         (HttpStatusCode created, string body) = await fixture.WorkflowAsync(target, files);
         Assert.That(created, Is.EqualTo(HttpStatusCode.OK), body);
-        long id = Json.Read<ScriptRequestDetails>(body).Id;
-        (HttpStatusCode approved, string answer) = await fixture.ApproveAsync(id, fixture.Token(fixture.ReleaserId));
+        ScriptRequestDetails request = Json.Read<ScriptRequestDetails>(body);
+        long id = request.Id;
+        (HttpStatusCode approved, string answer) = await fixture.ApproveAsync(id, fixture.Token(fixture.ReleaserId), request.Checksum);
         Assert.That(approved, Is.EqualTo(HttpStatusCode.OK), answer);
 
         ScriptRequest row = await fixture.RowAsync(id);
@@ -239,6 +240,36 @@ public sealed class WorkflowScriptTests {
         Assert.That(repository.Read("dev", Ci), Is.EqualTo("on: fork\n"), row.Output);
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
         Assert.That(row.Output, Does.Contain("the push to dev was not confirmed").And.Not.Contain("Done:"));
+    }
+
+    [Test, Category("Unit")]
+    public async Task ApproveAsync_ExecutableWorkflowChanged_BecomesANormalFile() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        WorkflowRepository repository = WorkflowRepository.Create(github.Root);
+        string before = repository.Mode("dev", Old);
+        using ScriptRequestFixture fixture = await HostAsync(github);
+
+        ScriptRequest row = await RunAsync(fixture, "dev", File(Old, OldText, "on: fork\n"));
+
+        Assert.That(before, Is.EqualTo("100755"));
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(repository.Mode("dev", Old), Is.EqualTo("100644"));
+    }
+
+    [Test, Category("Unit")]
+    public async Task ApproveAsync_PushDeclinedByTheServer_IsUnknown() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        WorkflowRepository repository = WorkflowRepository.Create(github.Root);
+        string dev = repository.Head("dev");
+        repository.DeclinePushes();
+        using ScriptRequestFixture fixture = await HostAsync(github);
+
+        ScriptRequest row = await RunAsync(fixture, "dev", File(Ci, CiText, "on: fork\n"));
+
+        Assert.That(row.Output, Does.Contain("[remote rejected]"));
+        Assert.That(row.Output, Does.EndWith("the push to dev was not confirmed\n").And.Not.Contain("Done:"));
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
+        Assert.That(repository.Head("dev"), Is.EqualTo(dev));
     }
 
     [Test, Category("Unit")]

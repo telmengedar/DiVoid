@@ -261,19 +261,89 @@ public sealed class WorkflowRequestTests {
             Is.EqualTo(new[] { "Same a", "Removed b", "Same c", "Same d", "Added x", "Same e" }));
     }
 
-    [Test, Parallelizable, Category("Unit")]
-    public void Of_MoreDifferingLinesThanAreCompared_ShowsAllOfThemRemovedAndThenAdded() {
-        string oldText = "head\nshared\n" + string.Concat(Enumerable.Range(0, 2100).Select(index => $"old {index}\n")) + "tail\n";
-        string newText = "head\n" + string.Concat(Enumerable.Range(0, 2100).Select(index => $"new {index}\n")) + "shared\ntail\n";
-
+    [TestCase("  a\nb\nc\n", " a\nb\nc\n", "-  a|+ a| b| c"), Parallelizable, Category("Unit")]
+    [TestCase("a\n  b\nc\n", "a\n b\nc\n", " a|-  b|+ b| c")]
+    [TestCase("a\nb\n    if: x\n", "a\nb\n  if: x\n", " a| b|-    if: x|+  if: x")]
+    [TestCase("a\nb\nc\n", "A\nb\nc\n", "-a|+A| b| c")]
+    [TestCase("a\nb\nc\n", "a\nB\nc\n", " a|-b|+B| c")]
+    [TestCase("a\nb\nc\n", "a\nb\nC\n", " a| b|-c|+C")]
+    [TestCase("a \nb\n", "a\nb\n", "-a |+a| b")]
+    [TestCase("a\n\tb\n", "a\n b\n", " a|-\tb|+ b")]
+    [TestCase("1\n  m\n2\n", "one\n m\ntwo\n", "-1|-  m|-2|+one|+ m|+two")]
+    [TestCase("1\nm\n2\n", "one\nM\ntwo\n", "-1|-m|-2|+one|+M|+two")]
+    [TestCase("a\n\n\nb\n", "a\n\nb\n", " a| |-| b")]
+    [TestCase("a\n\nb\n", "a\n\n\nb\n", " a| |+| b")]
+    [TestCase("a\na\nb\n", "a\nb\n", " a|-a| b")]
+    [TestCase("a\nb\n", "a\na\nb\n", " a|+a| b")]
+    [TestCase("a\nb\nb\nc\n", "a\nb\nc\n", " a| b|-b| c")]
+    [TestCase("a\nb\nb\n", "a\nb\n", " a| b|-b")]
+    [TestCase("a\nb\n", "a\nb\nb\n", " a| b|+b")]
+    [TestCase("x\nx\n", "x\n", " x|-x")]
+    [TestCase("x\n", "x\nx\n", " x|+x")]
+    public void Of_SmallOrRepeatedChange_ShowsExactlyThatLineAsChanged(string oldText, string newText, string shown) {
         ScriptFileDifference difference = ScriptDifference.Of(File(oldText: oldText, newText: newText));
 
-        Assert.That(difference.Lines.Select(line => line.Kind), Is.EqualTo(new[] { ScriptLineKind.Same }
-            .Concat(Enumerable.Repeat(ScriptLineKind.Removed, 2101))
-            .Concat(Enumerable.Repeat(ScriptLineKind.Added, 2101))
-            .Append(ScriptLineKind.Same)));
-        Assert.That(Rebuilt(difference, ScriptLineKind.Added), Is.EqualTo(oldText));
-        Assert.That(Rebuilt(difference, ScriptLineKind.Removed), Is.EqualTo(newText));
+        Assert.That(string.Join('|', difference.Lines.Select(line => $"{" +-"[(int)line.Kind]}{line.Text}")), Is.EqualTo(shown));
+    }
+
+    [TestCase(1500, "\n", HttpStatusCode.OK), Parallelizable, Category("Unit")]
+    [TestCase(1501, "\n", HttpStatusCode.BadRequest)]
+    [TestCase(1500, "", HttpStatusCode.OK)]
+    [TestCase(1501, "", HttpStatusCode.BadRequest)]
+    public async Task CreateAsync_TextAtAndAboveTheMostLines_IsTakenAndRefused(int lines, string end, HttpStatusCode expected) {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        string text = string.Join('\n', Enumerable.Repeat("x", lines)) + end;
+
+        (HttpStatusCode newStatus, string newBody) = await fixture.WorkflowAsync("dev", File(newText: text));
+        (HttpStatusCode oldStatus, string oldBody) = await fixture.WorkflowAsync("dev", File(oldText: text));
+
+        Assert.That(newStatus, Is.EqualTo(expected), newBody);
+        Assert.That(oldStatus, Is.EqualTo(expected), oldBody);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_WorkflowChangeWithoutOrWithOtherChecksum_ConflictsAndStartsNothing() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        ScriptRequestDetails request = await CreatedAsync(fixture, File());
+        ScriptRequestDetails other = await CreatedAsync(fixture, File(newText: "c\n"));
+        Assert.That(request.Checksum, Does.Match("^[0-9a-f]{64}$").And.Not.EqualTo(other.Checksum));
+
+        foreach (string? checksum in new[] { null, "", other.Checksum }) {
+            (HttpStatusCode status, string body) = await fixture.ApproveAsync(request.Id, fixture.Token(fixture.ReleaserId), checksum);
+
+            Assert.That(status, Is.EqualTo(HttpStatusCode.Conflict), body);
+            Assert.That(body, Does.Contain("script_request_checksum"));
+        }
+
+        Assert.That((await fixture.RowAsync(request.Id)).State, Is.EqualTo(ScriptRequestState.Waiting));
+        Assert.That(github.Grants, Is.Empty);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_FilesChangedSinceTheRead_Conflicts() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        ScriptRequestDetails request = await CreatedAsync(fixture, File());
+        string files = Json.WriteString(new[] { File(newText: "other\n") });
+        await fixture.Database.Update<ScriptRequest>().Set(row => row.Files == files).Where(row => row.Id == request.Id).ExecuteAsync();
+
+        (HttpStatusCode status, string body) = await fixture.ApproveAsync(request.Id, fixture.Token(fixture.ReleaserId), request.Checksum);
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.Conflict), body);
+        Assert.That(body, Does.Contain("script_request_checksum"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task GetAsync_Promote_CarriesNoChecksum() {
+        await using GitHubStandIn github = await GitHubStandIn.StartAsync();
+        using ScriptRequestFixture fixture = await HostAsync(github);
+        ScriptRequestDetails created = await fixture.RequestAsync();
+
+        ScriptRequestDetails read = await fixture.ReadAsync(created.Id);
+
+        Assert.That(read.Checksum, Is.Null);
     }
 
     [Test, Parallelizable, Category("Unit")]

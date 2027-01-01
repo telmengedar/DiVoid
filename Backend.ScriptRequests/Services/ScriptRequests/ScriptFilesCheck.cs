@@ -8,6 +8,7 @@ namespace Backend.Services.ScriptRequests;
 public static partial class ScriptFilesCheck {
     const int MaximumFiles = 5;
     const int MaximumBytes = 60 * 1024;
+    const int MaximumLines = 1500;
     static readonly UTF8Encoding Strict = new(false, true);
 
     /// <summary>Refuses files which are not allowed.</summary>
@@ -36,6 +37,8 @@ public static partial class ScriptFilesCheck {
             throw new ArgumentException($"A text of '{path}' holds a control character other than tab and line break");
         if (Strict.GetByteCount(text) > MaximumBytes)
             throw new ArgumentException($"A text of '{path}' exceeds {MaximumBytes} bytes");
+        if (text.AsSpan().Count('\n') + (text.Length > 0 && text[^1] != '\n' ? 1 : 0) > MaximumLines)
+            throw new ArgumentException($"A text of '{path}' exceeds {MaximumLines} lines");
     }
 
     [GeneratedRegex(@"^\.github/workflows/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}\.(yml|yaml)\z")]

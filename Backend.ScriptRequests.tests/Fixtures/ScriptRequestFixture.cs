@@ -306,9 +306,11 @@ public sealed class ScriptRequestFixture : IDisposable {
     /// <summary>Says Yes over HTTP.</summary>
     /// <param name="id">The request.</param>
     /// <param name="bearer">The key or token.</param>
+    /// <param name="checksum">The checksum sent with it, no body without one.</param>
     /// <returns>Status and text of the answer.</returns>
-    public Task<(HttpStatusCode Status, string Body)> ApproveAsync(long id, string bearer) =>
-        SendAsync(HttpMethod.Post, Url(id.ToString(), "approval"), bearer);
+    public Task<(HttpStatusCode Status, string Body)> ApproveAsync(long id, string bearer, string? checksum = null) =>
+        SendAsync(HttpMethod.Post, Url(id.ToString(), "approval"), bearer,
+            checksum == null ? null : Json.WriteString(new ScriptApproval { Checksum = checksum }));
 
     /// <summary>Waits until a request is stored with a state.</summary>
     /// <param name="id">The request.</param>

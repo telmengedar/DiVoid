@@ -50,8 +50,8 @@ public sealed class GitHubStandIn : IAsyncDisposable {
     /// <summary>What was asked for with each token, as JSON.</summary>
     public ConcurrentQueue<string> Grants { get; } = new();
 
-    /// <summary>Whether the installation holds the right to change workflow files.</summary>
-    public bool HoldsWorkflows { get; set; }
+    /// <summary>What the installation may do with workflow files, null for nothing.</summary>
+    public string? Workflows { get; set; }
 
     /// <summary>Whether revoking a token answers with an error.</summary>
     public bool RefusesRevocation { get; set; }
@@ -118,7 +118,7 @@ public sealed class GitHubStandIn : IAsyncDisposable {
     IResult Installation(HttpRequest request, string owner, string name) {
         if (!IsApp(request))
             return Results.StatusCode(401);
-        string workflows = HoldsWorkflows ? ",\"workflows\":\"write\"" : "";
+        string workflows = Workflows == null ? "" : $",\"workflows\":\"{Workflows}\"";
         return $"{owner}/{name}" == Repository
             ? Results.Text($"{{\"id\":7,\"permissions\":{{\"contents\":\"write\"{workflows}}}}}", "application/json")
             : Results.NotFound();
@@ -131,7 +131,7 @@ public sealed class GitHubStandIn : IAsyncDisposable {
         using StreamReader reader = new(request.Body);
         string grant = await reader.ReadToEndAsync();
         Grants.Enqueue(grant);
-        if (!HoldsWorkflows && grant.Contains("\"workflows\""))
+        if (Workflows != "write" && grant.Contains("\"workflows\""))
             return Results.StatusCode(422);
 
         string token = "ghs_" + Guid.NewGuid().ToString("N");

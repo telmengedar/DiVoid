@@ -40,8 +40,9 @@ public sealed class WorkflowRepository {
         repository.Write(".github/dependabot.yml", "version: 2\n");
         repository.Write("src/deep/code.txt", "code\n");
         repository.Write("readme \"odd\"\n\tname", "odd\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(Path.Combine(repository.work, Old), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         Git(repository.work, "add", "--all");
-        Git(repository.work, "update-index", "--chmod=+x", Old);
         Git(repository.work, "commit", "--quiet", "-m", "Initial state");
         Git(repository.work, "push", "--quiet", "origin", "master");
         if (dev) {
@@ -50,6 +51,20 @@ public sealed class WorkflowRepository {
         }
 
         return repository;
+    }
+
+    /// <summary>The mode of a file of a branch.</summary>
+    /// <param name="branch">The branch.</param>
+    /// <param name="path">The file.</param>
+    /// <returns>The mode as git writes it.</returns>
+    public string Mode(string branch, string path) => Git(bare, "ls-tree", "refs/heads/" + branch, path).Split(' ')[0];
+
+    /// <summary>Makes the served repository decline every push.</summary>
+    public void DeclinePushes() {
+        string hook = Path.Combine(bare, "hooks", "pre-receive");
+        File.WriteAllText(hook, "#!/bin/sh\nexit 1\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserExecute);
     }
 
     /// <summary>Commits a file to a branch and serves it.</summary>

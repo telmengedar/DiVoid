@@ -5,6 +5,6 @@ namespace Backend.Models.ScriptRequests;
 /// <summary>The Yes to a script request.</summary>
 [ReflectType]
 public sealed class ScriptApproval {
-    /// <summary>The checksum the free change was read with; a known script needs none.</summary>
+    /// <summary>The checksum a free change or a request with files was read with; other requests need none.</summary>
     public string Checksum { get; set; }
 }

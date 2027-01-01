@@ -91,11 +91,12 @@ public sealed class ScriptRequestGitHubTests {
         Assert.That(github.Grants.Single(), Is.EqualTo("{\"repositories\":[\"name\"],\"permissions\":{\"contents\":\"write\"}}"));
     }
 
-    [TestCase(false, "{\"contents\":\"write\"}"), Parallelizable, Category("Unit")]
-    [TestCase(true, "{\"contents\":\"write\",\"workflows\":\"write\"}")]
-    public async Task ApproveAsync_Promote_AsksForTheWorkflowRightOnlyWhenTheAppHoldsIt(bool held, string permissions) {
+    [TestCase(null, "{\"contents\":\"write\"}"), Parallelizable, Category("Unit")]
+    [TestCase("read", "{\"contents\":\"write\"}")]
+    [TestCase("write", "{\"contents\":\"write\",\"workflows\":\"write\"}")]
+    public async Task ApproveAsync_Promote_AsksForTheWorkflowRightOnlyWhenTheAppMayWriteThem(string? held, string permissions) {
         await using GitHubStandIn github = await GitHubStandIn.StartAsync();
-        github.HoldsWorkflows = held;
+        github.Workflows = held;
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(github: github);
         ScriptRequestDetails request = await ApprovedAsync(fixture);
 
@@ -110,7 +111,7 @@ public sealed class ScriptRequestGitHubTests {
     [Test, Parallelizable, Category("Unit")]
     public async Task ApproveAsync_ScriptWithoutTheWorkflowMark_AsksForContentsOnlyThoughTheAppHoldsTheRight() {
         await using GitHubStandIn github = await GitHubStandIn.StartAsync();
-        github.HoldsWorkflows = true;
+        github.Workflows = "write";
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(github: github);
         fixture.UseShippedPromote();
         string declaration = Path.Combine(fixture.Scripts, "promote.json");
@@ -132,14 +133,15 @@ public sealed class ScriptRequestGitHubTests {
     [Test, Parallelizable, Category("Unit")]
     public async Task ApproveAsync_WorkflowChange_RunsWithTheWorkflowRightAndTheFrozenFiles() {
         await using GitHubStandIn github = await GitHubStandIn.StartAsync();
-        github.HoldsWorkflows = true;
+        github.Workflows = "write";
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(github: github);
         fixture.UseShipped("workflow");
         (HttpStatusCode created, string body) = await fixture.WorkflowAsync("dev",
             new ScriptFile { Path = ".github/workflows/ci.yml", OldText = "a\n", NewText = "b\n" });
         Assert.That(created, Is.EqualTo(HttpStatusCode.OK), body);
-        long id = Json.Read<ScriptRequestDetails>(body).Id;
-        (HttpStatusCode approved, string answer) = await fixture.ApproveAsync(id, fixture.Token(fixture.ReleaserId));
+        ScriptRequestDetails request = Json.Read<ScriptRequestDetails>(body);
+        long id = request.Id;
+        (HttpStatusCode approved, string answer) = await fixture.ApproveAsync(id, fixture.Token(fixture.ReleaserId), request.Checksum);
         Assert.That(approved, Is.EqualTo(HttpStatusCode.OK), answer);
 
         await fixture.WaitForRunsAsync(1);
@@ -161,8 +163,9 @@ public sealed class ScriptRequestGitHubTests {
         (HttpStatusCode created, string body) = await fixture.WorkflowAsync("dev",
             new ScriptFile { Path = ".github/workflows/ci.yml", OldText = "a\n", NewText = "b\n" });
         Assert.That(created, Is.EqualTo(HttpStatusCode.OK), body);
-        long id = Json.Read<ScriptRequestDetails>(body).Id;
-        (HttpStatusCode approved, string answer) = await fixture.ApproveAsync(id, fixture.Token(fixture.ReleaserId));
+        ScriptRequestDetails request = Json.Read<ScriptRequestDetails>(body);
+        long id = request.Id;
+        (HttpStatusCode approved, string answer) = await fixture.ApproveAsync(id, fixture.Token(fixture.ReleaserId), request.Checksum);
         Assert.That(approved, Is.EqualTo(HttpStatusCode.OK), answer);
 
         ScriptRequest row = await fixture.WaitForAsync(id, ScriptRequestState.Failed);
