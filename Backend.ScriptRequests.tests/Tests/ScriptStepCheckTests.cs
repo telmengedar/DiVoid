@@ -234,11 +234,66 @@ public sealed class ScriptStepCheckTests {
     [TestCase("{\"name\":\"a\\rb\"}")]
     [TestCase("{\"name\":\"\\u00d7\"}")]
     [TestCase("\"\\u200b\"")]
+    [TestCase("{\"name\":\"\\u201d\"}")]
+    [TestCase("{\"name\":\"\u201d\"}")]
+    [TestCase("{\"name\":\"\\u2010\"}")]
+    [TestCase("{\"name\":\"\\u2012\"}")]
+    [TestCase("{\"name\":\"\\u2015\"}")]
+    [TestCase("{\"name\":\"\\u2212\"}")]
+    [TestCase("{\"name\":\"\\u201b\"}")]
+    [TestCase("{\"name\":\"\\u201f\"}")]
+    [TestCase("{\"name\":\"\\u2025\"}")]
+    [TestCase("{\"name\":\"\\u00a0\"}")]
+    [TestCase("{\"name\":\"\\u2009\"}")]
+    [TestCase("{\"name\":\"\\u202f\"}")]
+    [TestCase("{\"name\":\"\\u00ad\"}")]
+    [TestCase("{\"name\":\"\\u2066\"}")]
     public void Freeze_ForeignLettersAreRefusedAlsoAsEscapes_InBodies(string body) =>
+        Assert.That(Refused(Call("POST", "/v1/items", body)), Does.Contain("may only hold printable ASCII"));
+
+    [TestCase('\u00a7'), Parallelizable, Category("Unit")]
+    [TestCase('\u00ab')]
+    [TestCase('\u00b0')]
+    [TestCase('\u00bb')]
+    [TestCase('\u2013')]
+    [TestCase('\u2014')]
+    [TestCase('\u2018')]
+    [TestCase('\u2019')]
+    [TestCase('\u201a')]
+    [TestCase('\u201c')]
+    [TestCase('\u201e')]
+    [TestCase('\u2026')]
+    [TestCase('\u2039')]
+    [TestCase('\u203a')]
+    [TestCase('\u20ac')]
+    public void Freeze_GermanPunctuationInAValue_IsTakenLiteralAndEscaped(char sign) {
+        string literal = $"{{\"a\":\"x{sign}y\"}}";
+
+        Assert.That(Freeze(Call("POST", "/v1/items", literal)).Single().Body, Is.EqualTo(literal));
+        Assert.That(Freeze(Call("POST", "/v1/items", $"{{\"a\":\"x\\u{(int)sign:x4}y\"}}")).Single().Body, Is.EqualTo(literal));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public void Freeze_GermanPunctuationInOldNewAndExpectedValues_IsTaken() {
+        const string value = "\"Egal \u2013 Umzug m\u00f6glich\"";
+
+        ScriptStep change = Freeze(Change("/v1/specs/1", value, value, "a")).Single();
+        ScriptCondition condition = Condition("PATCH", "/v1/items/1", "{\"a\":1}", When("/v1/items/1", "value", value, "a"));
+
+        Assert.That(change.Old, Is.EqualTo(value));
+        Assert.That(change.New, Is.EqualTo(value));
+        Assert.That(condition.Value, Is.EqualTo(value));
+    }
+
+    [TestCase("{\"a\u2013b\":1}"), Parallelizable, Category("Unit")]
+    [TestCase("{\"a\\u2013b\":1}")]
+    [TestCase("[{\"x\":{\"\u20ac\":1}}]")]
+    public void Freeze_GermanPunctuationInAPropertyName_IsRefused(string body) =>
         Assert.That(Refused(Call("POST", "/v1/items", body)), Does.Contain("may only hold printable ASCII"));
 
     [Test, Parallelizable, Category("Unit")]
     public void Freeze_ForeignLettersInAFieldName_IsRefused() {
+        Assert.That(Refused(Change("/v1/specs/1", null, "1", "a\u2013b")), Does.Contain("may only hold printable ASCII"));
         Assert.That(Refused(Change("/v1/specs/1", null, "1", "\u0430")), Does.Contain("may only hold printable ASCII"));
         Assert.That(Refused(Call("POST", "/v1/items", null, When("/v1/items/1", "empty", null, "\u0430"))),
             Does.Contain("may only hold printable ASCII"));
@@ -405,10 +460,12 @@ public sealed class ScriptStepCheckTests {
     public void Freeze_StepCountAndLength_AreLimited() {
         ScriptStepParameters step = Call("POST", "/v1/items");
 
-        Assert.That(Freeze(Enumerable.Repeat(step, 10).ToArray()), Has.Length.EqualTo(10));
-        Assert.That(Refused(Enumerable.Repeat(step, 11).ToArray()), Does.Contain("1 to 10 steps"));
-        Assert.That(Refused(), Does.Contain("1 to 10 steps"));
-        Assert.That(Refused(Call("POST", "/v1/items", $"\"{new string('a', 4000)}\"")), Does.Contain("4000 characters"));
+        Assert.That(Freeze(Enumerable.Repeat(step, 50).ToArray()), Has.Length.EqualTo(50));
+        Assert.That(Refused(Enumerable.Repeat(step, 51).ToArray()), Does.Contain("1 to 50 steps"));
+        Assert.That(Refused(), Does.Contain("1 to 50 steps"));
+        int rest = 20_000 - "POST".Length - "/v1/items".Length;
+        Assert.That(Freeze(Call("POST", "/v1/items", $"\"{new string('a', rest - 2)}\"")), Has.Length.EqualTo(1));
+        Assert.That(Refused(Call("POST", "/v1/items", $"\"{new string('a', rest - 1)}\"")), Does.Contain("20000 characters"));
     }
 
     [Test, Parallelizable, Category("Unit")]

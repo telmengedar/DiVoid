@@ -281,8 +281,8 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     ScriptRequest Free(ScriptRequestParameters request) {
         if (request.Reason.Length > MaximumFreeReasonLength)
             throw new ArgumentException($"The reason of a free change must not exceed {MaximumFreeReasonLength} characters");
-        ScriptText.Require(request.Reason, "The reason");
-        ScriptText.Require(request.Subject, "The subject");
+        ScriptText.RequireProse(request.Reason, "The reason");
+        ScriptText.RequireProse(request.Subject, "The subject");
         ScriptAccess access = accesses.Find(request.Access)
                               ?? throw new ArgumentException($"Unknown access '{request.Access}'");
         bool query = access.Kind == QueryKind;

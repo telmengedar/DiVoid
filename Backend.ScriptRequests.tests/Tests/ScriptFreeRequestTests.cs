@@ -60,6 +60,38 @@ public sealed class ScriptFreeRequestTests {
         Assert.That(api.Writes, Has.Length.EqualTo(2));
     }
 
+    static ScriptStepParameters ChangeOfLength(int number, int length) {
+        string path = $"/v1/specs/{number}";
+        int values = length - path.Length - "value".Length - 4;
+        return Change(path, $"\"{new string('<', values / 2)}\"", $"\"{new string('ü', values - values / 2)}\"", "value");
+    }
+
+    [TestCase(false), Parallelizable, Category("Unit")]
+    [TestCase(true)]
+    public async Task ApproveAsync_MostStepsOfTheGreatestLength_RunsThemAllAndShowsEverything(bool postgres) {
+        using ApiStandIn api = new();
+        ScriptStepParameters[] steps = Enumerable.Range(1, 50).Select(number => ChangeOfLength(number, 400)).ToArray();
+        foreach (ScriptStepParameters step in steps)
+            api.Records[step.Path] = $"{{\"value\":{step.Old}}}";
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres, api: api);
+        ScriptRequestDetails request = await WaitingAsync(fixture, steps);
+
+        (HttpStatusCode status, string body) = await YesAsync(fixture, request.Id, request.Checksum);
+        ScriptRequest row = await fixture.WaitForAsync(request.Id, ScriptRequestState.Succeeded);
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        Assert.That(steps.Sum(step => step.Path.Length + step.Old.Length + step.New.Length + step.Field[0].Length), Is.EqualTo(20_000));
+        Assert.That(row.Output, Is.EqualTo(string.Join('\n', Enumerable.Range(1, 50).Select(number => $"step {number}: accepted with 200"))));
+        Assert.That(api.Writes.Select(write => write.Target), Is.EqualTo(steps.Select(step => step.Path)));
+        Assert.That(api.Requests, Has.Count.EqualTo(1 + 4 * 50));
+        ScriptRequestDetails read = await fixture.ReadAsync(request.Id);
+        Assert.That(read.Text, Is.EqualTo(request.Text));
+        Assert.That(Json.Read<ScriptStep[]>(read.Text).Select(step => step.New), Is.EqualTo(steps.Select(step => step.New)));
+        Assert.That(read.Output, Is.EqualTo(row.Output));
+        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
+            $"Script request {request.Id} was released.\nState: succeeded\nPage: /script-requests/{request.Id}"));
+    }
+
     [Test, Parallelizable, Category("Unit")]
     public async Task CreateAsync_FreeChange_FreezesStepsAndTargetWithoutSecrets() {
         using ApiStandIn api = new();
@@ -291,6 +323,28 @@ public sealed class ScriptFreeRequestTests {
         Assert.That(longer, Is.EqualTo(HttpStatusCode.BadRequest), longerBody);
         Assert.That(subject, Is.EqualTo(HttpStatusCode.BadRequest), subjectBody);
         Assert.That((await CreateAsync(fixture, Body(reason: new string('r', 1000)))).Status, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_GermanPunctuation_IsComparedAndSentAsItStands() {
+        const string option = "Egal \u2013 Umzug m\u00f6glich";
+        using ApiStandIn api = new();
+        api.Records["/v1/items/1"] = $"{{\"a\":\"{option}\"}}";
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
+        (HttpStatusCode created, string answer) = await CreateAsync(fixture, Json.WriteString(new ScriptRequestParameters {
+            Access = "api", Reason = "\u201eUmzug\u201c \u2013 5 \u20ac", Subject = "\u00a7 4 \u2026",
+            Steps = [Call("PATCH", "/v1/items/1", $"{{\"a\":\"{option}\"}}", When("/v1/items/1", "value", $"\"{option}\"", "a"))]
+        }));
+        Assert.That(created, Is.EqualTo(HttpStatusCode.OK), answer);
+        ScriptRequestDetails request = Json.Read<ScriptRequestDetails>(answer);
+
+        await YesAsync(fixture, request.Id, request.Checksum);
+        ScriptRequest row = await fixture.WaitForAsync(request.Id, ScriptRequestState.Succeeded);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(api.Writes.Single().Body, Is.EqualTo($"{{\"a\":\"{option}\"}}"));
+        Assert.That(request.Reason, Is.EqualTo("\u201eUmzug\u201c \u2013 5 \u20ac"));
+        Assert.That(request.Subject, Is.EqualTo("\u00a7 4 \u2026"));
     }
 
     [Test, Parallelizable, Category("Unit")]
