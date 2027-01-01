@@ -30,6 +30,7 @@ public sealed class ScriptRequestsModule(IScriptRunner runner, GitHubAddresses a
         services.TryAddSingleton(TimeProvider.System);
         services.AddTransient<ScriptRepositoriesSetting>();
         services.AddTransient<Setting>(provider => provider.GetRequiredService<ScriptRepositoriesSetting>());
+        services.AddSingleton<ScriptCheckQuota>();
         services.AddTransient<IScriptRequestService, ScriptRequestService>();
         services.AddSingleton(runner);
         services.AddHttpClient(GitHubApp.ClientName)

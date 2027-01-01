@@ -75,6 +75,7 @@ public sealed class ScriptFreeRequestTests {
             api.Records[step.Path] = $"{{\"value\":{step.Old}}}";
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres, api: api);
         ScriptRequestDetails request = await WaitingAsync(fixture, steps);
+        api.Requests.Clear();
 
         (HttpStatusCode status, string body) = await YesAsync(fixture, request.Id, request.Checksum);
         ScriptRequest row = await fixture.WaitForAsync(request.Id, ScriptRequestState.Succeeded);
@@ -95,6 +96,7 @@ public sealed class ScriptFreeRequestTests {
     [Test, Parallelizable, Category("Unit")]
     public async Task CreateAsync_FreeChange_FreezesStepsAndTargetWithoutSecrets() {
         using ApiStandIn api = new();
+        api.Records["/v1/items/1"] = "{\"a\":1}";
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
 
         ScriptRequestDetails request = await WaitingAsync(fixture,
@@ -115,7 +117,7 @@ public sealed class ScriptFreeRequestTests {
         Assert.That(request.Checksum, Does.Match("^[0-9a-f]{64}$"));
         ScriptRequest row = await fixture.RowAsync(request.Id);
         Assert.That(row.Text + row.Declaration + row.Parameters, Does.Not.Contain("client-secret-value").And.Not.Contain("password-value"));
-        Assert.That(api.Requests, Is.Empty);
+        Assert.That(api.Writes, Is.Empty);
         (HttpStatusCode status, string listed) = await fixture.SendAsync(HttpMethod.Get, ScriptRequestFixture.Url(), fixture.AgentKey);
         Assert.That(status, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(listed, Does.Contain(request.Checksum));
@@ -389,11 +391,13 @@ public sealed class ScriptFreeRequestTests {
     [Test, Parallelizable, Category("Unit")]
     public async Task ApproveAsync_RedirectIsNotFollowed_ForCallsAndReads() {
         using ApiStandIn api = new();
+        api.Records["/v1/items/1"] = "{\"a\":1}";
         api.Records["/v1/items/2"] = "{\"a\":1}";
-        api.Behaviour = request => request.Target == "/v1/items/1" ? new(307, Location: "/v1/items/2") : null;
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
         ScriptRequestDetails call = await WaitingAsync(fixture, Call("POST", "/v1/items/1", "{}"));
         ScriptRequestDetails read = await WaitingAsync(fixture, Call("POST", "/v1/items", "{}", When("/v1/items/1", "value", "1", "a")));
+        api.Requests.Clear();
+        api.Behaviour = request => request.Target == "/v1/items/1" ? new(307, Location: "/v1/items/2") : null;
 
         await YesAsync(fixture, call.Id, call.Checksum);
         ScriptRequest called = await fixture.WaitForAsync(call.Id, ScriptRequestState.Unknown);

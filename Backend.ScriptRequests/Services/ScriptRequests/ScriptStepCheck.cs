@@ -30,7 +30,7 @@ public static class ScriptStepCheck {
             frozen[i] = step.Field == null ? Call(step, access) : Change(step, access);
             IEnumerable<string> read = step.Field == null ? frozen[i].Conditions.Select(condition => condition.Path) : [step.Path];
             if (read.Any(path => written.Contains(PathOf(path))))
-                throw new ArgumentException($"Step {i + 1} reads what an earlier step writes: send it as a second request");
+                throw new ArgumentException($"Step {i + 1} reads what an earlier step writes: send it as a second request after this one has run");
             written.Add(PathOf(step.Path));
         }
 
