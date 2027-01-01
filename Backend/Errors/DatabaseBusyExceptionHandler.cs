@@ -16,4 +16,8 @@ public class DatabaseBusyExceptionHandler(ILogger<DatabaseBusyExceptionHandler> 
     /// <inheritdoc />
     protected override Task<ErrorResponse> GenerateResponse(DatabaseBusyException exception, HttpContext context) =>
         Task.FromResult(new ErrorResponse("database_busy", exception.Message));
+
+    /// <inheritdoc />
+    protected override void LogError(ILogger errorlogger, DatabaseBusyException error, HttpContext context) =>
+        errorlogger.LogError(error, "{Message}", error.Message);
 }

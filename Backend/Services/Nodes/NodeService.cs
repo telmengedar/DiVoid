@@ -121,8 +121,10 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             throw new ArgumentException("OrganizationId is inherited on create; administrators may reassign it with PATCH.");
         if (node.Content != null)
             throw new ArgumentException("Content is not stored by create; write it afterwards with POST /api/nodes/{id}/content.");
-        long nodeId = await units.RunAsync(work => Insert(node, callerId, isAdmin, work), serializable: true, ct);
-        return await GetNodeById(nodeId, callerId, isAdmin: true);
+        return await units.RunAsync(async work => {
+            long nodeId = await Insert(node, callerId, isAdmin, work);
+            return await ReadNode(nodeId, callerId, isAdmin: true, work.Transaction);
+        }, serializable: true, ct);
     }
 
     /// <inheritdoc />
@@ -1071,7 +1073,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         }
 
         bool embeddingTouched = embeddingCapability.IsEnabled && (TouchesPath(patches, "/name") || TouchesPath(patches, "/skipEmbedding"));
-        await units.RunAsync(async work => {
+        return await units.RunAsync(async work => {
             await LockNodes(work.Transaction, nodeId);
             Node before = await Snapshot(work.Transaction, nodeId);
             await OrganizationService.ValidatePatchReference(database, patches, "/organizationId", work.Transaction);
@@ -1108,8 +1110,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
                 await RegenerateEmbedding(work.Transaction, nodeId, ct);
 
             await work.RecordAsync(before, await Snapshot(work.Transaction, nodeId));
+            return await ReadNode(nodeId, callerId, isAdmin: true, work.Transaction);
         }, serializable: true, ct);
-        return await GetNodeById(nodeId, callerId, isAdmin: true);
     }
 
     async Task RegenerateEmbedding(Transaction transaction, long nodeId, CancellationToken ct)
@@ -1265,7 +1267,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (gate != null)
             predicate &= gate;
 
-        await units.RunAsync(async work => {
+        return await units.RunAsync(async work => {
             await LockNodes(work.Transaction, nodeId);
             Node before = await Snapshot(work.Transaction, nodeId, includeContent: true);
 
@@ -1290,8 +1292,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             await RegenerateContentEmbedding(work.Transaction, nodeId, edited, node.ContentType, ct);
 
             await work.RecordAsync(before, await Snapshot(work.Transaction, nodeId, includeContent: true));
+            return await ReadNode(nodeId, callerId, isAdmin: true, work.Transaction);
         }, serializable: true, ct);
-        return await GetNodeById(nodeId, callerId, isAdmin: true);
     }
 
     /// <inheritdoc />
@@ -1318,7 +1320,10 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
 
     /// <inheritdoc />
-    public async Task<NodeDetails> GetNodeById(long nodeId, long callerId, bool isAdmin)
+    public Task<NodeDetails> GetNodeById(long nodeId, long callerId, bool isAdmin) =>
+        ReadNode(nodeId, callerId, isAdmin, null);
+
+    async Task<NodeDetails> ReadNode(long nodeId, long callerId, bool isAdmin, Transaction transaction)
     {
         NodeMapper mapper = new();
         LoadOperation<Node> operation = mapper.CreateOperation(database);
@@ -1327,7 +1332,8 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
         if (gate != null)
             predicate &= gate;
         operation.Where(predicate.Content);
-        NodeDetails result = await mapper.EntityFromOperation(operation);
+        using Reader reader = await operation.ExecuteReaderAsync(transaction);
+        NodeDetails result = await mapper.EntityFromReader(reader);
         if (result == null)
             throw new NotFoundException<Node>(nodeId);
         return result;
