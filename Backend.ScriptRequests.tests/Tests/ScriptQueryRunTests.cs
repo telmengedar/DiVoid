@@ -318,6 +318,21 @@ public sealed class ScriptQueryRunTests {
         await UntilAsync(() => database.Sessions() == 0);
     }
 
+    [TestCase(3, new byte[0]), Parallelizable, Category("Unit")]
+    [TestCase(5, new byte[] { 1, 2, 3, 4 })]
+    [TestCase(0, new byte[0])]
+    public async Task ApproveAsync_ServerAsksForNoScramLogin_IsSentNeitherPasswordNorStatement(int method, byte[] salt) {
+        using QueryServerStandIn server = new(method, salt);
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: QueryDatabase.Settings(
+            IPAddress.Loopback.ToString(), server.Port, "asked", "reader", "clear-secret"));
+
+        ScriptRequest row = await ReadAsync(fixture, "SELECT 1");
+
+        Assert.That(await server.Answer, Is.Empty);
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("DiVoid got no result from the database"));
+    }
+
     [Test, Parallelizable, Category("Unit")]
     public async Task ApproveAsync_ServerWithoutTls_IsNotAskedAnything() {
         using QueryDatabase database = new();
