@@ -129,6 +129,22 @@ async def test_file_reply_stages_under_the_message_and_replies(server, source):
 
 
 @respx.mock
+async def test_file_reply_on_busy_database_leaves_the_outcome_unknown(server, source):
+    staged = stage_route(f"messages/7/replies/{_ID}/file")
+    replied = respx.post(f"{_API}/messages/7/replies").mock(
+        return_value=httpx.Response(503, json={"code": "database_busy"}))
+
+    result = await call(server, "divoid_reply_message",
+                        {"message_id": 7, "reply_id": _ID, "format": "file", "file_path": source})
+
+    assert staged.called and replied.called
+    text = result["content"][0]["text"]
+    assert text.startswith("divoid_outcome_unknown: ")
+    assert "Inspect reply status; do not resend automatically." in text
+    assert "can be repeated" not in text
+
+
+@respx.mock
 async def test_download_saves_the_verified_slack_file(server, tmp_path):
     destination = tmp_path / "saved.txt"
     route = respx.get(f"{_API}/messages/7/slack/attachments/1/content").mock(

@@ -339,6 +339,86 @@ async def test_composite_step_without_answer_names_node_and_step(
     assert len(writes) == write_count
 
 
+def _busy(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(503, json={"code": "database_busy", "text": "backend text"})
+
+
+def _assert_repeatable(text: str) -> None:
+    assert "divoid_database_busy: " in text
+    assert "can be repeated unchanged" in text
+    assert "unknown" not in text
+
+
+@pytest.mark.parametrize(("tool", "args", "advice"), _WRITES)
+@respx.mock
+async def test_write_tool_on_busy_database_reports_repeatable(server, tool, args, advice):
+    writes = _backend(_busy)
+
+    text = await _text(server, tool, args)
+
+    _assert_repeatable(text)
+    assert "same send_id or reply_id" in text
+    assert advice not in text
+    assert len(writes) == 1
+
+
+@pytest.mark.parametrize(("tool", "args"), _COMPOSITES)
+@pytest.mark.parametrize(("method", "path", "step", "write_count"), _STEPS)
+@respx.mock
+async def test_composite_step_on_busy_database_offers_only_that_step(
+    server, tool, args, method, path, step, write_count
+):
+    writes = _backend(_busy, method, path)
+    extra = {"extra_links": [9]} if tool == "divoid_create_session_log" else {}
+
+    text = await _text(server, tool, {**args, **extra, "substance": "s"})
+
+    assert text.startswith(f"partial_state: Node #{_NODE_ID} was created, but {step}")
+    assert "was not carried out" in text
+    assert "Do not create the node again: repeat only " + step in text
+    _assert_repeatable(text)
+    assert len(writes) == write_count
+
+
+@pytest.mark.parametrize("arguments", [
+    {"format": "markdown"},
+    {"mentions": [{"id": "U1", "name": "Ada"}], "reply_id": str(uuid4())},
+])
+@respx.mock
+async def test_formatted_reply_on_busy_database_reports_repeatable(server, arguments):
+    writes = _backend(_busy)
+
+    text = await _text(server, "divoid_reply_message",
+                       {"message_id": 7, "body": "t", **arguments})
+
+    _assert_repeatable(text)
+    assert "backend text" not in text
+    assert len(writes) == 1
+
+
+@respx.mock
+async def test_send_to_node_on_busy_database_offers_the_resolved_retry(server):
+    respx.get(f"{_BASE}/nodes/5/user").mock(return_value=httpx.Response(200, json={"userId": 2}))
+    respx.post(f"{_BASE}/messages").mock(side_effect=_busy)
+
+    text = await _text(server, "divoid_send_message",
+                       {"recipient_node_id": 5, "subject": "s", "body": "b"})
+
+    assert text.startswith("partial_state: ")
+    assert "can be repeated unchanged" in text
+    assert "Retry with recipient_user_id=2" in text
+    assert "unknown" not in text
+
+
+@respx.mock
+async def test_read_on_busy_database_keeps_the_server_error(server):
+    respx.get(f"{_BASE}/nodes/5").mock(side_effect=_busy)
+
+    text = await _text(server, "divoid_get_node", {"id": 5})
+
+    assert text.startswith("divoid_server_error: ")
+
+
 @respx.mock
 async def test_composite_link_without_answer_names_the_links_already_made(server):
     links: list[httpx.Request] = []

@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 OUTCOME_UNKNOWN = "divoid_outcome_unknown"
+DATABASE_BUSY = "divoid_database_busy"
 
 _OUTCOME_UNKNOWN = (
     "The outcome is unknown: DiVoid may or may not have applied this write and may still be "
@@ -125,6 +126,7 @@ def map_http_error(
 
     if_unknown is given for a request which changes something: a 5xx then leaves its outcome
     unknown unless the backend's code settles it, and if_unknown says what to do about it.
+    Its database_busy code settles that this one request did nothing and can be repeated.
 
     Returns (code, human_readable_message).
     """
@@ -155,6 +157,14 @@ def map_http_error(
             "denials so that non-readers cannot learn a node exists)."
         )
         return ("node_not_found", f"{prefix}DiVoid returned 404. {explanation}")
+
+    if if_unknown and database_busy(body):
+        return (
+            DATABASE_BUSY,
+            f"{prefix}DiVoid was too busy to carry out this request ({status} database_busy). "
+            "Nothing was written or sent by it and it can be repeated unchanged, with the same "
+            "send_id or reply_id where it has one.",
+        )
 
     if if_unknown and status >= 500 and not settles_outcome(body):
         return (
@@ -206,10 +216,19 @@ def map_unreadable(
 
 def settles_outcome(body: bytes) -> bool:
     """Whether a failed answer carries a backend code which settles that nothing was applied."""
+    return _backend_code(body) in _DEFINITE_CODES
+
+
+def database_busy(body: bytes) -> bool:
+    """Whether a failed answer says the database was too busy to carry out the request."""
+    return _backend_code(body) == "database_busy"
+
+
+def _backend_code(body: bytes) -> Any:
     try:
-        return json.loads(body).get("code") in _DEFINITE_CODES
+        return json.loads(body).get("code")
     except (ValueError, AttributeError):
-        return False
+        return None
 
 
 def _redact(text: str, api_key: str) -> str:

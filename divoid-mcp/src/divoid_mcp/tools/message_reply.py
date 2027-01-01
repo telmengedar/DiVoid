@@ -10,6 +10,7 @@ import mcp.server.fastmcp as fastmcp
 from .. import http_client
 from ..config import DivoidConfig
 from ..errors import (
+    database_busy,
     disclosable_error_body,
     make_error_content,
     map_http_error,
@@ -86,7 +87,9 @@ async def _execute(
         code, message = map_unreachable(exc, config.api_key, context, _IF_UNKNOWN)
         return {"isError": True, "content": make_error_content(code, message)}
     if not response.ok:
-        shown = disclosable_error_body(response.status, response.body) if formatted else response.body
+        repeatable = format != "file" and database_busy(response.body)
+        shown = disclosable_error_body(response.status, response.body) \
+            if formatted and not repeatable else response.body
         code, message = map_http_error(response.status, shown, config.api_key, context,
             not_found_explanation=_NOT_FOUND if key is not None
             else f"{_NOT_FOUND} A Slack message is answered only with a saved reply_id.",
