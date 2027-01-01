@@ -405,10 +405,12 @@ public sealed class ScriptStepCheckTests {
     public void Freeze_StepCountAndLength_AreLimited() {
         ScriptStepParameters step = Call("POST", "/v1/items");
 
-        Assert.That(Freeze(Enumerable.Repeat(step, 10).ToArray()), Has.Length.EqualTo(10));
-        Assert.That(Refused(Enumerable.Repeat(step, 11).ToArray()), Does.Contain("1 to 10 steps"));
-        Assert.That(Refused(), Does.Contain("1 to 10 steps"));
-        Assert.That(Refused(Call("POST", "/v1/items", $"\"{new string('a', 4000)}\"")), Does.Contain("4000 characters"));
+        Assert.That(Freeze(Enumerable.Repeat(step, 50).ToArray()), Has.Length.EqualTo(50));
+        Assert.That(Refused(Enumerable.Repeat(step, 51).ToArray()), Does.Contain("1 to 50 steps"));
+        Assert.That(Refused(), Does.Contain("1 to 50 steps"));
+        int rest = 20_000 - "POST".Length - "/v1/items".Length;
+        Assert.That(Freeze(Call("POST", "/v1/items", $"\"{new string('a', rest - 2)}\"")), Has.Length.EqualTo(1));
+        Assert.That(Refused(Call("POST", "/v1/items", $"\"{new string('a', rest - 1)}\"")), Does.Contain("20000 characters"));
     }
 
     [Test, Parallelizable, Category("Unit")]
