@@ -235,6 +235,21 @@ export type ScriptRequestState =
   | 'Failed'
   | 'Unknown';
 
+/** One line of the difference between the two texts of a file, without its line feed. */
+export interface ScriptDifferenceLine {
+  kind: 'Same' | 'Added' | 'Removed';
+  text: string;
+  /** True for the last line of a text which no line feed follows. */
+  noNewline: boolean;
+}
+
+/** The difference one file of a request makes, holding every line of both texts. */
+export interface ScriptFileDifference {
+  path: string;
+  change: 'Added' | 'Changed' | 'Deleted';
+  lines: ScriptDifferenceLine[];
+}
+
 /** What every reader of the backend ScriptRequestDetails DTO gets; a field without a value may be absent. */
 export interface ScriptRequestOverview {
   id: number;
@@ -261,6 +276,8 @@ export interface ScriptRequestDetails extends ScriptRequestOverview {
   shipped?: boolean;
   checksum?: string | null;
   parameters: Record<string, string>;
+  /** Only for a request which changes files, and absent in a listing. */
+  files?: ScriptFileDifference[] | null;
   link?: string | null;
   reason: string;
   requesterId: number;

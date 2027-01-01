@@ -19,6 +19,22 @@ describe('PlainText', () => {
     expect(shown(text)).toBe(expected);
   });
 
+  it('names tabs and the blanks which end a line when asked to', () => {
+    const { container } = render(<PlainText text={'a  b\tc  \r'} nameBlanks />);
+
+    expect(container.textContent).toBe('a  b[U+0009]c[U+0020][U+0020][U+000D]');
+  });
+
+  it('takes time in proportion to the text for a long run of blanks inside a line', () => {
+    const text = `a${' '.repeat(100_000)}b`;
+    const start = performance.now();
+
+    const { container } = render(<PlainText text={text} nameBlanks />);
+
+    expect(container.textContent).toBe(text);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
   it('leaves ordinary text, tabs, line ends and emoji as they are', () => {
     const text = 'a b\tc\nd\r\ne \u2764\uFE0F \u00A9\uFE0E 1\uFE0F\u20E3 #\uFE0F\u20E3 \u00E9';
 

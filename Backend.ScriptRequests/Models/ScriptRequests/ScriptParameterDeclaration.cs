@@ -10,4 +10,7 @@ public sealed class ScriptParameterDeclaration {
 
     /// <summary>Whether the value is one of the repositories of the setting instead.</summary>
     public bool Repository { get; set; }
+
+    /// <summary>Whether the value is the list of workflow files of the request instead.</summary>
+    public bool WorkflowFiles { get; set; }
 }

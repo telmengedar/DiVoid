@@ -17,6 +17,9 @@ public sealed class ScriptDeclaration {
     /// <summary>Whether the run needs a GitHub token.</summary>
     public bool GithubToken { get; set; }
 
+    /// <summary>Whether the token carries the right to change workflow files.</summary>
+    public GitHubWorkflowsRight GithubWorkflows { get; set; }
+
     /// <summary>The address showing what goes live, with <c>{name}</c> placeholders of parameters.</summary>
     public string Link { get; set; }
 

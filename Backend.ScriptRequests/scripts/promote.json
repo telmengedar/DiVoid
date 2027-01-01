@@ -5,5 +5,6 @@
     { "name": "target", "pattern": "master|main" }
   ],
   "githubToken": true,
+  "githubWorkflows": "ifGranted",
   "link": "https://github.com/{repository}/compare/refs/heads/{target}...{commit}"
 }

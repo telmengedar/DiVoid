@@ -18,6 +18,10 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
     const string SearchPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
     const string CloneAndRun = "git init --quiet repository && cd repository && git remote add --no-tags origin \"$1\" && git fetch --quiet --filter=tree:0 origin && exec /bin/bash \"${@:2}\"";
     const string UnconfirmedVariable = "DIVOID_UNCONFIRMED";
+    const string FilesVariable = "DIVOID_FILES";
+    const UnixFileMode ReadableByAll = UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+    const UnixFileMode ListableByAll = ReadableByAll | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                                       UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
     const string CredentialHelper = "!f() { test \"$1\" = get && printf 'username=x-access-token\\npassword=%s\\n' \"$GITHUB_TOKEN\"; }; f";
 
     string Owner => limits.UserId.ToString(CultureInfo.InvariantCulture);
@@ -64,11 +68,12 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
                                                   UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
             string script = Path.Combine(folder.FullName, "script.sh");
             await File.WriteAllTextAsync(script, run.Text, ct);
-            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            File.SetUnixFileMode(script, ReadableByAll);
+            string files = run.Files == null ? null : await WriteFilesAsync(folder.FullName, run.Files, ct);
             string work = Path.Combine(folder.FullName, "work");
             await ExecuteAsync("/usr/bin/install", ["-d", "-o", Owner, "-g", Owner, "-m", "700", work]);
 
-            return await WatchAsync(run, script, work, memory, containerLimit, ct);
+            return await WatchAsync(run, script, work, files, memory, containerLimit, ct);
         } finally {
             await EndAllAsync();
             await ExecuteAsync("/usr/bin/find", [.. SharedFolders, "-mindepth", "1", "-xdev", "-user", Owner, "-delete"]);
@@ -76,7 +81,30 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
         }
     }
 
-    async Task<ScriptOutcome> WatchAsync(ScriptRun run, string script, string work, long memory, long? containerLimit, CancellationToken ct) {
+    [UnsupportedOSPlatform("windows")]
+    static async Task<string> WriteFilesAsync(string folder, ScriptFile[] files, CancellationToken ct) {
+        string root = CreateListable(Path.Combine(folder, "files"));
+        for (int index = 0; index < files.Length; index++) {
+            string entry = CreateListable(Path.Combine(root, index.ToString(CultureInfo.InvariantCulture)));
+            foreach ((string name, string text) in new[] { ("path", files[index].Path), ("old", files[index].OldText), ("new", files[index].NewText) }) {
+                string file = Path.Combine(entry, name);
+                await File.WriteAllTextAsync(file, text, ct);
+                File.SetUnixFileMode(file, ReadableByAll);
+            }
+        }
+
+        return root;
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    static string CreateListable(string path) {
+        Directory.CreateDirectory(path);
+        File.SetUnixFileMode(path, ListableByAll);
+        return path;
+    }
+
+    async Task<ScriptOutcome> WatchAsync(ScriptRun run, string script, string work, string files, long memory, long? containerLimit,
+        CancellationToken ct) {
         string[] folders = [.. SharedFolders, work];
         long bytesBefore = await DiskAsync(folders, "--block-size=1");
         long entriesBefore = await DiskAsync(folders, "--inodes");
@@ -84,6 +112,8 @@ public sealed class ProcessScriptRunner(ScriptLimits limits) : IScriptRunner {
         string unconfirmed = Path.Combine(work, "unconfirmed");
         Dictionary<string, string> variables = run.Checkout == null ? [] : Access(run.Checkout);
         variables[UnconfirmedVariable] = unconfirmed;
+        if (files != null)
+            variables[FilesVariable] = files;
         Stopwatch elapsed = Stopwatch.StartNew();
         using Process trigger = Launch(AsScriptUser("/bin/sh", "-c", "read line; kill -9 -1"), "/");
         using Process process = run.Checkout == null

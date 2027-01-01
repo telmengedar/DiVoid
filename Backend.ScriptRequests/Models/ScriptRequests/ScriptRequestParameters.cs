@@ -11,6 +11,9 @@ public sealed class ScriptRequestParameters {
     /// <summary>The parameter values by name.</summary>
     public Dictionary<string, string> Parameters { get; set; }
 
+    /// <summary>The workflow files of a script which takes them.</summary>
+    public ScriptFile[] Files { get; set; }
+
     /// <summary>The name of the access a free change or a query uses.</summary>
     public string Access { get; set; }
 

@@ -50,6 +50,9 @@ public sealed class GitHubStandIn : IAsyncDisposable {
     /// <summary>What was asked for with each token, as JSON.</summary>
     public ConcurrentQueue<string> Grants { get; } = new();
 
+    /// <summary>What the installation may do with workflow files, null for nothing.</summary>
+    public string? Workflows { get; set; }
+
     /// <summary>Whether revoking a token answers with an error.</summary>
     public bool RefusesRevocation { get; set; }
 
@@ -115,7 +118,10 @@ public sealed class GitHubStandIn : IAsyncDisposable {
     IResult Installation(HttpRequest request, string owner, string name) {
         if (!IsApp(request))
             return Results.StatusCode(401);
-        return $"{owner}/{name}" == Repository ? Results.Text("{\"id\":7}", "application/json") : Results.NotFound();
+        string workflows = Workflows == null ? "" : $",\"workflows\":\"{Workflows}\"";
+        return $"{owner}/{name}" == Repository
+            ? Results.Text($"{{\"id\":7,\"permissions\":{{\"contents\":\"write\"{workflows}}}}}", "application/json")
+            : Results.NotFound();
     }
 
     async Task<IResult> CreateTokenAsync(HttpRequest request) {
@@ -123,7 +129,11 @@ public sealed class GitHubStandIn : IAsyncDisposable {
             return Results.StatusCode(401);
 
         using StreamReader reader = new(request.Body);
-        Grants.Enqueue(await reader.ReadToEndAsync());
+        string grant = await reader.ReadToEndAsync();
+        Grants.Enqueue(grant);
+        if (Workflows != "write" && grant.Contains("\"workflows\""))
+            return Results.StatusCode(422);
+
         string token = "ghs_" + Guid.NewGuid().ToString("N");
         Live[token] = Repository;
         Issued.Enqueue(token);

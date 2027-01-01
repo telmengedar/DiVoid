@@ -53,7 +53,7 @@ public class ScriptRequestController(ILogger<ScriptRequestController> logger, IS
 
     /// <summary>Says Yes to a waiting request and starts it; only a browser login on the release list may.</summary>
     /// <param name="id">The identifier.</param>
-    /// <param name="approval">The checksum of a free change, no body for a known script.</param>
+    /// <param name="approval">The checksum of a free change or of a request with files, no body otherwise.</param>
     /// <returns>The running request.</returns>
     [HttpPost("{id:long}/approval")]
     [Authorize]

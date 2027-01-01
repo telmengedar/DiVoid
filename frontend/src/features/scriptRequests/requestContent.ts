@@ -40,7 +40,11 @@ const step = z.preprocess(lowerNames, z.discriminatedUnion('form', [
   z.strictObject({ ...shared, form: z.literal('change'), field: names.min(1), old: written.optional(), new: written }),
 ]));
 
-const parameter = z.preprocess(lowerNames, z.object({ name: z.string(), repository: z.boolean().default(false) }));
+const parameter = z.preprocess(lowerNames, z.object({
+  name: z.string(),
+  repository: z.boolean().default(false),
+  workflowfiles: z.boolean().default(false),
+}));
 
 const change = z.preprocess(lowerNames, z.strictObject({
   kind: z.enum(['insert', 'update', 'delete']),

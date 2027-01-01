@@ -20,6 +20,9 @@ public sealed class ScriptRequest {
     /// <summary>The parameter values as a JSON object.</summary>
     public string Parameters { get; set; }
 
+    /// <summary>The workflow files as a JSON list, null when the script takes none.</summary>
+    public string Files { get; set; }
+
     /// <summary>The address showing what goes live, null when the script declares none.</summary>
     public string Link { get; set; }
 

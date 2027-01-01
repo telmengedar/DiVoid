@@ -8,5 +8,8 @@ namespace Backend.Models.ScriptRequests;
 /// <param name="Checkout">The clone the script runs in, null without one.</param>
 /// <param name="Calls">The calls of a free change which runs instead of a script.</param>
 /// <param name="Query">The query which runs instead of a script.</param>
+/// <param name="Workflows">Whether the token carries the right to change workflow files.</param>
+/// <param name="Files">The workflow files the script reads, null without them.</param>
 public sealed record ScriptRun(string Text, string[] Arguments, TimeSpan TimeLimit, string Repository = null, ScriptCheckout Checkout = null,
-    ScriptCallRun Calls = null, ScriptQueryRun Query = null);
+    ScriptCallRun Calls = null, ScriptQueryRun Query = null, GitHubWorkflowsRight Workflows = GitHubWorkflowsRight.None,
+    ScriptFile[] Files = null);
