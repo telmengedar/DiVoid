@@ -2,13 +2,16 @@ using Pooshit.Reflection;
 
 namespace Backend.Models.ScriptRequests;
 
-/// <summary>A script request as it is read.</summary>
+/// <summary>A script request as it is read; who is neither its requester nor a releaser gets id, kind, state, times and path only.</summary>
 [ReflectType]
 public sealed class ScriptRequestDetails {
     /// <summary>The identifier.</summary>
     public long Id { get; set; }
 
-    /// <summary>The name of the known script.</summary>
+    /// <summary><c>script</c> for a known script, otherwise the kind of the access, <c>http</c> or <c>postgres</c>.</summary>
+    public string Kind { get; set; }
+
+    /// <summary>The name of the known script or of the access.</summary>
     public string Script { get; set; }
 
     /// <summary>The script text which was requested.</summary>
@@ -18,7 +21,7 @@ public sealed class ScriptRequestDetails {
     public string Declaration { get; set; }
 
     /// <summary>Whether text and declaration are those of the known script shipped with the running image, false for a free change.</summary>
-    public bool Shipped { get; set; }
+    public bool? Shipped { get; set; }
 
     /// <summary>What a Yes to a free change sends back, null for a known script.</summary>
     public string Checksum { get; set; }
@@ -33,7 +36,7 @@ public sealed class ScriptRequestDetails {
     public string Reason { get; set; }
 
     /// <summary>The user who asked.</summary>
-    public long RequesterId { get; set; }
+    public long? RequesterId { get; set; }
 
     /// <summary>The subject which prefixes the answer.</summary>
     public string Subject { get; set; }

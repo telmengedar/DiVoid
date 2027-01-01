@@ -38,7 +38,7 @@ public class ScriptRequestController(ILogger<ScriptRequestController> logger, IS
     [ProducesResponseType(400)]
     [ProducesResponseType(401)]
     [ProducesResponseType(403)]
-    public AsyncPageResponseWriter<ScriptRequestDetails> List([FromQuery] ScriptRequestFilter filter) => requests.List(filter);
+    public AsyncPageResponseWriter<ScriptRequestDetails> List([FromQuery] ScriptRequestFilter filter) => requests.List(User, filter);
 
     /// <summary>Gets one script request.</summary>
     /// <param name="id">The identifier.</param>
@@ -49,7 +49,7 @@ public class ScriptRequestController(ILogger<ScriptRequestController> logger, IS
     [ProducesResponseType(401)]
     [ProducesResponseType(403)]
     [ProducesResponseType(404)]
-    public Task<ScriptRequestDetails> Get(long id) => requests.GetAsync(id);
+    public Task<ScriptRequestDetails> Get(long id) => requests.GetAsync(User, id);
 
     /// <summary>Says Yes to a waiting request and starts it; only a browser login on the release list may.</summary>
     /// <param name="id">The identifier.</param>
@@ -82,5 +82,20 @@ public class ScriptRequestController(ILogger<ScriptRequestController> logger, IS
     public Task<ScriptRequestDetails> Refuse(long id, [FromBody] ScriptRefusal refusal) {
         logger.LogInformation("event=script-request.refuse id={Id}", id);
         return requests.RefuseAsync(User, id, refusal.Reason);
+    }
+
+    /// <summary>Removes the stored result of a request which does not run; only a browser login on the release list may.</summary>
+    /// <param name="id">The identifier.</param>
+    /// <returns>The request without its result.</returns>
+    [HttpDelete("{id:long}/output")]
+    [Authorize]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    public Task<ScriptRequestDetails> EmptyOutput(long id) {
+        logger.LogInformation("event=script-request.output.empty id={Id}", id);
+        return requests.EmptyOutputAsync(User, id);
     }
 }

@@ -203,7 +203,7 @@ public sealed class ScriptRequestFixture : IDisposable {
         await host.StartAsync();
 
         ScriptRequestFixture fixture = new(host, rsa, signingKey, pg, clock, logs, scripts, runner);
-        fixture.ReleaserId = await fixture.AddUserAsync("releaser");
+        fixture.ReleaserId = await fixture.AddUserAsync("releaser", "read");
         Assert.That(fixture.ReleaserId, Is.EqualTo(1));
         fixture.AgentId = await fixture.AddUserAsync("agent", "write");
         fixture.AgentKey = await fixture.AddKeyAsync(fixture.AgentId, "write");
@@ -277,6 +277,15 @@ public sealed class ScriptRequestFixture : IDisposable {
     public async Task FillAsync(int count) {
         for (int i = 0; i < count; i++)
             await RequestAsync(requesterId: 1000 + i / 5);
+    }
+
+    /// <summary>Reads a request over HTTP as the releaser.</summary>
+    /// <param name="id">The request.</param>
+    /// <returns>The request with its content.</returns>
+    public async Task<ScriptRequestDetails> ReadAsync(long id) {
+        (HttpStatusCode status, string body) = await SendAsync(HttpMethod.Get, Url(id.ToString()), Token(ReleaserId));
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        return Json.Read<ScriptRequestDetails>(body);
     }
 
     /// <summary>Says Yes over HTTP.</summary>

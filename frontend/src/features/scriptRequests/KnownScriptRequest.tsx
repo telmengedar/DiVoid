@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { formatApiTime } from '@/features/apiKeys/apiKeyRows';
 import type { ScriptRequestDetails } from '@/types/divoid';
+import { EmptyResult } from './EmptyResult';
 import { PlainText } from './PlainText';
 import type { RequestContent } from './requestContent';
 import { AgentWords, AskedBy, DecisionRecord, durationOf, Field, TextBlock } from './RequestFields';
@@ -89,6 +90,7 @@ export function KnownScriptRequest({ request, content, outcome, alerts, decide }
       )}
 
       {request.output && <TextBlock title="Output" text={request.output} />}
+      <EmptyResult request={request} />
 
       <div className="border-t border-border pt-1">
         <details>

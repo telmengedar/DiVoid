@@ -235,9 +235,26 @@ export type ScriptRequestState =
   | 'Failed'
   | 'Unknown';
 
-/** The fields of the backend ScriptRequestDetails DTO the page reads; one without a value may be absent. */
-export interface ScriptRequestDetails {
+/** What every reader of the backend ScriptRequestDetails DTO gets; a field without a value may be absent. */
+export interface ScriptRequestOverview {
   id: number;
+  /** `script` for a known script, otherwise the kind of the access, `http` or `postgres`. */
+  kind: string;
+  state: ScriptRequestState;
+  createdAt: string;
+  expiresAt: string;
+  decidedAt?: string | null;
+  finishedAt?: string | null;
+  path: string;
+}
+
+/** A request whose content the backend withholds from this reader, which a missing `text` says. */
+export interface WithheldScriptRequest extends ScriptRequestOverview {
+  text?: null;
+}
+
+/** A request with its content, as its requester and a releaser read it. */
+export interface ScriptRequestDetails extends ScriptRequestOverview {
   script: string;
   text: string;
   declaration: string;
@@ -248,13 +265,11 @@ export interface ScriptRequestDetails {
   reason: string;
   requesterId: number;
   subject?: string | null;
-  createdAt: string;
-  expiresAt: string;
-  state: ScriptRequestState;
   decidedBy?: number | null;
-  decidedAt?: string | null;
   refusal?: string | null;
   exitCode?: number | null;
   output?: string | null;
-  finishedAt?: string | null;
 }
+
+/** One script request as the list and the single read return it. */
+export type ScriptRequestRead = ScriptRequestDetails | WithheldScriptRequest;

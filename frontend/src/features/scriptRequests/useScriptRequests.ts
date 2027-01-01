@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApiClient } from '@/lib/useApiClient';
 import { API } from '@/lib/constants';
-import { DivoidApiError, type Page, type ScriptRequestDetails, type ScriptRequestState, type UserDetails } from '@/types/divoid';
+import { DivoidApiError, type Page, type ScriptRequestDetails, type ScriptRequestRead, type ScriptRequestState, type UserDetails } from '@/types/divoid';
 
 const QUERY_KEY = ['script-requests'] as const;
 const PAGE_SIZE = 50;
@@ -22,7 +22,7 @@ export function useScriptRequestList(states: ScriptRequestState[]) {
   return useInfiniteQuery({
     queryKey: [...QUERY_KEY, 'list', states],
     queryFn: ({ pageParam, signal }) =>
-      client.get<Page<ScriptRequestDetails>>(
+      client.get<Page<ScriptRequestRead>>(
         API.SCRIPT_REQUESTS.LIST,
         { state: states, count: PAGE_SIZE, continue: pageParam },
         signal,
@@ -40,7 +40,7 @@ export function useScriptRequestsOffered(): boolean {
   const probe = useQuery({
     queryKey: [...QUERY_KEY, 'offered'],
     queryFn: ({ signal }) =>
-      client.get<Page<ScriptRequestDetails>>(API.SCRIPT_REQUESTS.LIST, { count: 1 }, signal),
+      client.get<Page<ScriptRequestRead>>(API.SCRIPT_REQUESTS.LIST, { count: 1 }, signal),
     retry: false,
   });
   return probe.isSuccess;
@@ -53,7 +53,7 @@ export function useScriptRequest(id: number) {
   const client = useApiClient();
   return useQuery({
     queryKey: [...QUERY_KEY, 'detail', id],
-    queryFn: ({ signal }) => client.get<ScriptRequestDetails>(API.SCRIPT_REQUESTS.DETAIL(id), undefined, signal),
+    queryFn: ({ signal }) => client.get<ScriptRequestRead>(API.SCRIPT_REQUESTS.DETAIL(id), undefined, signal),
     staleTime: 0,
     retry: false,
     refetchInterval: (query) => (query.state.data?.state === 'Running' ? RUNNING_POLL_MS : false),
@@ -92,6 +92,20 @@ export function useDecideScriptRequest() {
         : client.post<ScriptRequestDetails>(API.SCRIPT_REQUESTS.REFUSAL(id), {
             reason: decision.reason || undefined,
           }),
+    onSuccess: (request) => {
+      queryClient.setQueryData([...QUERY_KEY, 'detail', request.id], request);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
+  });
+}
+
+/** Removes the stored result of the request given at call time; it is never queued or repeated. */
+export function useEmptyScriptOutput() {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: 'always',
+    mutationFn: (id: number) => client.delete<ScriptRequestDetails>(API.SCRIPT_REQUESTS.OUTPUT(id)),
     onSuccess: (request) => {
       queryClient.setQueryData([...QUERY_KEY, 'detail', request.id], request);
     },

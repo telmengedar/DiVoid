@@ -40,8 +40,9 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
             logger.LogInformation("event=script-request.query.refused id={Id} code={Code}", id, exception.SqlState);
             outcome = Failed(exception.SqlState, exception.MessageText);
         } catch (Exception exception) {
-            logger.LogError(exception, "event=script-request.query.failed id={Id}", id);
-            outcome = new(null, "DiVoid got no result from the database", Told: "Error: no result from the database");
+            logger.LogError("event=script-request.query.failed id={Id} error={Error} trace={Trace}", id, exception.GetType().Name,
+                exception.StackTrace);
+            outcome = new(null, "DiVoid got no result from the database");
         }
 
         relay.CutAfter(limits.Close);
@@ -96,7 +97,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
             error = error[..(error.SplitsSurrogatePair(MaximumErrorLength) ? MaximumErrorLength - 1 : MaximumErrorLength)];
         if (code == NotPermitted && Relation.IsMatch(message))
             error += $"\n{ColumnHint}";
-        return new(null, error, Told: $"Error: {code}");
+        return new(null, error);
     }
 
     async Task<ScriptOutcome> ReadAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string query, CancellationToken ct) {
@@ -137,7 +138,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         if (cut)
             result.Append($"\ncut after {rows} rows");
 
-        return new(null, result.ToString().TrimStart('\n'), Accepted: true, Told: cut ? $"Rows: {rows}\nCut: yes" : $"Rows: {rows}");
+        return new(null, result.ToString().TrimStart('\n'), Accepted: true);
     }
 
     static async Task<string> LineAsync(NpgsqlDataReader reader, char[] buffer, int capacity, CancellationToken ct) {

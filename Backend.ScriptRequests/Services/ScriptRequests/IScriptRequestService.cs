@@ -14,14 +14,16 @@ public interface IScriptRequestService {
     Task<ScriptRequestDetails> CreateAsync(long requesterId, ScriptRequestParameters request);
 
     /// <summary>Reads one request.</summary>
+    /// <param name="caller">The principal who reads; only the requester and a releaser get the content.</param>
     /// <param name="id">The identifier.</param>
     /// <returns>The request.</returns>
-    Task<ScriptRequestDetails> GetAsync(long id);
+    Task<ScriptRequestDetails> GetAsync(ClaimsPrincipal caller, long id);
 
     /// <summary>Lists requests, the newest first unless a sort field is named.</summary>
+    /// <param name="caller">The principal who reads; only the requester of a request and a releaser get its content.</param>
     /// <param name="filter">States, paging and sorting.</param>
     /// <returns>The page of requests.</returns>
-    AsyncPageResponseWriter<ScriptRequestDetails> List(ScriptRequestFilter filter);
+    AsyncPageResponseWriter<ScriptRequestDetails> List(ClaimsPrincipal caller, ScriptRequestFilter filter);
 
     /// <summary>Says No to a waiting request and tells the requester.</summary>
     /// <param name="caller">The principal of the request which decides.</param>
@@ -36,6 +38,12 @@ public interface IScriptRequestService {
     /// <param name="checksum">The checksum a free change was read with, not looked at for a known script.</param>
     /// <returns>The running request.</returns>
     Task<ScriptRequestDetails> ApproveAsync(ClaimsPrincipal caller, long id, string checksum);
+
+    /// <summary>Removes the stored result of a request which does not run.</summary>
+    /// <param name="caller">The principal of the request, a releaser in a browser login.</param>
+    /// <param name="id">The identifier.</param>
+    /// <returns>The request without its result.</returns>
+    Task<ScriptRequestDetails> EmptyOutputAsync(ClaimsPrincipal caller, long id);
 
     /// <summary>Stores the progress of a running request.</summary>
     /// <param name="id">The identifier.</param>

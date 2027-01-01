@@ -51,7 +51,7 @@ public sealed class ScriptQueryRunTests {
         Assert.That(lines[2], Does.StartWith("[2,\"second\",true,"));
         Assert.That(row.ExitCode, Is.Null);
         Assert.That(await ToldAsync(fixture), Is.EqualTo(
-            $"Script request {row.Id} (db) was released.\nState: succeeded\nRows: 2\nPage: /script-requests/{row.Id}"));
+            $"Script request {row.Id} was released.\nState: succeeded\nPage: /script-requests/{row.Id}"));
     }
 
     [Test, Parallelizable, Category("Unit")]
@@ -184,7 +184,6 @@ public sealed class ScriptQueryRunTests {
             .Concat(cut ? [$"cut after {kept} rows"] : Array.Empty<string>()).ToArray();
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
         Assert.That(row.Output.Split('\n'), Is.EqualTo(expected));
-        Assert.That(await ToldAsync(fixture), Does.Contain($"\nRows: {kept}\n" + (cut ? "Cut: yes\n" : "Page: ")));
     }
 
     [Test, Parallelizable, Category("Unit")]
@@ -228,7 +227,7 @@ public sealed class ScriptQueryRunTests {
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
         Assert.That(row.Output, Does.StartWith("error 57014: "));
         await UntilAsync(() => database.Sessions() == 0);
-        Assert.That(await ToldAsync(fixture), Does.Contain("\nState: failed\nError: 57014\n"));
+        Assert.That(await ToldAsync(fixture), Does.Contain("\nState: failed\nPage: ").And.Not.Contain("57014"));
     }
 
     [Test, Parallelizable, Category("Unit")]
@@ -373,7 +372,7 @@ public sealed class ScriptQueryRunTests {
 
         Assert.That(row.Output, Is.EqualTo("error 22P02: invalid input syntax for type integer: \"hidden-one\""));
         Assert.That(await ToldAsync(fixture), Is.EqualTo(
-            $"Script request {row.Id} (db) was released.\nState: failed\nError: 22P02\nPage: /script-requests/{row.Id}"));
+            $"Script request {row.Id} was released.\nState: failed\nPage: /script-requests/{row.Id}"));
         Assert.That(fixture.Logs.Messages.Where(message => message.Contains("event=script-request.query.refused")), Is.Not.Empty);
         Assert.That(fixture.Logs.Messages.Where(message => message.Contains("hidden-one")), Is.Empty);
     }

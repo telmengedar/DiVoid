@@ -1,16 +1,17 @@
 import { Link } from 'react-router-dom';
 import { formatApiTime } from '@/features/apiKeys/apiKeyRows';
 import { ROUTES } from '@/lib/constants';
-import type { ScriptRequestDetails, ScriptRequestState } from '@/types/divoid';
+import type { ScriptRequestRead, ScriptRequestState } from '@/types/divoid';
 import { Failure, Loading, reasonOf } from './Notice';
 import { PlainText } from './PlainText';
 import { ScriptRequestStateBadge } from './ScriptRequestStateBadge';
 import { isFeatureOff, useScriptRequestList } from './useScriptRequests';
+import { isShown, kindWords, WITHHELD } from './withheld';
 
 const WAITING: ScriptRequestState[] = ['Waiting'];
 const OTHERS: ScriptRequestState[] = ['Running', 'Succeeded', 'Failed', 'Unknown', 'Refused', 'Expired'];
 
-function RequestEntry({ request }: { request: ScriptRequestDetails }) {
+function RequestEntry({ request }: { request: ScriptRequestRead }) {
   return (
     <li>
       <Link
@@ -19,12 +20,12 @@ function RequestEntry({ request }: { request: ScriptRequestDetails }) {
       >
         <span className="flex items-center justify-between gap-2">
           <span className="min-w-0 break-words text-sm font-medium">
-            #{request.id} {request.script}
+            #{request.id} {isShown(request) ? request.script : kindWords(request.kind)}
           </span>
           <ScriptRequestStateBadge state={request.state} />
         </span>
         <span className="mt-1 block truncate text-sm text-muted-foreground">
-          <PlainText text={request.reason} />
+          {isShown(request) ? <PlainText text={request.reason} /> : WITHHELD}
         </span>
         <span className="mt-1 block text-xs text-muted-foreground">{formatApiTime(request.createdAt)}</span>
       </Link>

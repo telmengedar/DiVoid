@@ -26,6 +26,8 @@ vi.mock('@/components/layout', () => ({ AppShell: ({ children }: { children: Rea
 
 const waiting: ScriptRequestDetails = {
   id: 7,
+  kind: 'script',
+  path: '/script-requests/7',
   script: 'promote',
   declaration: PROMOTE_DECLARATION,
   text: '#!/bin/sh\n# <img src=x onerror="alert(1)">\necho "$1"\n',

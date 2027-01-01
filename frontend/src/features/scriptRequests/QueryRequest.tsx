@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { formatApiTime } from '@/features/apiKeys/apiKeyRows';
 import type { ScriptRequestDetails, ScriptRequestState } from '@/types/divoid';
+import { EmptyResult } from './EmptyResult';
 import { PlainText } from './PlainText';
 import { QueryError } from './QueryError';
 import { QueryResultView } from './QueryResultView';
@@ -81,6 +82,7 @@ export function QueryRequest({ request, content, alerts, decide }: QueryRequestP
 
       {output && state === 'Succeeded' && <QueryResultView output={output} />}
       {output && state === 'Failed' && <QueryError text={output} />}
+      <EmptyResult request={request} />
 
       <div className="border-t border-border pt-1">
         <details>

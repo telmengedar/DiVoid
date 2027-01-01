@@ -27,6 +27,8 @@ const FIXED = "DiVoid runs exactly this query. The query is the agent's and is n
 
 const waiting: ScriptRequestDetails = {
   id: 7,
+  kind: 'postgres',
+  path: '/script-requests/7',
   script: 'mamgo-reading',
   declaration: QUERY_DECLARATION,
   text: QUERY,
