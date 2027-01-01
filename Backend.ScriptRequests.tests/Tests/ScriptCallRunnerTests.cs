@@ -311,6 +311,86 @@ public sealed class ScriptCallRunnerTests {
         Assert.That(api.Writes, Has.Length.EqualTo(1));
     }
 
+    [TestCase(1, "the run ran out of time or DiVoid stopped\nsteps 1 to 50: not sent"), Parallelizable, Category("Unit")]
+    [TestCase(81, "step 30: accepted with 200\nthe run ran out of time or DiVoid stopped\nsteps 31 to 50: not sent")]
+    public async Task RunAsync_RunEndedWhileReadingOfTheMostSteps_SaysWhatWasNotSent(int endingRead, string end) {
+        using ApiStandIn api = new();
+        using CancellationTokenSource run = new();
+        int reads = 0;
+        api.Behaviour = request => {
+            if (request.Method != "GET" || Interlocked.Increment(ref reads) != endingRead)
+                return null;
+            run.Cancel();
+            return new(Hang: true);
+        };
+        api.Records["/v1/items/1"] = "{\"a\":1}";
+        ScriptStepParameters step = Call("POST", "/v1/items", "{}", When("/v1/items/1", "value", "1", "a"));
+
+        ScriptOutcome outcome = await RunAsync(api, Enumerable.Repeat(step, 50).ToArray(), ct: run.Token);
+
+        Assert.That(reads, Is.EqualTo(endingRead));
+        Assert.That(outcome.Output, Does.EndWith(end));
+        Assert.That(outcome.Interrupted, Is.False);
+        Assert.That(api.Writes, Has.Length.EqualTo(endingRead == 1 ? 0 : 30));
+    }
+
+    const string Ended = "the run ran out of time or DiVoid stopped";
+
+    static CallLimits EndingByTime(bool byTime) => byTime ? new() { Run = TimeSpan.FromSeconds(2) } : new();
+
+    [TestCase(1, false, Ended + "\nsteps 1 to 3: not sent"), Parallelizable, Category("Unit")]
+    [TestCase(1, true, Ended + "\nsteps 1 to 3: not sent")]
+    [TestCase(4, false, Ended + "\nsteps 1 to 3: not sent")]
+    [TestCase(4, true, Ended + "\nsteps 1 to 3: not sent")]
+    [TestCase(7, false, "step 1: accepted with 200\n" + Ended + "\nsteps 2 to 3: not sent")]
+    [TestCase(7, true, "step 1: accepted with 200\n" + Ended + "\nsteps 2 to 3: not sent")]
+    public async Task RunAsync_RunEndedDuringTheLoginOrARead_NamesEveryStep(int endingRequest, bool byTime, string report) {
+        using ApiStandIn api = new();
+        using CancellationTokenSource run = new();
+        int requests = 0;
+        api.Behaviour = _ => {
+            if (Interlocked.Increment(ref requests) != endingRequest)
+                return null;
+            if (!byTime)
+                run.Cancel();
+            return new(Hang: true);
+        };
+        api.Records["/v1/items/1"] = "{\"a\":1}";
+        ScriptStepParameters step = Call("POST", "/v1/items", "{}", When("/v1/items/1", "value", "1", "a"));
+
+        ScriptOutcome outcome = await RunAsync(api, [step, step, step], EndingByTime(byTime), ct: run.Token);
+
+        Assert.That(requests, Is.EqualTo(endingRequest));
+        Assert.That(outcome.Output, Is.EqualTo(report));
+        Assert.That(outcome.Interrupted, Is.False);
+    }
+
+    [TestCase(false), Parallelizable, Category("Unit")]
+    [TestCase(true)]
+    public async Task RunAsync_RunEndedWhileTheProgressIsSaved_DoesNotSendTheStepNorCallItUnknown(bool byTime) {
+        using ApiStandIn api = new();
+        using CancellationTokenSource run = new();
+        CallLimits limits = EndingByTime(byTime);
+        int saves = 0;
+
+        ScriptOutcome outcome = await RunAsync(api,
+            [Call("POST", "/v1/items/1"), Call("POST", "/v1/items/2"), Call("POST", "/v1/items/3")], limits, async _ => {
+                if (++saves == 2) {
+                    if (byTime)
+                        await Task.Delay(limits.Run + TimeSpan.FromSeconds(1));
+                    else
+                        await run.CancelAsync();
+                }
+
+                return true;
+            }, run.Token);
+
+        Assert.That(saves, Is.EqualTo(2));
+        Assert.That(outcome.Output, Is.EqualTo("step 1: accepted with 200\n" + Ended + "\nsteps 2 to 3: not sent"));
+        Assert.That(outcome.Interrupted, Is.False);
+        Assert.That(api.Writes.Select(write => write.Target), Is.EqualTo(new[] { "/v1/items/1" }));
+    }
+
     [Test, Parallelizable, Category("Unit")]
     public async Task RunAsync_HugeAnswerIsCut_AsAFailedCondition() {
         using ApiStandIn api = new();

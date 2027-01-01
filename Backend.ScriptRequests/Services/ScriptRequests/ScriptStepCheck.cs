@@ -7,8 +7,8 @@ namespace Backend.Services.ScriptRequests;
 
 /// <summary>Freezes the steps of a free change, refusing what the access does not allow.</summary>
 public static class ScriptStepCheck {
-    const int MaximumSteps = 10;
-    const int MaximumLength = 4000;
+    const int MaximumSteps = 50;
+    const int MaximumLength = 20_000;
     static readonly string[] Methods = ["POST", "PUT", "PATCH", "DELETE"];
     static readonly string[] PatchNames = ["op", "path", "value"];
     static readonly Regex Address = new(@"^(/[A-Za-z0-9._-]+)+(\?[A-Za-z0-9._~!$&'()*+,;=:@/?\[\]-]*)?\z");
