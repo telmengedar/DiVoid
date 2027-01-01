@@ -24,4 +24,10 @@ describe('PlainText', () => {
 
     expect(shown(text)).toBe(text);
   });
+
+  it('leaves the punctuation a free change may hold as it is', () => {
+    const text = '\u00A7\u00AB\u00B0\u00BB\u2013\u2014\u2018\u2019\u201A\u201C\u201E\u2026\u2039\u203A\u20AC';
+
+    expect(shown(text)).toBe(text);
+  });
 });

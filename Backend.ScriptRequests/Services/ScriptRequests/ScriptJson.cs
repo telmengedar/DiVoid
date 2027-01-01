@@ -83,7 +83,7 @@ public static class ScriptJson {
                     Check(entry, what);
                 break;
             case JsonValueKind.String:
-                ScriptText.Require(element.GetString(), what);
+                ScriptText.RequireProse(element.GetString(), what);
                 break;
         }
     }

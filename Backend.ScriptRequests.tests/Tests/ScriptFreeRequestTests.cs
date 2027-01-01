@@ -326,6 +326,28 @@ public sealed class ScriptFreeRequestTests {
     }
 
     [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_GermanPunctuation_IsComparedAndSentAsItStands() {
+        const string option = "Egal \u2013 Umzug m\u00f6glich";
+        using ApiStandIn api = new();
+        api.Records["/v1/items/1"] = $"{{\"a\":\"{option}\"}}";
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
+        (HttpStatusCode created, string answer) = await CreateAsync(fixture, Json.WriteString(new ScriptRequestParameters {
+            Access = "api", Reason = "\u201eUmzug\u201c \u2013 5 \u20ac", Subject = "\u00a7 4 \u2026",
+            Steps = [Call("PATCH", "/v1/items/1", $"{{\"a\":\"{option}\"}}", When("/v1/items/1", "value", $"\"{option}\"", "a"))]
+        }));
+        Assert.That(created, Is.EqualTo(HttpStatusCode.OK), answer);
+        ScriptRequestDetails request = Json.Read<ScriptRequestDetails>(answer);
+
+        await YesAsync(fixture, request.Id, request.Checksum);
+        ScriptRequest row = await fixture.WaitForAsync(request.Id, ScriptRequestState.Succeeded);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(api.Writes.Single().Body, Is.EqualTo($"{{\"a\":\"{option}\"}}"));
+        Assert.That(request.Reason, Is.EqualTo("\u201eUmzug\u201c \u2013 5 \u20ac"));
+        Assert.That(request.Subject, Is.EqualTo("\u00a7 4 \u2026"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
     public async Task FinishAsync_AnswerContentIsNotStoredOrSent_NorLogged() {
         using ApiStandIn api = new();
         api.Records["/v1/items/1"] = $"{{\"a\":1,\"hidden\":\"{Read}\"}}";
