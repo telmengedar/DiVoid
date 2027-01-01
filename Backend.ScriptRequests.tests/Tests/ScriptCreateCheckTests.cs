@@ -1,6 +1,7 @@
 using System.Net;
 using Backend.Models.ScriptRequests;
 using Backend.tests.Fixtures;
+using Microsoft.Extensions.DependencyInjection;
 using Pooshit.Json;
 using Pooshit.Ocelot.Tokens;
 using static Backend.tests.Fixtures.ApiAccesses;
@@ -84,6 +85,7 @@ public sealed class ScriptCreateCheckTests {
         (HttpStatusCode status, string body) = await CreateAsync(fixture, Conditioned(), Change("/v1/specs/1", null, "8", "a"));
 
         Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        Assert.That(fixture.Logs.Entries.Single(entry => entry.Fields.ContainsKey("Result")).Fields["Result"], Is.EqualTo("fits"));
         Assert.That(Sent(api), Is.EqualTo(new[] { "POST /token", "GET /v1/items/1", "GET /v1/specs/1" }));
         Assert.That(await StoredAsync(fixture), Is.EqualTo(1));
     }
@@ -187,6 +189,100 @@ public sealed class ScriptCreateCheckTests {
         Assert.That(told, Does.Not.Contain("read-content").And.Not.Contain("wanted-content").And.Not.Contain("hiddenfield")
             .And.Not.Contain("/v1/items").And.Not.Contain(ApiStandIn.AccessToken).And.Not.Contain("client-secret-value")
             .And.Not.Contain("password-value"));
+    }
+
+    static async Task<Task<(HttpStatusCode Status, string Body)>> HeldAsync(ScriptRequestFixture fixture, ApiStandIn api,
+        ManualResetEventSlim release) {
+        api.Behaviour = request => {
+            if (request.Method == "GET")
+                release.Wait(TimeSpan.FromMinutes(1));
+            return null;
+        };
+        Task<(HttpStatusCode Status, string Body)> held = CreateAsync(fixture, Conditioned());
+        for (int attempt = 0; attempt < 500 && !api.Requests.Any(request => request.Method == "GET"); attempt++)
+            await Task.Delay(20);
+        Assert.That(api.Requests.Count(request => request.Method == "GET"), Is.EqualTo(1));
+        return held;
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task CreateAsync_WhileAnotherIsChecked_IsUncheckedWithoutReadingOrCounting() {
+        using ApiStandIn api = Api();
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
+        string other = await fixture.AddKeyAsync(await fixture.AddUserAsync("other", "write"), "write");
+        using ManualResetEventSlim release = new();
+        Task<(HttpStatusCode Status, string Body)> held = await HeldAsync(fixture, api, release);
+        int before = api.Requests.Count;
+
+        (HttpStatusCode Status, string Body)[] refused = await Task.WhenAll(
+            Enumerable.Range(0, 30).Select(_ => CreateAsAsync(fixture, other, Conditioned())));
+
+        Assert.That(refused.Select(answer => answer.Status), Is.All.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(refused[0].Body, Does.Contain("script_request_unchecked").And.Contain("Another check of steps is running"));
+        Assert.That(api.Requests, Has.Count.EqualTo(before));
+        release.Set();
+        Assert.That((await held).Status, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await CreateAsAsync(fixture, other, Conditioned())).Status, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task CreateAsync_ParallelAtTheLastCheck_DoesNotExceedTheLimit() {
+        using ApiStandIn api = Api();
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
+        for (int i = 0; i < 29; i++)
+            Assert.That((await CreateAsync(fixture, Conditioned("2"))).Status, Is.EqualTo(HttpStatusCode.Conflict));
+        api.Requests.Clear();
+        using ManualResetEventSlim release = new();
+        Task<(HttpStatusCode Status, string Body)> held = await HeldAsync(fixture, api, release);
+
+        (HttpStatusCode Status, string Body)[] parallel = await Task.WhenAll(
+            Enumerable.Range(0, 10).Select(_ => CreateAsync(fixture, Conditioned())));
+
+        release.Set();
+        Assert.That((await held).Status, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(parallel.Select(answer => answer.Status), Is.All.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(api.Requests.Count(request => request.Method == "GET"), Is.EqualTo(1));
+        Assert.That((await CreateAsync(fixture, Conditioned())).Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task CreateAsync_TargetNotAnswering_DoesNotHoldBackOtherWrites() {
+        using ApiStandIn api = Api();
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
+        using ManualResetEventSlim release = new();
+        Task<(HttpStatusCode Status, string Body)> held = await HeldAsync(fixture, api, release);
+
+        (HttpStatusCode status, string body) = await CreateAsync(fixture, Call("POST", "/v1/items"));
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        Assert.That(held.IsCompleted, Is.False);
+        release.Set();
+        Assert.That((await held).Status, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ConfigureServices_LimitsOfTheModule_GiveACheckTwentySeconds() {
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync();
+
+        CallLimits limits = fixture.Services.GetRequiredService<CallLimits>();
+
+        Assert.That(limits.Check, Is.EqualTo(TimeSpan.FromSeconds(20)));
+    }
+
+    [TestCase("/token", "login.refused"), Parallelizable, Category("Unit")]
+    [TestCase("/v1/items/1", "read.refused")]
+    public async Task CreateAsync_FailedLoginOrRead_LogsItUnderTheCheck(string failing, string line) {
+        using ApiStandIn api = Api();
+        api.Behaviour = request => request.Target == failing ? new(401) : null;
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
+
+        await CreateAsync(fixture, Conditioned());
+
+        IReadOnlyDictionary<string, object?> check = fixture.Logs.Entries.Single(entry => entry.Fields.ContainsKey("Result")).Fields;
+        IReadOnlyDictionary<string, object?> cause = fixture.Logs.Entries.Single(entry =>
+            entry.Fields.GetValueOrDefault("{OriginalFormat}") is string format && format.Contains(line)).Fields;
+        Assert.That(cause["Id"], Is.EqualTo(check["Check"]));
+        Assert.That(check["Result"], Is.EqualTo(failing == "/token" ? "unchecked" : "unfit"));
     }
 
     [Test, Parallelizable, Category("Unit")]

@@ -296,8 +296,10 @@ The same reads happen when the request is created, with the login of the access,
 | Answer of `POST api/script-requests` | When |
 |---|---|
 | 409 `script_request_condition` | one or more steps do not fit, or a read of theirs was not answered with a usable 2xx; the message names their numbers and nothing of what was read |
-| 503 `script_request_unchecked` | there was no login, or the check took more than 20 seconds; ask again, or split a long request |
+| 503 `script_request_unchecked` | there was no login, the check took more than 20 seconds, or another check was running; ask again, or split a long request |
 | 429 `script_request_checks` | the requester started 30 checks within 24 hours; nothing is read. A request without a condition and without a changed field is not checked and not counted. The count is kept in memory and a restart forgets it |
+
+One check runs at a time, whoever asks, so that checks never hold more answers in memory than one run does. A request which arrives meanwhile is answered 503 at once, without a read, and is not counted. The log line of a check (`event=script-request.steps.checked`) and the lines of its failed login or reads carry the same value, as `check` and as `id`.
 
 A request which passes may still fail when it runs, because the run checks everything again.
 

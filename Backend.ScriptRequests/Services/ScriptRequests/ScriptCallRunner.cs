@@ -17,16 +17,16 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
     public const string ClientName = "ScriptRequestsCalls";
 
     /// <inheritdoc />
-    public async Task<int[]> CheckAsync(ScriptAccess access, ScriptStep[] steps) {
+    public async Task<int[]> CheckAsync(Guid check, ScriptAccess access, ScriptStep[] steps) {
         using CancellationTokenSource deadline = new(limits.Check);
 
-        string token = await TokenAsync(null, access, deadline.Token);
+        string token = await TokenAsync(check, access, deadline.Token);
         if (token == null)
             return null;
 
         List<int> unfit = [];
         for (int i = 0; i < steps.Length; i++) {
-            bool fits = await FitsAsync(null, access, token, steps[i], deadline.Token);
+            bool fits = await FitsAsync(check, access, token, steps[i], deadline.Token);
             if (deadline.IsCancellationRequested)
                 return null;
             if (!fits)
@@ -146,13 +146,13 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
         _ => exception.InnerException != null && QuotesAnswer(exception.InnerException)
     };
 
-    void LogFailure(LogLevel level, string what, long? id, Exception exception, int? step = null) {
+    void LogFailure(LogLevel level, string what, object id, Exception exception, int? step = null) {
         bool quotes = QuotesAnswer(exception);
         logger.Log(level, quotes ? null : exception, "event=script-request.{What} id={Id} step={Step} error={Error} trace={Trace}", what, id,
             step, exception.GetType().Name, quotes ? exception.StackTrace : null);
     }
 
-    bool? Judge(long? id, Func<bool> look) {
+    bool? Judge(object id, Func<bool> look) {
         try {
             return look();
         } catch (Exception exception) {
@@ -184,7 +184,7 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
         return (true, ScriptJson.Write(record), record);
     }
 
-    async Task<bool> FitsAsync(long? id, ScriptAccess access, string token, ScriptStep step, CancellationToken ct) {
+    async Task<bool> FitsAsync(object id, ScriptAccess access, string token, ScriptStep step, CancellationToken ct) {
         if (step.Form == "change") {
             (bool read, JsonNode record) = await ReadAsync(id, access, token, step.Path, ct);
             return read && Judge(id, () => HoldsOld(step, record, out _)) == true;
@@ -199,7 +199,7 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
         return true;
     }
 
-    async Task<string> TokenAsync(long? id, ScriptAccess access, CancellationToken ct) {
+    async Task<string> TokenAsync(object id, ScriptAccess access, CancellationToken ct) {
         Dictionary<string, string> form = new() {
             ["grant_type"] = access.User == null ? "client_credentials" : "password",
             ["client_id"] = access.ClientId,
@@ -226,7 +226,7 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
         return null;
     }
 
-    async Task<(bool Read, JsonNode Answer)> ReadAsync(long? id, ScriptAccess access, string token, string path, CancellationToken ct) {
+    async Task<(bool Read, JsonNode Answer)> ReadAsync(object id, ScriptAccess access, string token, string path, CancellationToken ct) {
         try {
             using CancellationTokenSource call = Budget(ct);
             using HttpResponseMessage response = await SendAsync(HttpMethod.Get, Address(access, path), token, null, call.Token);
