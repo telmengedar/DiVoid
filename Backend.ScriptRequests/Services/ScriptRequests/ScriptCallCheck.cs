@@ -44,11 +44,15 @@ public static class ScriptCallCheck {
         await transaction.SaveAsync(Savepoint, ct);
 
         List<(string Field, string Name, bool BuiltIn, bool Volatile)> probed;
+        bool created = false;
         try {
-            probed = await CallsAsync(transaction, Probe, ProbeBody, ct);
+            await CreateAsync(transaction, Probe, ProbeBody, ct);
+            created = true;
+            probed = await CallsAsync(transaction, Probe, ct);
         } catch (PostgresException refusal) {
-            logger.LogInformation("event=script-request.change.unchecked id={Id} code={Code}", id, refusal.SqlState);
-            return ScriptStatement.Failed(refusal.SqlState, refusal.SqlState == NotPermitted ? NoTemporaryObjects : Unchecked);
+            logger.LogError(refusal, "event=script-request.change.unchecked id={Id} code={Code}", id, refusal.SqlState);
+            return ScriptStatement.Failed(refusal.SqlState,
+                !created && refusal.SqlState == NotPermitted ? NoTemporaryObjects : Unchecked);
         }
 
         if (Probed.Any(expected => !probed.Any(call => (call.Field, call.Name) == expected))) {
@@ -56,7 +60,8 @@ public static class ScriptCallCheck {
             return ScriptStatement.NotRun(Unchecked);
         }
 
-        List<(string Field, string Name, bool BuiltIn, bool Volatile)> calls = await CallsAsync(transaction, Checked, statement, ct);
+        await CreateAsync(transaction, Checked, statement, ct);
+        List<(string Field, string Name, bool BuiltIn, bool Volatile)> calls = await CallsAsync(transaction, Checked, ct);
         await transaction.RollbackAsync(Savepoint, ct);
 
         string[] refused = calls.Where(call => !Allowed(call.Field, call.Name, call.BuiltIn, call.Volatile))
@@ -74,14 +79,15 @@ public static class ScriptCallCheck {
     static bool Allowed(string field, string name, bool builtIn, bool isVolatile) =>
         builtIn ? !isVolatile || Harmless.Contains(name) : field == "opfuncid" && !isVolatile;
 
-    static async Task<List<(string Field, string Name, bool BuiltIn, bool Volatile)>> CallsAsync(NpgsqlTransaction transaction,
-        string function, string body, CancellationToken ct) {
-        await using (NpgsqlBatch create = new(transaction.Connection, transaction)) {
-            create.BatchCommands.Add(new NpgsqlBatchCommand(
-                $"CREATE FUNCTION {function}() RETURNS pg_catalog.void LANGUAGE sql BEGIN ATOMIC {body}\n; END"));
-            await create.ExecuteNonQueryAsync(ct);
-        }
+    static async Task CreateAsync(NpgsqlTransaction transaction, string function, string body, CancellationToken ct) {
+        await using NpgsqlBatch create = new(transaction.Connection, transaction);
+        create.BatchCommands.Add(new NpgsqlBatchCommand(
+            $"CREATE FUNCTION {function}() RETURNS pg_catalog.void LANGUAGE sql BEGIN ATOMIC {body}\n; END"));
+        await create.ExecuteNonQueryAsync(ct);
+    }
 
+    static async Task<List<(string Field, string Name, bool BuiltIn, bool Volatile)>> CallsAsync(NpgsqlTransaction transaction,
+        string function, CancellationToken ct) {
         List<(string Field, string Name, bool BuiltIn, bool Volatile)> calls = [];
         await using NpgsqlCommand read = new(Calls, transaction.Connection, transaction) { Parameters = { new() { Value = $"{function}()" } } };
         await using NpgsqlDataReader reader = await read.ExecuteReaderAsync(ct);

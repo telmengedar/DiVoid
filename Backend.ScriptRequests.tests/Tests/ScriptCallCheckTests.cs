@@ -1,6 +1,7 @@
 using Backend.Models.ScriptRequests;
 using Backend.Services.ScriptRequests;
 using Backend.tests.Fixtures;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using static Backend.tests.Fixtures.ScriptQueryRequests;
@@ -31,6 +32,12 @@ public sealed class ScriptCallCheckTests {
 
         return outcome;
     }
+
+    static (LogLevel Level, Exception? Exception, IReadOnlyDictionary<string, object?> Fields) UncheckedLog(
+        ScriptRequestFixture fixture, long id) =>
+        fixture.Logs.Entries.Single(entry => entry.Fields.GetValueOrDefault("{OriginalFormat}") is string format &&
+                                             format.StartsWith("event=script-request.change.unchecked") &&
+                                             Equals(entry.Fields["Id"], id));
 
     static void OwnFunctions(QueryDatabase database) => database.Execute(
         "CREATE FUNCTION own(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT 1'; " +
@@ -90,27 +97,47 @@ public sealed class ScriptCallCheckTests {
 
         ScriptOutcome? outcome = await CheckAsync(database,
             "UPDATE item SET name = setval('item_ids', 500)::text || " +
-            $"pg_terminate_backend({other.ProcessID})::text || pg_sleep(3600)::text", limit.Token);
+            $"pg_terminate_backend({other.ProcessID})::text || pg_sleep(3600)::text || " +
+            "query_to_xml('SELECT nextval(''item_ids'')', true, false, '')::text", limit.Token);
 
-        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}pg_sleep, pg_terminate_backend, setval\nNothing changed."));
+        Assert.That(outcome?.Output,
+            Is.EqualTo($"{Refusal}pg_sleep, pg_terminate_backend, query_to_xml, setval\nNothing changed."));
         Assert.That(database.Scalar<bool>("SELECT is_called FROM item_ids"), Is.False);
         await using NpgsqlCommand alive = new("SELECT 1", other);
         Assert.That(await alive.ExecuteScalarAsync(), Is.EqualTo(1));
     }
 
-    [TestCase("own"), Parallelizable, Category("Unit")]
-    [TestCase("lower")]
-    public async Task RunAsync_OwnFunctionMarkedImmutable_IsRefusedWhateverItsName(string name) {
+    [TestCase("public", "own"), Parallelizable, Category("Unit")]
+    [TestCase("public", "lower")]
+    [TestCase("public", "random")]
+    [TestCase("public", "gen_random_uuid")]
+    [TestCase("public", "clock_timestamp")]
+    [TestCase("pg_catalog", "own")]
+    public async Task RunAsync_OwnFunctionMarkedImmutable_IsRefusedWhateverItsNameOrSchema(string schema, string name) {
         using QueryDatabase database = new(writes: true);
-        database.Execute($"CREATE FUNCTION {name}(int) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT nextval('item_ids')::text $$");
+        database.Execute($"CREATE FUNCTION {schema}.{name}(int, int, int) RETURNS text LANGUAGE sql IMMUTABLE " +
+                         "AS $$ SELECT setval('item_ids', 500)::text $$");
         using ScriptRequestFixture fixture = await ChangingHostAsync(database);
 
-        ScriptRequest row = await ChangeAsync(fixture, $"UPDATE item SET name = {name}(1) WHERE id = 1");
+        ScriptRequest row = await ChangeAsync(fixture, $"UPDATE item SET name = {name}(1, 2, 3) WHERE id = 1");
 
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
         Assert.That(row.Output, Is.EqualTo($"{Refusal}{name}\nNothing changed."));
         Assert.That(database.Scalar<bool>("SELECT is_called FROM item_ids"), Is.False);
         Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RefuseAsync_SameNameResolvedTwiceBesideAnAggregate_NamesEachOnceInOrder() {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("CREATE FUNCTION own(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT 1'; " +
+                         "CREATE FUNCTION own(text) RETURNS int LANGUAGE sql VOLATILE AS 'SELECT 1'; " +
+                         "CREATE AGGREGATE zeta(int) (sfunc = int4pl, stype = int)");
+
+        ScriptOutcome? outcome = await CheckAsync(database,
+            "UPDATE item SET id = own(1) + own('a'::text) + (SELECT zeta(id) FROM item)");
+
+        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}own, zeta\nNothing changed."));
     }
 
     [Test, Parallelizable, Category("Unit")]
@@ -178,6 +205,7 @@ public sealed class ScriptCallCheckTests {
 
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
         Assert.That(row.Output, Is.EqualTo($"{Unchecked}\nNothing changed."));
+        Assert.That(UncheckedLog(fixture, row.Id).Level, Is.EqualTo(LogLevel.Error));
         Assert.That(database.Items(), Is.EqualTo(Unchanged));
     }
 
@@ -202,6 +230,21 @@ public sealed class ScriptCallCheckTests {
         ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
 
         Assert.That(row.Output, Is.EqualTo($"error P0001: {Unchecked}\nNothing changed."));
+        (LogLevel level, Exception? exception, _) = UncheckedLog(fixture, row.Id);
+        Assert.That(level, Is.EqualTo(LogLevel.Error));
+        Assert.That((exception as PostgresException)?.MessageText, Is.EqualTo("closed"));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_LoginWhichMayNotReadTheCatalogue_IsNotToldItLacksTheTemporaryRight() {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("REVOKE SELECT ON pg_catalog.pg_proc FROM PUBLIC");
+        using ScriptRequestFixture fixture = await ChangingHostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.Output, Is.EqualTo($"error 42501: {Unchecked}\nNothing changed."));
         Assert.That(database.Items(), Is.EqualTo(Unchanged));
     }
 

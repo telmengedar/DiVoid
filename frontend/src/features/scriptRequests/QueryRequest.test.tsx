@@ -107,6 +107,7 @@ describe('a reading query before a decision', () => {
       'count the campaigns',
     );
     expect(screen.queryByRole('region', { name: 'Result' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/What is guaranteed/)).not.toBeInTheDocument();
   });
 
   it('never folds the query, however long, and keeps the user and the limits folded', async () => {
