@@ -5,6 +5,7 @@ using Backend.Models.Messages;
 using Backend.Models.Teams;
 using Backend.Models.Users;
 using Backend.Services.Teams;
+using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
@@ -15,6 +16,7 @@ using Moq;
 using Pooshit.Json;
 using Pooshit.Http.Paths;
 using Pooshit.Ocelot.Clients;
+using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Tokens;
 
 namespace Backend.tests.Tests;
@@ -493,6 +495,49 @@ public sealed class TeamsFileSendTests {
         using HttpResponseMessage singular = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "reply"), fixture.UserToken(db.RecipientId), new StringContent(Json.WriteString(request),Encoding.UTF8,"application/json"));
         Assert.That(singular.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         using HttpResponseMessage other = await Stage(fixture, Guid.NewGuid(), message, caller: db.OtherId); Assert.That(other.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    /// <summary>A committed file reply answers its receipt although due retention cleanup would get no write slot.</summary>
+    /// <returns>The asynchronous boundary check.</returns>
+    [Test]
+    [Parallelizable]
+    [Description("A file reply which is committed answers its receipt, not database_busy, when no write slot is free afterwards")]
+    public async Task ReplyFileAsync_NoSlotAfterCommit_AnswersReceipt() {
+        using TeamsRoutingDatabase db = await TeamsRoutingDatabase.CreateAsync(false);
+        IDBClient detaching = DetachingClient.Wrap(db.Entities.DBClient, out DetachingClient client);
+        IEntityManager entities = TeamsClaimRevocation.Wrap(new EntityManager(detaching), out TeamsClaimRevocation claim);
+        using TeamsRoutingFixture fixture = new(db, configureServices: services => {
+            services.RemoveAll<IEntityManager>();
+            services.AddSingleton(entities);
+        });
+        long message = await Seed(fixture); Guid id = Guid.NewGuid(); await Ok(await Stage(fixture, id, message));
+        UnitOfWorkRunner runner = fixture.Host.Services.GetRequiredService<UnitOfWorkRunner>();
+        HeldUnits? held = null;
+        claim.OnNextTransaction(transaction => {
+            held = HeldUnits.Take(runner, client);
+            db.Entities.Insert<TeamsActivityObservation>()
+                .Columns(x => x.MessageId, x => x.Key, x => x.RecipientId, x => x.ObservedAt, x => x.Replyable, x => x.ProtocolStatus, x => x.ExpiresAt)
+                .Values(message + 1, "due", db.RecipientId, 1L, false, 200, 1L).ExecuteAsync(transaction).GetAwaiter().GetResult();
+        });
+        MessageReplyRequest request = new() { ReplyId = id.ToString("D"), Format = "file", File = Descriptor(), Body = "report" };
+
+        using HttpResponseMessage response = await fixture.Host.Send(HttpMethod.Post, Rest.Path("api/messages", message, "replies"), fixture.UserToken(db.RecipientId),
+            new StringContent(Json.WriteString(request), Encoding.UTF8, "application/json"));
+        string answer = await response.Content.ReadAsStringAsync();
+        Task<bool> next = runner.RunAsync(_ => Task.FromResult(true));
+        bool slotFree = next.IsCompleted;
+        long due = await db.Entities.Load<TeamsActivityObservation>(DB.Count()).Where(x => x.ExpiresAt == 1L).ExecuteScalarAsync<long>();
+        await held!.ReleaseAsync();
+        await next;
+
+        Assert.That(slotFree, Is.False, "every write slot has to be taken after the commit");
+        Assert.That(due, Is.EqualTo(1), "retention cleanup has to be due after the commit");
+        Assert.That((await db.Entities.Load<TeamsFileTransfer>().ExecuteEntityAsync()).Stage, Is.EqualTo("consent-pending"));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), answer);
+        MessageReplyDetails receipt = Json.Read<MessageReplyDetails>(answer);
+        Assert.That(receipt.ReplyId, Is.EqualTo(id));
+        Assert.That(receipt.State, Is.EqualTo("pending"));
+        Assert.That(answer, Does.Contain("consent-pending"));
     }
 
     /// <summary>A file reply without description is stored with the digest of its payload without null entries.</summary>

@@ -115,6 +115,11 @@ public sealed class TeamsReplyService : ITeamsReplyService {
     /// <inheritdoc />
     public async Task<MessageReplyDetails> GetReplyAsync(long callerId, long messageId, Guid replyId) {
         await AuthorizedOrigin(callerId, messageId);
+        return await ReadReplyAsync(callerId, messageId, replyId);
+    }
+
+    /// <inheritdoc />
+    public async Task<MessageReplyDetails> ReadReplyAsync(long callerId, long messageId, Guid replyId) {
         string key = TeamsPersistence.ReplyKey(replyId);
         TeamsMessageReply reply = await database.Load<TeamsMessageReply>()
             .Where(row => row.MessageId == messageId && row.ReplyId == key).ExecuteEntityAsync();
