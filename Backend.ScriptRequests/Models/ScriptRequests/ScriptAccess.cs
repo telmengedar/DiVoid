@@ -1,6 +1,6 @@
 namespace Backend.Models.ScriptRequests;
 
-/// <summary>A configured API which free changes are sent to, or a database which queries read.</summary>
+/// <summary>A configured API which free changes are sent to, or a database which queries read or change.</summary>
 public sealed class ScriptAccess {
     /// <summary>The kind of the access, <c>http</c> or <c>postgres</c>.</summary>
     public string Kind { get; set; }

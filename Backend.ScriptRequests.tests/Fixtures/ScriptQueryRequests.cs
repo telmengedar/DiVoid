@@ -13,6 +13,15 @@ public static class ScriptQueryRequests {
     public static string Body(string query, string access = "db") =>
         Json.WriteString(new ScriptRequestParameters { Access = access, Query = query, Reason = "look" });
 
+    /// <summary>The body of a request for a changing query.</summary>
+    /// <param name="statement">The statement.</param>
+    /// <param name="table">The stated table, null to leave it out.</param>
+    /// <param name="rows">The stated number of rows, null to leave it out.</param>
+    /// <param name="access">The access.</param>
+    /// <returns>The JSON body.</returns>
+    public static string ChangeBody(string statement, string? table = "public.item", long? rows = 1, string access = "db") =>
+        Json.WriteString(new ScriptRequestParameters { Access = access, Query = statement, Table = table, Rows = rows, Reason = "fix" });
+
     /// <summary>Asks for a query.</summary>
     /// <param name="fixture">The host.</param>
     /// <param name="body">The body of the request.</param>

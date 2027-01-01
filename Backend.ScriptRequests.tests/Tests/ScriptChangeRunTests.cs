@@ -1,0 +1,377 @@
+using System.Net;
+using Backend.Models.ScriptRequests;
+using Backend.tests.Fixtures;
+using Npgsql;
+using Pooshit.Json;
+
+namespace Backend.tests.Tests;
+
+/// <summary>A change from its Yes to its end, against a real PostgreSQL.</summary>
+[TestFixture, Parallelizable]
+public sealed class ScriptChangeRunTests {
+    const string Unchanged = "1:first,2:second";
+
+    static Task<ScriptRequestFixture> HostAsync(QueryDatabase database, QueryLimits? limits = null) =>
+        ScriptRequestFixture.CreateAsync(settings: database.Settings("change"), queryLimits: limits);
+
+    static async Task<ScriptRequestDetails> ReleasedAsync(ScriptRequestFixture fixture, string statement, long rows = 1,
+        string table = "public.item") {
+        (HttpStatusCode created, string answer) = await ScriptQueryRequests.CreateAsync(fixture,
+            ScriptQueryRequests.ChangeBody(statement, table, rows));
+        Assert.That(created, Is.EqualTo(HttpStatusCode.OK), answer);
+        ScriptRequestDetails request = Json.Read<ScriptRequestDetails>(answer);
+        (HttpStatusCode status, string body) = await ScriptQueryRequests.YesAsync(fixture, request.Id, request.Checksum);
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        return request;
+    }
+
+    static async Task<ScriptRequest> ChangeAsync(ScriptRequestFixture fixture, string statement, long rows = 1, string table = "public.item") =>
+        await ScriptQueryRequests.EndedAsync(fixture, (await ReleasedAsync(fixture, statement, rows, table)).Id);
+
+    static async Task<string> ToldAsync(ScriptRequestFixture fixture) => (await fixture.MessagesAsync()).Single().Body;
+
+    static async Task UntilAsync(Func<bool> reached) {
+        for (int attempt = 0; attempt < 250; attempt++) {
+            if (reached())
+                return;
+            await Task.Delay(20);
+        }
+
+        Assert.Fail("The awaited state was not reached.");
+    }
+
+    static void Related(QueryDatabase database, string definition) {
+        database.Execute(definition);
+        database.Execute($"GRANT ALL ON ALL TABLES IN SCHEMA public TO {database.Login}");
+    }
+
+    static void Trigger(QueryDatabase database, string body, string when = "AFTER UPDATE ON item FOR EACH STATEMENT",
+        string kind = "TRIGGER") {
+        database.Execute($"CREATE FUNCTION triggered() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN {body}; RETURN NEW; END $f$");
+        database.Execute($"CREATE {kind} triggered {when} EXECUTE FUNCTION triggered()");
+    }
+
+    static void AtCommit(QueryDatabase database, string query) =>
+        Trigger(database, $"EXECUTE 'DECLARE at_commit CURSOR WITH HOLD FOR {query}'");
+
+    static long Others(QueryDatabase database) => database.Scalar<long>("SELECT count(*) FROM other");
+
+    [TestCase("UPDATE item SET name = 'new' WHERE id = 1", 1, "1:new,2:second", "1 row changed in public.item"),
+     Parallelizable, Category("Unit")]
+    [TestCase("INSERT INTO item (id, name) VALUES (3, 'c'), (4, 'd');", 2, "1:first,2:second,3:c,4:d", "2 rows added in public.item")]
+    [TestCase("DELETE FROM item WHERE id IN (2)", 1, "1:first", "1 row deleted in public.item")]
+    public async Task RunAsync_AsManyRowsAsStated_CommitsAndSaysHowMany(string statement, long rows, string items, string said) {
+        using QueryDatabase database = new(writes: true);
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, statement, rows);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(row.Output, Is.EqualTo(said));
+        Assert.That(database.Items(), Is.EqualTo(items));
+        Assert.That(await ToldAsync(fixture), Is.EqualTo(
+            $"Script request {row.Id} was released.\nState: succeeded\nPage: /script-requests/{row.Id}"));
+    }
+
+    [TestCase("UPDATE item SET name = 'x'", 1, 2, "2 rows changed"), Parallelizable, Category("Unit")]
+    [TestCase("UPDATE item SET name = 'x'", 3, 2, "2 rows changed")]
+    [TestCase("DELETE FROM item WHERE id = 1", 2, 1, "1 row deleted")]
+    [TestCase("INSERT INTO item (id) VALUES (3), (4)", 1, 2, "2 rows added")]
+    public async Task RunAsync_StatementWithOtherRowCount_ChangesNothing(string statement, long rows, long reported, string would) {
+        using QueryDatabase database = new(writes: true);
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, statement, rows);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Does.StartWith($"Nothing changed. Stated: {rows} row"));
+        Assert.That(row.Output, Does.EndWith($"The statement reported {reported} and would have changed: {would} in public.item"));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_StatementWhichTouchesNoRow_ChangesNothing() {
+        using QueryDatabase database = new(writes: true);
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "DELETE FROM item WHERE id = 9");
+
+        Assert.That(row.Output, Is.EqualTo(
+            "Nothing changed. Stated: 1 row deleted in public.item and nothing else.\nThe statement reported 0 and would have changed: nothing"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_RowsOfAnotherTableThanStated_ChangesNothing() {
+        using QueryDatabase database = new(writes: true);
+        Related(database, "CREATE TABLE other (id int); INSERT INTO other VALUES (1)");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "DELETE FROM other");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Does.EndWith("would have changed: 1 row deleted in public.other"));
+        Assert.That(Others(database), Is.EqualTo(1));
+    }
+
+    [TestCase("ON DELETE CASCADE", "2 rows deleted in public.other"), Parallelizable, Category("Unit")]
+    [TestCase("ON DELETE SET NULL", "2 rows changed in public.other")]
+    public async Task RunAsync_CascadingChangeInAnotherTable_IsRolledBackAndNamed(string action, string named) {
+        using QueryDatabase database = new(writes: true);
+        Related(database, $"CREATE TABLE other (id int, item int REFERENCES item (id) {action}); INSERT INTO other VALUES (1, 1), (2, 1)");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "DELETE FROM item WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Does.EndWith($"would have changed: 1 row deleted in public.item; {named}"));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+        Assert.That(database.Scalar<long>("SELECT count(*) FROM other WHERE item = 1"), Is.EqualTo(2));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_CascadingDeleteWithinTheStatedTable_IsRolledBack() {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("ALTER TABLE item ADD parent int REFERENCES item (id) ON DELETE CASCADE; UPDATE item SET parent = 1 WHERE id = 2");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "DELETE FROM item WHERE id = 1");
+
+        Assert.That(row.Output, Does.EndWith("The statement reported 1 and would have changed: 2 rows deleted in public.item"));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [TestCase("TRIGGER", "AFTER UPDATE ON item FOR EACH STATEMENT"), Parallelizable, Category("Unit")]
+    [TestCase("CONSTRAINT TRIGGER", "AFTER UPDATE ON item DEFERRABLE INITIALLY DEFERRED FOR EACH ROW")]
+    public async Task RunAsync_TriggerWritingElsewhere_IsRolledBack(string kind, string when) {
+        using QueryDatabase database = new(writes: true);
+        Related(database, "CREATE TABLE other (id int)");
+        Trigger(database, "INSERT INTO other VALUES (1)", when, kind);
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Does.Contain("1 row added in public.other"));
+        Assert.That(Others(database), Is.Zero);
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [TestCase("PERFORM lo_create(0)", "pg_catalog.pg_largeobject_metadata"), Parallelizable, Category("Unit")]
+    [TestCase("TRUNCATE other", "pg_catalog.pg_class")]
+    public async Task RunAsync_ChangeWhichCountsNoRowOfATableOfItsOwn_IsRolledBack(string body, string named) {
+        using QueryDatabase database = new(writes: true);
+        Related(database, "CREATE TABLE other (id int); INSERT INTO other VALUES (1)");
+        Trigger(database, body);
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Does.Contain(named));
+        Assert.That(Others(database), Is.EqualTo(1));
+        Assert.That(database.Scalar<long>("SELECT count(*) FROM pg_largeobject_metadata"), Is.Zero);
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_InsertWhichChangesAnExistingRowInstead_ChangesNothing() {
+        using QueryDatabase database = new(writes: true);
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture,
+            "INSERT INTO item (id) VALUES (1) ON CONFLICT ON CONSTRAINT item_pkey DO UPDATE SET name = 'x'");
+
+        Assert.That(row.Output, Does.Contain("reported 1 and would have changed: 1 row changed in public.item"));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_LongValueInTheStatedTable_IsNoOtherTable() {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("INSERT INTO item SELECT 3, 'long', string_agg(md5(n::text), '') FROM generate_series(1, 300) n");
+        Assert.That(database.Scalar<long>(
+            "SELECT pg_relation_size(reltoastrelid) FROM pg_class WHERE oid = 'item'::regclass"), Is.GreaterThan(0));
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "DELETE FROM item WHERE id = 3");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [TestCase("UPDATE item SET name = 'a' WHERE id = 1; UPDATE item SET name = 'b' WHERE id = 2"), Parallelizable, Category("Unit")]
+    [TestCase("UPDATE item SET name = 'a' WHERE id = 1; COMMIT")]
+    public async Task RunAsync_SecondStatement_IsRefusedByTheServerAndChangesNothing(string statement) {
+        using QueryDatabase database = new(writes: true);
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, statement);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("error 42601: the database refused the statement\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_LoginWhichSetsOtherTextRules_ReadsTextValuesAsShown() {
+        using QueryDatabase database = new(writes: true);
+        database.Execute($"ALTER ROLE {database.Login} SET standard_conforming_strings = off");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'a\\' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+        Assert.That(database.Items(), Is.EqualTo("1:a\\,2:second"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_ErrorTextWithRowContent_IsNotStoredSentOrLogged() {
+        using QueryDatabase database = new(writes: true);
+        Trigger(database, "RAISE EXCEPTION 'row % is closed', OLD.secret USING DETAIL = OLD.secret, CONSTRAINT = OLD.secret",
+            "BEFORE UPDATE ON item FOR EACH ROW");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("error P0001: the database refused the statement\nNothing changed."));
+        Assert.That(await ToldAsync(fixture), Does.Not.Contain("hidden"));
+        Assert.That(fixture.Logs.Messages.Where(message => message.Contains("event=script-request.query.refused")), Is.Not.Empty);
+        Assert.That(fixture.Logs.Messages.Where(message => message.Contains("hidden")), Is.Empty);
+        Assert.That(fixture.Logs.Entries.Where(entry => entry.Exception?.ToString().Contains("hidden") == true), Is.Empty);
+    }
+
+    [TestCase("UPDATE item SET id = 2 WHERE id = 1", "error 23505: the database refused the statement (table item, constraint item_pkey)"),
+     Parallelizable, Category("Unit")]
+    [TestCase("UPDATE item SET id = 'one'", "error 22P02: the database refused the statement")]
+    [TestCase("UPDATE hidden SET id = 1", "error 42501: the database refused the statement")]
+    public async Task RunAsync_StatementTheDatabaseRefuses_TellsCodeAndNamesOnly(string statement, string said) {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("CREATE TABLE hidden (id int)");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, statement);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo(said + "\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_DeferredForeignKeyBroken_FailsBeforeTheCommit() {
+        using QueryDatabase database = new(writes: true);
+        Related(database, "CREATE TABLE other (item int CONSTRAINT other_item REFERENCES item (id) DEFERRABLE INITIALLY DEFERRED); " +
+                          "INSERT INTO other VALUES (1)");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "DELETE FROM item WHERE id = 1");
+
+        Assert.That(row.Output, Is.EqualTo("error 23503: the database refused the statement (table other, constraint other_item)\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_CommitAnsweredWithARefusal_IsFailed() {
+        using QueryDatabase database = new(writes: true);
+        AtCommit(database, "SELECT 1/(n - n) FROM generate_series(1, 2) n");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("error 22012: the database refused the statement\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_CommitWhichEndsTheSessionInsteadOfAnAnswer_IsUnknown() {
+        using QueryDatabase database = new(writes: true);
+        AtCommit(database, "SELECT pg_terminate_backend(pg_backend_pid())");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
+        Assert.That(row.Output, Is.EqualTo("The commit was sent and no answer came. The change may or may not have happened."));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_CommitWithoutAnswer_IsUnknown() {
+        using QueryDatabase database = new(writes: true);
+        AtCommit(database, "SELECT pg_sleep(3)");
+        Dictionary<string, string?> settings = database.Settings("change");
+        using QueryProxy proxy = new(settings);
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings);
+        ScriptRequestDetails request = await ReleasedAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+        await UntilAsync(() => database.Sleeping() == 1);
+
+        proxy.Dispose();
+        ScriptRequest row = await ScriptQueryRequests.EndedAsync(fixture, request.Id);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
+        Assert.That(await ToldAsync(fixture), Is.EqualTo(
+            $"Script request {row.Id} was released.\nState: unknown\nLook at the target before asking again.\n" +
+            $"Page: /script-requests/{row.Id}"));
+        await UntilAsync(() => database.Sessions() == 0);
+        Assert.That(database.Items(), Is.EqualTo("1:x,2:second"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_CommitTakingLongerThanTheTimeLimit_IsCancelledAndFails() {
+        using QueryDatabase database = new(writes: true);
+        AtCommit(database, "SELECT pg_sleep(60)");
+        using ScriptRequestFixture fixture = await HostAsync(database, new QueryLimits { Run = TimeSpan.FromSeconds(3) });
+        ScriptRequestDetails request = await ReleasedAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+        await UntilAsync(() => database.Sleeping() == 1);
+
+        ScriptRequest row = await ScriptQueryRequests.EndedAsync(fixture, request.Id);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("error 57014: the time limit ended the statement\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_StatementTakingLongerThanTheTimeLimit_FailsAndChangesNothing() {
+        using QueryDatabase database = new(writes: true);
+        Trigger(database, "PERFORM pg_sleep(60)", "BEFORE UPDATE ON item FOR EACH ROW");
+        using ScriptRequestFixture fixture = await HostAsync(database, new QueryLimits { Run = TimeSpan.FromSeconds(2) });
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.Output, Is.EqualTo("error 57014: the time limit ended the statement\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task StopAsync_BeforeTheCommit_ChangesNothing() {
+        using QueryDatabase database = new(writes: true);
+        Trigger(database, "PERFORM pg_sleep(60)", "BEFORE UPDATE ON item FOR EACH ROW");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+        ScriptRequestDetails request = await ReleasedAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+        await UntilAsync(() => database.Sleeping() == 1);
+
+        await fixture.StopAsync();
+
+        ScriptRequest row = await fixture.RowAsync(request.Id);
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("error 57014: DiVoid stopped and ended the statement\nNothing changed."));
+        await UntilAsync(() => database.Sessions() == 0);
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_LockedRow_StopsWaitingAtTheLockLimit() {
+        using QueryDatabase database = new(writes: true);
+        using ScriptRequestFixture fixture = await HostAsync(database, new QueryLimits { LockWait = TimeSpan.FromSeconds(1) });
+        await using NpgsqlConnection holder = new(database.ConnectionString);
+        await holder.OpenAsync();
+        await using NpgsqlTransaction held = await holder.BeginTransactionAsync();
+        await using (NpgsqlCommand take = new("SELECT * FROM item WHERE id = 1 FOR UPDATE", holder, held))
+            await take.ExecuteNonQueryAsync();
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.Output, Does.StartWith("error 55P03: ").And.EndsWith("\nNothing changed."));
+    }
+}

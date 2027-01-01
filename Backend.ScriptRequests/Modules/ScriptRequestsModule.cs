@@ -10,7 +10,7 @@ using Pooshit.Ocelot.Schemas;
 
 namespace Backend.Modules;
 
-/// <summary>Attaches script requests: an agent asks to run a known script, to send a free change or to read a database, a person decides.</summary>
+/// <summary>Attaches script requests: an agent asks to run a known script, to send a free change or to read or change a database, a person decides.</summary>
 public sealed class ScriptRequestsModule(IScriptRunner runner, GitHubAddresses addresses) : IServerModule {
     bool? canSwitchUser;
     bool? readsMountedSecrets;

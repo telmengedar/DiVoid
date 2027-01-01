@@ -33,16 +33,17 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         NpgsqlConnection connection = source.CreateConnection();
         ScriptOutcome outcome;
         try {
-            outcome = await ExchangeAsync(connection, run.Query, budget.Token);
+            outcome = await ExchangeAsync(id, connection, run, budget.Token);
         } catch (Exception) when (budget.IsCancellationRequested) {
-            outcome = Failed("57014", ct.IsCancellationRequested ? "DiVoid stopped and ended the query" : "the time limit ended the query");
+            string ended = ct.IsCancellationRequested ? "DiVoid stopped and ended the" : "the time limit ended the";
+            outcome = run.Change == null ? Failed("57014", $"{ended} query") : ScriptStatement.Failed("57014", $"{ended} statement");
         } catch (PostgresException exception) {
             logger.LogInformation("event=script-request.query.refused id={Id} code={Code}", id, exception.SqlState);
-            outcome = Failed(exception.SqlState, exception.MessageText);
+            outcome = run.Change == null ? Failed(exception.SqlState, exception.MessageText) : ScriptStatement.Refused(exception);
         } catch (Exception exception) {
             logger.LogError("event=script-request.query.failed id={Id} error={Error} trace={Trace}", id, exception.GetType().Name,
                 exception.StackTrace);
-            outcome = new(null, "DiVoid got no result from the database");
+            outcome = run.Change == null ? new(null, "DiVoid got no result from the database") : ScriptStatement.Unreached();
         }
 
         relay.CutAfter(limits.Close);
@@ -71,19 +72,22 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         return builder.Build();
     }
 
-    async Task<ScriptOutcome> ExchangeAsync(NpgsqlConnection connection, string query, CancellationToken ct) {
+    async Task<ScriptOutcome> ExchangeAsync(long id, NpgsqlConnection connection, ScriptQueryRun run, CancellationToken ct) {
         await connection.OpenAsync(ct);
         NpgsqlTransaction transaction = await connection.BeginTransactionAsync(ct);
-        long run = (long)limits.Run.TotalMilliseconds;
+        long longest = (long)limits.Run.TotalMilliseconds;
+        string access = run.Change == null ? "SET TRANSACTION READ ONLY; " : "";
         await using (NpgsqlCommand setup = new(
-                         $"SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = {run}; " +
+                         $"{access}SET LOCAL statement_timeout = {longest}; " +
                          "SET LOCAL standard_conforming_strings = on; SET LOCAL backslash_quote = safe_encoding; " +
                          $"SET LOCAL lock_timeout = {(long)limits.LockWait.TotalMilliseconds}; " +
-                         $"SELECT set_config(name, '{run}', true) FROM pg_settings WHERE name = 'transaction_timeout'",
+                         $"SELECT set_config(name, '{longest}', true) FROM pg_settings WHERE name = 'transaction_timeout'",
                          connection, transaction))
             await setup.ExecuteNonQueryAsync(ct);
 
-        return await ReadAsync(connection, transaction, query, ct);
+        return run.Change == null
+            ? await ReadAsync(connection, transaction, run.Query, ct)
+            : await ScriptStatement.CommitAsync(id, transaction, run.Query, run.Change, logger, ct);
     }
 
     async Task CloseAsync(long id, NpgsqlConnection connection) {
