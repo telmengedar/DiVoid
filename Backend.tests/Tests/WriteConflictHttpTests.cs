@@ -52,7 +52,7 @@ public class WriteConflictHttpTests {
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
         ErrorResponse error = Json.Read<ErrorResponse>(await response.Content.ReadAsStringAsync());
         Assert.That(error.Code, Is.EqualTo("database_busy"));
-        Assert.That(error.Text, Is.EqualTo("Other writes touched the same data. Nothing was written and the request can be repeated."));
+        Assert.That(error.Text, Is.EqualTo("The database aborted the write. Nothing was written and the request can be repeated."));
         Assert.That(graph.PostgresScalar<bool>("SELECT content IS NULL FROM node WHERE id = @id", ("id", graph.RootId)), Is.True);
     }
 
@@ -96,6 +96,17 @@ public class WriteConflictHttpTests {
 
         graph.Probe.BeforeRead = null;
         Assert.That((await graph.Nodes.GetNodeById(id, graph.OwnerId, false)).Severity, Is.EqualTo(1));
+    }
+
+    [Test, Parallelizable]
+    [Description("A node patch answers with the values it has written")]
+    public async Task Patch_Response_HoldsWrittenValues() {
+        using NodeChangeFeedFixture graph = await NodeChangeFeedFixture.CreateAsync();
+        long id = (await graph.Nodes.CreateNode(new NodeDetails { Name = "before" }, graph.OwnerId)).Id!.Value;
+
+        NodeDetails answer = await graph.Nodes.Patch(id, [new PatchOperation { Op = "replace", Path = "/name", Value = "after" }], graph.OwnerId, false, default);
+
+        Assert.That(answer.Name, Is.EqualTo("after"));
     }
 
     [Test, Parallelizable]
