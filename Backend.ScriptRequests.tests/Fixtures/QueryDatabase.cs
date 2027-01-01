@@ -12,7 +12,9 @@ public sealed class QueryDatabase : IDisposable {
         CREATE SEQUENCE item_ids;
         CREATE FUNCTION bump() RETURNS int LANGUAGE sql AS 'UPDATE item SET name = ''changed'' RETURNING id';
         CREATE FUNCTION unlock() RETURNS int LANGUAGE plpgsql AS
-        $$ BEGIN SET transaction_read_only = off; UPDATE item SET name = 'changed'; RETURN 1; END $$
+        $$ BEGIN SET transaction_read_only = off; UPDATE item SET name = 'changed'; RETURN 1; END $$;
+        CREATE FUNCTION shout(length int) RETURNS int LANGUAGE plpgsql AS
+        $$ BEGIN RAISE NOTICE '%', repeat('x', length); RETURN 1; END $$
         """;
 
     readonly string administrator;
