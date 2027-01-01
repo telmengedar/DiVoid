@@ -46,6 +46,12 @@ const parameter = z.preprocess(lowerNames, z.object({
   workflowfiles: z.boolean().default(false),
 }));
 
+const change = z.preprocess(lowerNames, z.strictObject({
+  kind: z.enum(['insert', 'update', 'delete']),
+  table: z.string().min(1),
+  rows: z.int().positive(),
+}));
+
 const declaration = z.preprocess(lowerNames, z.object({
   kind: z.string().nullish(),
   parameters: z.array(parameter).default([]),
@@ -62,15 +68,16 @@ const declaration = z.preprocess(lowerNames, z.object({
   maximumrows: z.number().default(0),
   maximumbytes: z.number().default(0),
   githubtoken: z.boolean().default(false),
+  change: change.nullish(),
 }));
 
-const readingDatabase = z.object({
+const queriedDatabase = z.object({
   description: z.string().nullish(),
   host: z.string(),
   port: z.number(),
   database: z.string(),
   user: z.string(),
-  rights: z.literal('read'),
+  rights: z.enum(['read', 'change']),
 });
 
 /** One condition of a call, with the names of its fields in lower case. */
@@ -81,6 +88,9 @@ export type ScriptParameter = z.output<typeof parameter>;
 
 /** One step of a free change, with the names of its fields in lower case. */
 export type ScriptStep = z.output<typeof step>;
+
+/** What a changing query has to do to be committed. */
+export type QueryChange = z.output<typeof change>;
 
 /** What a request runs, as far as this page can show it. */
 export type RequestContent =
@@ -96,6 +106,7 @@ export type RequestContent =
       timeLimitSeconds: number;
       maximumRows: number;
       maximumBytes: number;
+      change?: QueryChange | null;
     }
   | { kind: 'unknown' };
 
@@ -145,9 +156,11 @@ export function readRequestContent(declarationText: string, text: string): Reque
   }
 
   if (kind === 'postgres') {
-    const read = readingDatabase.safeParse(target);
-    if (!read.success) return { kind: 'unknown' };
-    const { description, host, port, database, user } = read.data;
+    const queried = queriedDatabase.safeParse(target);
+    if (!queried.success || (queried.data.rights === 'change') !== Boolean(declared.data.change)) {
+      return { kind: 'unknown' };
+    }
+    const { description, host, port, database, user } = queried.data;
     return {
       kind: 'query',
       description,
@@ -158,6 +171,7 @@ export function readRequestContent(declarationText: string, text: string): Reque
       timeLimitSeconds: timelimitseconds,
       maximumRows: declared.data.maximumrows,
       maximumBytes: declared.data.maximumbytes,
+      change: declared.data.change,
     };
   }
 

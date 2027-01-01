@@ -20,8 +20,14 @@ public sealed class ScriptRequestParameters {
     /// <summary>The steps of a free change.</summary>
     public ScriptStepParameters[] Steps { get; set; }
 
-    /// <summary>The query which reads a database.</summary>
+    /// <summary>The query which reads a database, or the statement which changes it.</summary>
     public string Query { get; set; }
+
+    /// <summary>The table a changing query changes, as <c>schema.name</c>.</summary>
+    public string Table { get; set; }
+
+    /// <summary>The number of rows a changing query changes.</summary>
+    public long? Rows { get; set; }
 
     /// <summary>Why the run is asked for.</summary>
     public string Reason { get; set; }

@@ -76,8 +76,7 @@ public sealed class ScriptAccessList {
         if (IsOwnDatabase(access, configuration))
             return "own_database";
         return access.Rights switch {
-            "read" => null,
-            "change" => "changing_is_not_built",
+            "read" or "change" => null,
             _ => "rights_missing"
         };
     }

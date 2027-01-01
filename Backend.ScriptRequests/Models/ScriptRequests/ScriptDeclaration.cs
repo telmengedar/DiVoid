@@ -28,4 +28,7 @@ public sealed class ScriptDeclaration {
 
     /// <summary>The frozen access of a free change.</summary>
     public ScriptTarget Target { get; set; }
+
+    /// <summary>What a changing query has to do, null for everything else.</summary>
+    public ScriptChange Change { get; set; }
 }
