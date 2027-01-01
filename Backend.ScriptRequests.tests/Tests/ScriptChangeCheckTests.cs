@@ -17,6 +17,16 @@ public sealed class ScriptChangeCheckTests {
     [TestCase("DELETE FROM public.item WHERE id = 1", "delete")]
     [TestCase("DELETE FROM ONLY public.item WHERE price > .5 AND(id = 1. OR(id = 2.25))", "delete")]
     [TestCase("INSERT INTO item (id) VALUES (3) ON CONFLICT ON CONSTRAINT item_pkey DO UPDATE SET (name, secret) = ('a', 'b')", "insert")]
+    [TestCase("INSERT INTO item (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET name = excluded.name", "insert")]
+    [TestCase("UPDATE item SET name = (SELECT name FROM other WHERE other.id = item.id)", "update")]
+    [TestCase("UPDATE public.item i SET name = lower(trim(o.name)), at = now() FROM other o WHERE i.id = o.id", "update")]
+    [TestCase("UPDATE item SET name = CAST(id AS text), secret = id::text WHERE name IS DISTINCT FROM 'returning'", "update")]
+    [TestCase("UPDATE item SET \"returning\" = (1).abs WHERE id = ANY (ARRAY[1, 2])", "update")]
+    [TestCase("INSERT INTO item TABLE other", "insert")]
+    [TestCase("INSERT INTO item (id) SELECT id FROM other WHERE EXISTS (SELECT 1)", "insert")]
+    [TestCase("DELETE FROM item USING other WHERE item.id = other.id", "delete")]
+    [TestCase("UPDATE item SET name = now() WHERE set(1) = 1", "update")]
+    [TestCase("UPDATE item SET name = \"item\".\"row_to_json\"", "update")]
     public void Freeze_StatementWithItsValuesWritten_NamesWhatHappensToTheRows(string statement, string kind) {
         ScriptChange change = ScriptChangeCheck.Freeze(statement, "public.item", 2);
 
@@ -39,30 +49,23 @@ public sealed class ScriptChangeCheckTests {
     public void Freeze_OnlyInsertUpdateDeleteAreAccepted_RefusesEveryOther(string? statement) {
         ArgumentException refusal = Assert.Throws<ArgumentException>(() => ScriptChangeCheck.Freeze(statement, "public.item", 1))!;
 
-        Assert.That(refusal.Message, Does.Contain("begins with INSERT, UPDATE or DELETE").Or.Contain("nothing from elsewhere"));
+        Assert.That(refusal.Message, Does.Contain("begins with INSERT, UPDATE or DELETE"));
     }
 
-    [TestCase("UPDATE item SET name = (SELECT name FROM other)", "'SELECT'"), Parallelizable, Category("Unit")]
-    [TestCase("INSERT INTO item TABLE other", "'TABLE'")]
-    [TestCase("WITH a AS (DELETE FROM item) UPDATE item SET name = 'x'", "begins with INSERT, UPDATE or DELETE")]
-    [TestCase("DELETE FROM item USING other WHERE item.id = other.id", "'USING'")]
-    [TestCase("DELETE FROM item RETURNING id", "'RETURNING'")]
-    [TestCase("UPDATE item SET name = CAST(id AS text)", "'CAST'")]
-    [TestCase("UPDATE item SET name = id::text", "'::'")]
-    [TestCase("UPDATE item SET name = other.name FROM other", "'FROM'")]
-    [TestCase("UPDATE item SET name = 'x' WHERE name IS DISTINCT FROM 'y'", "'FROM'")]
-    [TestCase("UPDATE item SET name = now()", "'now('")]
-    [TestCase("UPDATE item SET name = pg_sleep\n (1)", "'pg_sleep('")]
-    [TestCase("UPDATE item SET name = public.bump()", "'bump('")]
-    [TestCase("UPDATE item SET name = \"bump\"()", "'\"bump\"('")]
-    [TestCase("DELETE FROM item WHERE EXISTS (1)", "'EXISTS('")]
-    [TestCase("UPDATE item SET name = (1) WHERE id = ANY (1)", "'ANY('")]
-    [TestCase("INSERT INTO item (id) VALUES (abs(1))", "'abs('")]
-    [TestCase("INSERT INTO item (id) VALUES (1) ON CONFLICT (id) DO NOTHING", "'CONFLICT('")]
-    public void Freeze_ValuesFromElsewhereAndFunctionCalls_AreRefusedNamingThem(string statement, string named) {
-        ArgumentException refusal = Assert.Throws<ArgumentException>(() => ScriptChangeCheck.Freeze(statement, "public.item", 1))!;
+    [TestCase("DELETE FROM item RETURNING id"), Parallelizable, Category("Unit")]
+    [TestCase("UPDATE item SET name = 'x' returning *")]
+    [TestCase("INSERT INTO item (id) VALUES (1)Returning(id)")]
+    [TestCase("UPDATE item SET id = 1RETURNING id")]
+    public void Freeze_StatementWhichReturnsRows_IsRefused(string statement) {
+        Assert.That(() => ScriptChangeCheck.Freeze(statement, "public.item", 1),
+            Throws.ArgumentException.With.Message.Contains("'RETURNING'"));
+    }
 
-        Assert.That(refusal.Message, Does.Contain(named));
+    [TestCase("WITH a AS (DELETE FROM item) UPDATE item SET name = 'x'"), Parallelizable, Category("Unit")]
+    [TestCase("\"UPDATE\" item SET name = 'x'")]
+    public void Freeze_StatementBeginningWithSomethingElse_IsRefused(string statement) {
+        Assert.That(() => ScriptChangeCheck.Freeze(statement, "public.item", 1),
+            Throws.ArgumentException.With.Message.Contains("begins with INSERT, UPDATE or DELETE"));
     }
 
     [TestCase("UPDATE item SET name = 'a\nb'", "without a line break"), Parallelizable, Category("Unit")]
@@ -80,27 +83,6 @@ public sealed class ScriptChangeCheckTests {
         ArgumentException refusal = Assert.Throws<ArgumentException>(() => ScriptChangeCheck.Freeze(statement, "public.item", 1))!;
 
         Assert.That(refusal.Message, Does.Contain(rule));
-    }
-
-    [TestCase("UPDATE item SET name = item.row_to_json"), Parallelizable, Category("Unit")]
-    [TestCase("UPDATE item SET name = item . row_to_json")]
-    [TestCase("UPDATE item SET name = (item).row_to_json")]
-    [TestCase("UPDATE public.item SET name = public.item.row_to_json")]
-    [TestCase("UPDATE item SET name = \"item\".\"row_to_json\"")]
-    [TestCase("DELETE FROM item WHERE item.id = 1")]
-    [TestCase("INSERT INTO item (id) VALUES (1) ON CONFLICT ON CONSTRAINT item_pkey DO UPDATE SET name = excluded.name")]
-    public void Freeze_NameWithAnythingInFront_IsRefused(string statement) {
-        Assert.That(() => ScriptChangeCheck.Freeze(statement, "public.item", 1),
-            Throws.ArgumentException.With.Message.Contains("between schema and table only"));
-    }
-
-    [TestCase("UPDATE item SET name = set (1)"), Parallelizable, Category("Unit")]
-    [TestCase("UPDATE item SET name = 'a' WHERE set(1) = 1")]
-    [TestCase("INSERT INTO item (id) VALUES (set(1))")]
-    [TestCase("DELETE FROM item WHERE set(1) = 1")]
-    public void Freeze_FunctionNamedLikeTheSetClause_IsRefused(string statement) {
-        Assert.That(() => ScriptChangeCheck.Freeze(statement, "public.item", 1),
-            Throws.ArgumentException.With.Message.Contains("calls no function"));
     }
 
     [TestCase("UPDATE item SET name = 'x' -- all", "comment"), Parallelizable, Category("Unit")]

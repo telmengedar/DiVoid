@@ -31,6 +31,11 @@ public static class ScriptStatement {
     /// <returns>How it ended.</returns>
     public static async Task<ScriptOutcome> CommitAsync(long id, NpgsqlTransaction transaction, string statement, ScriptChange change,
         ILogger logger, CancellationToken ct) {
+        ScriptOutcome refused = await ScriptCallCheck.RefuseAsync(id, transaction, statement, logger, ct);
+        if (refused != null)
+            return refused;
+
+        Dictionary<string, (long Inserted, long Updated, long Deleted)> before = await CountAsync(transaction, change.Table, ct);
         NpgsqlConnection connection = transaction.Connection;
         long reported;
         await using (NpgsqlBatch batch = new(connection, transaction)) {
@@ -41,12 +46,14 @@ public static class ScriptStatement {
         await using (NpgsqlCommand deferred = new("SET CONSTRAINTS ALL IMMEDIATE", connection, transaction))
             await deferred.ExecuteNonQueryAsync(ct);
 
-        List<(string Table, long Inserted, long Updated, long Deleted)> counted = [];
-        await using (NpgsqlCommand count = new(Counts, connection, transaction) { Parameters = { new() { Value = change.Table } } }) {
-            await using NpgsqlDataReader reader = await count.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
-                counted.Add((reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3)));
-        }
+        Dictionary<string, (long Inserted, long Updated, long Deleted)> after = await CountAsync(transaction, change.Table, ct);
+        List<(string Table, long Inserted, long Updated, long Deleted)> counted = before.Keys.Union(after.Keys)
+            .Order(StringComparer.Ordinal)
+            .Select(table => (Table: table, Before: before.GetValueOrDefault(table), After: after.GetValueOrDefault(table)))
+            .Where(read => read.Before != read.After)
+            .Select(read => (read.Table, read.After.Inserted - read.Before.Inserted, read.After.Updated - read.Before.Updated,
+                read.After.Deleted - read.Before.Deleted))
+            .ToList();
 
         (string Table, long Inserted, long Updated, long Deleted) stated = (change.Table, change.Kind == "insert" ? change.Rows : 0,
             change.Kind == "update" ? change.Rows : 0, change.Kind == "delete" ? change.Rows : 0);
@@ -78,22 +85,38 @@ public static class ScriptStatement {
         return Failed(refusal.SqlState, $"the database refused the statement{(names.Length == 0 ? "" : $" ({names})")}");
     }
 
+    /// <summary>What is said of a statement which was not committed, with the reason.</summary>
+    /// <param name="reason">A text which holds nothing of the server.</param>
+    /// <returns>The failed outcome.</returns>
+    public static ScriptOutcome NotRun(string reason) => new(null, $"{reason}\n{NothingChanged}");
+
     /// <summary>What is said of a statement which ended before its commit.</summary>
     /// <param name="code">The error code.</param>
     /// <param name="reason">A fixed text.</param>
     /// <returns>The failed outcome.</returns>
-    public static ScriptOutcome Failed(string code, string reason) => new(null, $"error {code}: {reason}\n{NothingChanged}");
+    public static ScriptOutcome Failed(string code, string reason) => NotRun($"error {code}: {reason}");
 
     /// <summary>What is said when the database gave nothing to go by before the commit.</summary>
     /// <returns>The failed outcome.</returns>
-    public static ScriptOutcome Unreached() => new(null, $"DiVoid got no result from the database\n{NothingChanged}");
+    public static ScriptOutcome Unreached() => NotRun("DiVoid got no result from the database");
 
     static bool IsRefusal(Exception exception) =>
         (exception as PostgresException ?? exception.InnerException as PostgresException)?.InvariantSeverity == "ERROR";
 
+    static async Task<Dictionary<string, (long Inserted, long Updated, long Deleted)>> CountAsync(NpgsqlTransaction transaction,
+        string table, CancellationToken ct) {
+        Dictionary<string, (long Inserted, long Updated, long Deleted)> counted = [];
+        await using NpgsqlCommand count = new(Counts, transaction.Connection, transaction) { Parameters = { new() { Value = table } } };
+        await using NpgsqlDataReader reader = await count.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            counted.Add(reader.GetString(0), (reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3)));
+
+        return counted;
+    }
+
     static string Described((string Table, long Inserted, long Updated, long Deleted) counted) {
         (long Count, string Done)[] parts = [(counted.Inserted, "added"), (counted.Updated, "changed"), (counted.Deleted, "deleted")];
-        string rows = string.Join(", ", parts.Where(part => part.Count > 0)
+        string rows = string.Join(", ", parts.Where(part => part.Count != 0)
             .Select(part => $"{part.Count} {(part.Count == 1 ? "row" : "rows")} {part.Done}"));
         return $"{rows} in {counted.Table}";
     }

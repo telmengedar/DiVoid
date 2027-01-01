@@ -48,6 +48,39 @@ public static class ScriptQueryRequests {
         fixture.SendAsync(HttpMethod.Post, ScriptRequestFixture.Url(id.ToString(), "approval"), fixture.Token(fixture.ReleaserId),
             checksum == null ? null : Json.WriteString(new ScriptApproval { Checksum = checksum }));
 
+    /// <summary>A host which offers the database to changing queries.</summary>
+    /// <param name="database">The database.</param>
+    /// <param name="limits">The limits of a run, the shipped ones without them.</param>
+    /// <returns>The host.</returns>
+    public static Task<ScriptRequestFixture> ChangingHostAsync(QueryDatabase database, QueryLimits? limits = null) =>
+        ScriptRequestFixture.CreateAsync(settings: database.Settings("change"), queryLimits: limits);
+
+    /// <summary>A changing query which was asked for and got its Yes.</summary>
+    /// <param name="fixture">The host.</param>
+    /// <param name="statement">The statement.</param>
+    /// <param name="rows">The stated number of rows.</param>
+    /// <param name="table">The stated table.</param>
+    /// <returns>The request as it was before the Yes.</returns>
+    public static async Task<ScriptRequestDetails> ReleasedAsync(ScriptRequestFixture fixture, string statement, long rows = 1,
+        string table = "public.item") {
+        (HttpStatusCode created, string answer) = await CreateAsync(fixture, ChangeBody(statement, table, rows));
+        Assert.That(created, Is.EqualTo(HttpStatusCode.OK), answer);
+        ScriptRequestDetails request = Json.Read<ScriptRequestDetails>(answer);
+        (HttpStatusCode status, string body) = await YesAsync(fixture, request.Id, request.Checksum);
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        return request;
+    }
+
+    /// <summary>A changing query from its request to its end.</summary>
+    /// <param name="fixture">The host.</param>
+    /// <param name="statement">The statement.</param>
+    /// <param name="rows">The stated number of rows.</param>
+    /// <param name="table">The stated table.</param>
+    /// <returns>The row.</returns>
+    public static async Task<ScriptRequest> ChangeAsync(ScriptRequestFixture fixture, string statement, long rows = 1,
+        string table = "public.item") =>
+        await EndedAsync(fixture, (await ReleasedAsync(fixture, statement, rows, table)).Id);
+
     /// <summary>Waits until a released request does not run any more.</summary>
     /// <param name="fixture">The host.</param>
     /// <param name="id">The request.</param>

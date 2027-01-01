@@ -107,6 +107,7 @@ describe('a reading query before a decision', () => {
       'count the campaigns',
     );
     expect(screen.queryByRole('region', { name: 'Result' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/What is guaranteed/)).not.toBeInTheDocument();
   });
 
   it('never folds the query, however long, and keeps the user and the limits folded', async () => {
@@ -363,15 +364,14 @@ describe('a reading query after a decision', () => {
 
 describe('a changing query', () => {
   const STATEMENT = "UPDATE public.item\nSET state = 'closed'\nWHERE id IN (4, 5)";
-  const UPDATE_CHECK = 'Before a Yes, check that the rows are named by their number and that the new value stands there itself.';
-  const DELETE_CHECK = 'Before a Yes, check that the rows are named by their number.';
+  const GUARANTEE = 'Rows and values may be worked out from other tables. What is guaranteed: this table and this number of rows.';
   const EFFECT = 'Changes exactly 85 rows in public.item, otherwise nothing changes.';
 
   const changing = (more: Partial<ScriptRequestDetails> = {}, declaration = UPDATE_DECLARATION) => {
     stored = { ...waiting, script: 'mamgo-changing', text: STATEMENT, declaration, ...more };
   };
 
-  it('says what changes, shows the whole statement and what to check before the reason, and never that it reads', async () => {
+  it('says what changes, shows the whole statement and what is guaranteed before the reason, and never that it reads', async () => {
     changing();
     await open();
 
@@ -383,7 +383,7 @@ describe('a changing query', () => {
       sentence(EFFECT),
       region('Query'),
       sentence(FIXED),
-      sentence(UPDATE_CHECK),
+      sentence(GUARANTEE),
       region("The agent's words"),
       screen.getByRole('button', { name: 'Yes, run it' }),
     ];
@@ -398,15 +398,15 @@ describe('a changing query', () => {
   });
 
   it.each([
-    ['insert', 3, 'Adds exactly 3 rows in public.item, otherwise nothing changes.', null],
-    ['update', 1, 'Changes exactly 1 row in public.item, otherwise nothing changes.', UPDATE_CHECK],
-    ['delete', 12000, 'Deletes exactly 12000 rows in public.item, otherwise nothing changes.', DELETE_CHECK],
-  ])('names what an %s does and what to check for it', async (kind, rows, effect, check) => {
+    ['insert', 3, 'Adds exactly 3 rows in public.item, otherwise nothing changes.'],
+    ['update', 1, 'Changes exactly 1 row in public.item, otherwise nothing changes.'],
+    ['delete', 12000, 'Deletes exactly 12000 rows in public.item, otherwise nothing changes.'],
+  ])('names what an %s does and what is guaranteed for it', async (kind, rows, effect) => {
     changing({}, UPDATE_DECLARATION.replace('"Kind":"update"', `"Kind":"${kind}"`).replace('"Rows":85', `"Rows":${rows}`));
     await open();
 
     expect(sentence(effect)).toBeInTheDocument();
-    expect(screen.queryAllByText(/^Before a Yes/).map((node) => node.textContent)).toEqual(check ? [check] : []);
+    expect(sentence(GUARANTEE)).toBeInTheDocument();
   });
 
   it('names invisible characters in the table', async () => {
@@ -445,7 +445,7 @@ describe('a changing query', () => {
     expect(region('Output').querySelector('pre')?.textContent).toBe(output);
     expect(sentence(EFFECT)).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /^(Result|Error)$/ })).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Before a Yes/)).not.toBeInTheDocument();
+    expect(screen.queryByText(GUARANTEE)).not.toBeInTheDocument();
   });
 
   it('says to look at the target when nothing was recorded of an unknown run', async () => {
