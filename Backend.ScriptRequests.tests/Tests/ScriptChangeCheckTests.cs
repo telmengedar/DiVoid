@@ -15,6 +15,8 @@ public sealed class ScriptChangeCheckTests {
     [TestCase("insert into public.item as i (id) values (3) on conflict do nothing", "insert")]
     [TestCase("INSERT INTO \"public\".\"item\" VALUES (3)", "insert")]
     [TestCase("DELETE FROM public.item WHERE id = 1", "delete")]
+    [TestCase("DELETE FROM ONLY public.item WHERE price > .5 AND(id = 1. OR(id = 2.25))", "delete")]
+    [TestCase("INSERT INTO item (id) VALUES (3) ON CONFLICT ON CONSTRAINT item_pkey DO UPDATE SET (name, secret) = ('a', 'b')", "insert")]
     public void Freeze_StatementWithItsValuesWritten_NamesWhatHappensToTheRows(string statement, string kind) {
         ScriptChange change = ScriptChangeCheck.Freeze(statement, "public.item", 2);
 
@@ -71,10 +73,34 @@ public sealed class ScriptChangeCheckTests {
     [TestCase("UPDATE item SET name = E'x'", "in front of it")]
     [TestCase("UPDATE item SET name = U&'x'", "in front of it")]
     [TestCase("UPDATE item SET name = B'1'", "in front of it")]
+    [TestCase("UPDATE item SET name = U&\"setval\" UESCAPE 'z' ('item_ids', 500)", "in front of it")]
+    [TestCase("UPDATE item SET U&\"z0073ecret\" UESCAPE 'z' = 'y'", "in front of it")]
+    [TestCase("UPDATE item SET name = U&\"bump\"()", "in front of it")]
     public void Freeze_TextValueWithLineBreakOrOtherForm_IsRefused(string statement, string rule) {
         ArgumentException refusal = Assert.Throws<ArgumentException>(() => ScriptChangeCheck.Freeze(statement, "public.item", 1))!;
 
         Assert.That(refusal.Message, Does.Contain(rule));
+    }
+
+    [TestCase("UPDATE item SET name = item.row_to_json"), Parallelizable, Category("Unit")]
+    [TestCase("UPDATE item SET name = item . row_to_json")]
+    [TestCase("UPDATE item SET name = (item).row_to_json")]
+    [TestCase("UPDATE public.item SET name = public.item.row_to_json")]
+    [TestCase("UPDATE item SET name = \"item\".\"row_to_json\"")]
+    [TestCase("DELETE FROM item WHERE item.id = 1")]
+    [TestCase("INSERT INTO item (id) VALUES (1) ON CONFLICT ON CONSTRAINT item_pkey DO UPDATE SET name = excluded.name")]
+    public void Freeze_NameWithAnythingInFront_IsRefused(string statement) {
+        Assert.That(() => ScriptChangeCheck.Freeze(statement, "public.item", 1),
+            Throws.ArgumentException.With.Message.Contains("between schema and table only"));
+    }
+
+    [TestCase("UPDATE item SET name = set (1)"), Parallelizable, Category("Unit")]
+    [TestCase("UPDATE item SET name = 'a' WHERE set(1) = 1")]
+    [TestCase("INSERT INTO item (id) VALUES (set(1))")]
+    [TestCase("DELETE FROM item WHERE set(1) = 1")]
+    public void Freeze_FunctionNamedLikeTheSetClause_IsRefused(string statement) {
+        Assert.That(() => ScriptChangeCheck.Freeze(statement, "public.item", 1),
+            Throws.ArgumentException.With.Message.Contains("calls no function"));
     }
 
     [TestCase("UPDATE item SET name = 'x' -- all", "comment"), Parallelizable, Category("Unit")]

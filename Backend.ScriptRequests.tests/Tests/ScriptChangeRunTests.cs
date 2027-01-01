@@ -1,6 +1,9 @@
 using System.Net;
 using Backend.Models.ScriptRequests;
+using Backend.Services.ScriptRequests;
 using Backend.tests.Fixtures;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Pooshit.Json;
 
@@ -86,6 +89,51 @@ public sealed class ScriptChangeRunTests {
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
         Assert.That(row.Output, Does.StartWith($"Nothing changed. Stated: {rows} row"));
         Assert.That(row.Output, Does.EndWith($"The statement reported {reported} and would have changed: {would} in public.item"));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_AnotherRowChangedInPlaceOfTheNamedOne_ChangesNothing() {
+        using QueryDatabase database = new(writes: true);
+        Trigger(database, "IF OLD.id = 1 THEN UPDATE item SET name = 'wrong' WHERE id = 2; RETURN NULL; END IF",
+            "BEFORE UPDATE ON item FOR EACH ROW");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Does.EndWith("The statement reported 0 and would have changed: 1 row changed in public.item"));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_ConstraintNameWithALineBreak_IsNotTold() {
+        using QueryDatabase database = new(writes: true);
+        Trigger(database, "RAISE EXCEPTION 'closed' USING CONSTRAINT = E'closed\\n'", "BEFORE UPDATE ON item FOR EACH ROW");
+        using ScriptRequestFixture fixture = await HostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.Output, Is.EqualTo("error P0001: the database refused the statement\nNothing changed."));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task CommitAsync_StoppedAfterTheCount_SendsNoCommit() {
+        using QueryDatabase database = new(writes: true);
+        using CancellationTokenSource stop = new();
+        using ILoggerFactory logs = LoggerFactory.Create(builder =>
+            builder.SetMinimumLevel(LogLevel.Information).AddProvider(new CancelOnLog("pg_stat_xact_all_tables", stop)));
+        NpgsqlDataSourceBuilder source = new(database.ConnectionString);
+        source.UseLoggerFactory(logs);
+        await using NpgsqlDataSource data = source.Build();
+        await using NpgsqlConnection connection = await data.OpenConnectionAsync();
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync();
+        ScriptChange change = new() { Kind = "update", Table = "public.item", Rows = 1 };
+
+        Assert.That(async () => await ScriptStatement.CommitAsync(1, transaction, "UPDATE item SET name = 'x' WHERE id = 1", change,
+            NullLogger.Instance, stop.Token), Throws.InstanceOf<OperationCanceledException>());
+        Assert.That(stop.IsCancellationRequested, Is.True);
+        await transaction.RollbackAsync();
         Assert.That(database.Items(), Is.EqualTo(Unchanged));
     }
 

@@ -38,6 +38,15 @@ public sealed class ScriptChangeRequestTests {
         Assert.That(declaration.MaximumBytes, Is.Zero);
     }
 
+    [Test, Parallelizable, Category("Unit")]
+    public async Task CreateAsync_ChangeWithSpaceAroundIt_FreezesItAsWritten() {
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: Nowhere());
+
+        ScriptRequestDetails request = await WaitingAsync(fixture, ScriptQueryRequests.ChangeBody("\n  DELETE FROM item \n"));
+
+        Assert.That(request.Text, Is.EqualTo("\n  DELETE FROM item \n"));
+    }
+
     [TestCase(null, 1L, "schema.name"), Parallelizable, Category("Unit")]
     [TestCase("public.item", null, "how many rows")]
     public async Task CreateAsync_ChangeWithoutTableOrRows_IsRefused(string? table, long? rows, string rule) {
