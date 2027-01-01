@@ -21,5 +21,8 @@ public enum ScriptRequestState {
     Failed,
 
     /// <summary>Nobody knows how far the run got.</summary>
-    Unknown
+    Unknown,
+
+    /// <summary>The requester took it back while it waited.</summary>
+    Withdrawn
 }

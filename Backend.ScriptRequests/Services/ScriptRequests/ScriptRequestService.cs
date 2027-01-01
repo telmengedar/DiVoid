@@ -186,6 +186,25 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     }
 
     /// <inheritdoc />
+    public async Task<ScriptRequestDetails> WithdrawAsync(long requesterId, long id) {
+        ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync()
+                            ?? throw new NotFoundException<ScriptRequest>(id);
+        if (row.RequesterId != requesterId)
+            throw new AuthorizationFailedException("Only the requester withdraws a script request");
+
+        DateTime now = Now;
+        long changed = await database.Update<ScriptRequest>()
+                                     .Set(r => r.State == ScriptRequestState.Withdrawn)
+                                     .Where(r => r.Id == id && r.State == ScriptRequestState.Waiting && r.ExpiresAt > now)
+                                     .ExecuteAsync();
+        if (changed == 0)
+            throw NotWaiting();
+
+        row.State = ScriptRequestState.Withdrawn;
+        return await DetailsAsync(row);
+    }
+
+    /// <inheritdoc />
     public async Task<ScriptRequestDetails> EmptyOutputAsync(ClaimsPrincipal caller, long id) {
         long releaserId = await RequireReleaserAsync(caller);
         long changed = await database.Update<ScriptRequest>()

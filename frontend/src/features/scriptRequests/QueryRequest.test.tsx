@@ -352,6 +352,7 @@ describe('a reading query after a decision', () => {
     ['Refused', 'Refused. The query did not run.'],
     ['Expired', 'Expired without a decision. The query did not run.'],
     ['Unknown', 'Nobody knows how far the run got. There is no result.'],
+    ['Withdrawn', 'Withdrawn by the requester. The query did not run.'],
   ] as const)('says what became of a request which is %s', async (state, outcome) => {
     stored = { ...waiting, state };
     await open();
@@ -359,6 +360,7 @@ describe('a reading query after a decision', () => {
     expect(screen.getByRole('status')).toHaveTextContent(outcome);
     expect(code().textContent).toBe(QUERY);
     expect(screen.queryByRole('region', { name: /^(Result|Error|Output)$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Yes|No)/ })).not.toBeInTheDocument();
   });
 });
 

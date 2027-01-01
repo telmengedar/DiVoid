@@ -233,7 +233,8 @@ export type ScriptRequestState =
   | 'Running'
   | 'Succeeded'
   | 'Failed'
-  | 'Unknown';
+  | 'Unknown'
+  | 'Withdrawn';
 
 /** One line of the difference between the two texts of a file, without its line feed. */
 export interface ScriptDifferenceLine {

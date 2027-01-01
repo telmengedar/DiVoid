@@ -23,7 +23,7 @@ export function decisionFailure(error: unknown): string {
     return 'Busy: no script can be started now. The request still waits; try again later.';
   }
   if (error.code === 'script_request_not_waiting') {
-    return 'This request was already decided or has expired. Your decision changed nothing.';
+    return 'This request was already decided, was withdrawn or has expired. Your decision changed nothing.';
   }
   if (isChecksumRefusal(error)) {
     return 'Your Yes did not match the stored request, so nothing ran. Read the request again before deciding.';

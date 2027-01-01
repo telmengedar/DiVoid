@@ -39,6 +39,12 @@ public interface IScriptRequestService {
     /// <returns>The running request.</returns>
     Task<ScriptRequestDetails> ApproveAsync(ClaimsPrincipal caller, long id, string checksum);
 
+    /// <summary>Takes a waiting request back without a decision or a message.</summary>
+    /// <param name="requesterId">The user who takes it back, who has to be the one who asked.</param>
+    /// <param name="id">The identifier.</param>
+    /// <returns>The withdrawn request.</returns>
+    Task<ScriptRequestDetails> WithdrawAsync(long requesterId, long id);
+
     /// <summary>Removes the stored result of a request which does not run.</summary>
     /// <param name="caller">The principal of the request, a releaser in a browser login.</param>
     /// <param name="id">The identifier.</param>
