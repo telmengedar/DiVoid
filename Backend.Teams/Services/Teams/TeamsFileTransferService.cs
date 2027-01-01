@@ -205,7 +205,7 @@ public sealed class TeamsFileTransferService : ITeamsFileTransferService {
             throw TeamsOutbound.SendError(HttpStatusCode.Conflict, "reply_conflict", "The UUID already identifies an operation. Inspect its receipt.");
         }
         TeamsAttachmentCaptureWorker.Wake();
-        return await replies.GetReplyAsync(caller, message, id);
+        return await replies.ReadReplyAsync(caller, message, id);
     }
 
     /// <inheritdoc />

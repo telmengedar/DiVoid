@@ -35,6 +35,8 @@
   <ItemGroup>
     <Compile Include="..\Backend.tests\Fixtures\NodeChangeTokenProvider.cs" Link="Fixtures\NodeChangeTokenProvider.cs" />
     <Compile Include="..\Backend.tests\Fixtures\DatabaseFixture.cs" Link="Fixtures\DatabaseFixture.cs" />
+    <Compile Include="..\Backend.tests\Fixtures\DetachingClient.cs" Link="Fixtures\DetachingClient.cs" />
+    <Compile Include="..\Backend.tests\Fixtures\HeldUnits.cs" Link="Fixtures\HeldUnits.cs" />
     <Compile Include="..\Backend.tests\Fixtures\LogCapture.cs" Link="Fixtures\LogCapture.cs" />
     <Compile Include="..\Backend.tests\TestRunDirectory.cs" Link="TestRunDirectory.cs" />
     <Compile Include="..\Backend.tests\TestSetup.cs" Link="TestSetup.cs" />

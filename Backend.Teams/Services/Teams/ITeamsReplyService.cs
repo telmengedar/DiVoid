@@ -34,6 +34,13 @@ public interface ITeamsReplyService {
     /// <returns>The safe receipt for this UUID.</returns>
     Task<MessageReplyDetails> GetReplyAsync(long callerId, long messageId, Guid replyId);
 
+    /// <summary>Reads the receipt of a reply the caller is already authorized for, without writing.</summary>
+    /// <param name="callerId">The authenticated original recipient.</param>
+    /// <param name="messageId">The retained inbox identifier.</param>
+    /// <param name="replyId">The saved logical-message UUID.</param>
+    /// <returns>The safe receipt for this UUID.</returns>
+    Task<MessageReplyDetails> ReadReplyAsync(long callerId, long messageId, Guid replyId);
+
     /// <summary>Claims an independently idempotent reply with optional native formatting.</summary>
     /// <param name="callerId">The authenticated original recipient.</param>
     /// <param name="messageId">The retained inbox identifier.</param>
