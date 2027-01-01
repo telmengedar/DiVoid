@@ -89,7 +89,6 @@ public sealed class ScriptQueryRequestTests {
     [TestCase("", "rights_missing")]
     [TestCase("Read", "rights_missing")]
     [TestCase("write", "rights_missing")]
-    [TestCase("change", "changing_is_not_built")]
     public void Find_AccessWithoutMarkIsNotOffered_AndSaysWhy(string? rights, string reason) {
         (ScriptAccess? found, LogCapture logs) = Offered(Nowhere(rights));
 
@@ -196,17 +195,6 @@ public sealed class ScriptQueryRequestTests {
 
         Assert.That(status, Is.EqualTo(HttpStatusCode.BadRequest), body);
         Assert.That(body, Does.Contain("takes steps, no query"));
-    }
-
-    [Test, Parallelizable, Category("Unit")]
-    public async Task CreateAsync_ChangingAccess_TakesNoRequest() {
-        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: Nowhere("change"));
-
-        (HttpStatusCode status, string body) = await ScriptQueryRequests.CreateAsync(fixture,
-            ScriptQueryRequests.Body("WITH a AS (DELETE FROM item RETURNING id) SELECT * FROM a"));
-
-        Assert.That(status, Is.EqualTo(HttpStatusCode.BadRequest), body);
-        Assert.That(body, Does.Contain("Unknown access"));
     }
 
     [Test, Parallelizable, Category("Unit")]

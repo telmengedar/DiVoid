@@ -41,11 +41,15 @@ public sealed class QueryDatabase : IDisposable {
     /// <summary>The connection string of the administrator to the database.</summary>
     public string ConnectionString { get; }
 
+    /// <summary>The name of the login.</summary>
+    public string Login => name;
+
     /// <summary>The configuration which offers this database to its login.</summary>
+    /// <param name="rights">What the access is marked as.</param>
     /// <returns>The settings.</returns>
-    public Dictionary<string, string?> Settings() {
+    public Dictionary<string, string?> Settings(string rights = "read") {
         NpgsqlConnectionStringBuilder server = new(ConnectionString);
-        return Settings(server.Host!, server.Port, name, name, password);
+        return Settings(server.Host!, server.Port, name, name, password, rights);
     }
 
     /// <summary>The configuration of a database access under the name <c>db</c>.</summary>

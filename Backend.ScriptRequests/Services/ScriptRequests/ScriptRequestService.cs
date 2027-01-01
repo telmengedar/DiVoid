@@ -35,6 +35,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     const string CallsKind = "http";
     const string QueryKind = "postgres";
     const string ScriptKind = "script";
+    const string ChangeRights = "change";
     const string FreeParameter = "free change";
     static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
     static readonly TimeSpan MaximumRunTime = TimeSpan.FromMinutes(10);
@@ -49,7 +50,8 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         if (request.Subject?.Length > MaximumSubjectLength)
             throw new ArgumentException($"Subject must not exceed {MaximumSubjectLength} characters");
 
-        bool free = request.Access != null || request.Steps != null || request.Query != null;
+        bool free = request.Access != null || request.Steps != null || request.Query != null || request.Table != null ||
+                    request.Rows != null;
         if (free && (request.Script != null || request.Parameters != null))
             throw new ArgumentException("A request names a known script or an access with steps or a query, not both");
 
@@ -287,20 +289,28 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         if (query ? request.Steps != null : request.Query != null)
             throw new ArgumentException($"The access '{request.Access}' takes {(query ? "a query, no steps" : "steps, no query")}");
 
+        bool changes = query && access.Rights == ChangeRights;
+        if (!changes && (request.Table != null || request.Rows != null))
+            throw new ArgumentException($"The access '{request.Access}' takes no table and no number of rows");
+
         ScriptDeclaration declaration = new() {
             Kind = access.Kind,
             Target = ScriptAccessList.Target(request.Access, access),
             Parameters = [new() { Name = FreeParameter }]
         };
-        if (query) {
+        if (query)
             declaration.TimeLimitSeconds = (int)queryLimits.Run.TotalSeconds;
+        if (changes)
+            declaration.Change = ScriptChangeCheck.Freeze(request.Query, request.Table, request.Rows);
+        else if (query) {
             declaration.MaximumRows = queryLimits.Rows;
             declaration.MaximumBytes = queryLimits.Bytes;
         }
 
         return new() {
             Script = request.Access,
-            Text = query ? ScriptQueryCheck.Freeze(request.Query) : Json.WriteString(ScriptStepCheck.Freeze(request.Steps, access)),
+            Text = changes ? request.Query
+                : query ? ScriptQueryCheck.Freeze(request.Query) : Json.WriteString(ScriptStepCheck.Freeze(request.Steps, access)),
             Declaration = Json.WriteString(declaration),
             Parameters = Json.WriteString(new Dictionary<string, string>())
         };
@@ -326,7 +336,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                 "The access is no longer configured as the request shows it.");
 
         return declaration.Kind == QueryKind
-            ? new(row.Text, [], RunTime(declaration), Query: new(access, row.Text))
+            ? new(row.Text, [], RunTime(declaration), Query: new(access, row.Text, declaration.Change))
             : new(row.Text, [], RunTime(declaration), Calls: new(access, Json.Read<ScriptStep[]>(row.Text)));
     }
 

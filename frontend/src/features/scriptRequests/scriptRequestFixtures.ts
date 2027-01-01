@@ -18,3 +18,6 @@ export const PROMOTE_DECLARATION = String.raw`{
 
 /** The declaration of a reading query as the backend writes it, without the members which are null. */
 export const QUERY_DECLARATION = String.raw`{"Parameters":[{"Name":"free change","Repository":false}],"TimeLimitSeconds":60,"MaximumRows":200,"MaximumBytes":32768,"GithubToken":false,"Kind":"postgres","Target":{"Name":"mamgo-reading","Description":"mamgo production","User":"divoid_read","Host":"db.example.test","Port":5432,"Database":"mamgo","Rights":"read"}}`;
+
+/** The declaration of a changing query as the backend writes it, without the members which are null. */
+export const UPDATE_DECLARATION = String.raw`{"Parameters":[{"Name":"free change","Repository":false}],"TimeLimitSeconds":60,"MaximumRows":0,"MaximumBytes":0,"GithubToken":false,"Kind":"postgres","Target":{"Name":"mamgo-changing","Description":"mamgo production","User":"divoid_change","Host":"db.example.test","Port":5432,"Database":"mamgo","Rights":"change"},"Change":{"Kind":"update","Table":"public.item","Rows":85}}`;

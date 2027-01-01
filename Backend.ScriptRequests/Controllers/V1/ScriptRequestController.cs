@@ -8,13 +8,13 @@ using Pooshit.AspNetCore.Services.Formatters.DataStream;
 
 namespace Backend.Controllers.V1;
 
-/// <summary>Takes and decides requests to run known scripts, to send free changes or to read a database.</summary>
+/// <summary>Takes and decides requests to run known scripts, to send free changes or to read or change a database.</summary>
 [Route("api/script-requests")]
 [ApiController]
 public class ScriptRequestController(ILogger<ScriptRequestController> logger, IScriptRequestService requests) : ControllerBase {
 
-    /// <summary>Asks to run a known script, to send a free change or to read a database.</summary>
-    /// <param name="request">Script and parameters, or access and steps or query, with reason and optional subject.</param>
+    /// <summary>Asks to run a known script, to send a free change or to read or change a database.</summary>
+    /// <param name="request">Script and parameters, or access and steps or query (with table and rows for a change), with reason and optional subject.</param>
     /// <returns>The waiting request with the path of its page.</returns>
     [HttpPost]
     [Authorize(Policy = "write")]

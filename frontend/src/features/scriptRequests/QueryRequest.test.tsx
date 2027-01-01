@@ -8,7 +8,7 @@ import { setupServer } from 'msw/node';
 import { AppRoutes } from '@/app/routes';
 import { API_BASE_URL } from '@/lib/constants';
 import type { ScriptRequestDetails } from '@/types/divoid';
-import { QUERY_DECLARATION } from './scriptRequestFixtures';
+import { QUERY_DECLARATION, UPDATE_DECLARATION } from './scriptRequestFixtures';
 
 const session = vi.hoisted(() => ({
   mode: 'oidc',
@@ -216,7 +216,7 @@ describe('a reading query before a decision', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Reads from mamgo-reading');
   });
 
-  it('offers no Yes for a login which may change data', async () => {
+  it('offers no Yes for a login which may change data when no change is stated', async () => {
     stored = { ...waiting, declaration: QUERY_DECLARATION.replace('"Rights":"read"', '"Rights":"change"') };
     await open();
 
@@ -358,5 +358,120 @@ describe('a reading query after a decision', () => {
     expect(screen.getByRole('status')).toHaveTextContent(outcome);
     expect(code().textContent).toBe(QUERY);
     expect(screen.queryByRole('region', { name: /^(Result|Error|Output)$/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('a changing query', () => {
+  const STATEMENT = "UPDATE public.item\nSET state = 'closed'\nWHERE id IN (4, 5)";
+  const UPDATE_CHECK = 'Before a Yes, check that the rows are named by their number and that the new value stands there itself.';
+  const DELETE_CHECK = 'Before a Yes, check that the rows are named by their number.';
+  const EFFECT = 'Changes exactly 85 rows in public.item, otherwise nothing changes.';
+
+  const changing = (more: Partial<ScriptRequestDetails> = {}, declaration = UPDATE_DECLARATION) => {
+    stored = { ...waiting, script: 'mamgo-changing', text: STATEMENT, declaration, ...more };
+  };
+
+  it('says what changes, shows the whole statement and what to check before the reason, and never that it reads', async () => {
+    changing();
+    await open();
+
+    const headline = screen.getByRole('heading', { level: 1 });
+    expect(headline.textContent).toBe('Changes data in mamgo production');
+    const order = [
+      headline,
+      sentence('Database mamgo on db.example.test:5432'),
+      sentence(EFFECT),
+      region('Query'),
+      sentence(FIXED),
+      sentence(UPDATE_CHECK),
+      region("The agent's words"),
+      screen.getByRole('button', { name: 'Yes, run it' }),
+    ];
+    order.slice(1).forEach((node, index) => expect(precedes(order[index], node)).toBe(true));
+    expect(code().textContent).toBe(STATEMENT);
+    expect(code().closest('details')).toBeNull();
+    expect(code().querySelector('[data-sql="value"]')?.textContent).toBe("'closed'");
+    expect(screen.queryByText(/Reads from/)).not.toBeInTheDocument();
+    expect(screen.getByText('Database user').nextElementSibling?.textContent).toBe('divoid_change');
+    expect(screen.queryByText('Row limit')).not.toBeInTheDocument();
+    expect(screen.queryByText('Size limit')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['insert', 3, 'Adds exactly 3 rows in public.item, otherwise nothing changes.', null],
+    ['update', 1, 'Changes exactly 1 row in public.item, otherwise nothing changes.', UPDATE_CHECK],
+    ['delete', 12000, 'Deletes exactly 12000 rows in public.item, otherwise nothing changes.', DELETE_CHECK],
+  ])('names what an %s does and what to check for it', async (kind, rows, effect, check) => {
+    changing({}, UPDATE_DECLARATION.replace('"Kind":"update"', `"Kind":"${kind}"`).replace('"Rows":85', `"Rows":${rows}`));
+    await open();
+
+    expect(sentence(effect)).toBeInTheDocument();
+    expect(screen.queryAllByText(/^Before a Yes/).map((node) => node.textContent)).toEqual(check ? [check] : []);
+  });
+
+  it('names invisible characters in the table', async () => {
+    changing({}, UPDATE_DECLARATION.replace('public.item', 'public.it\u200Bem'));
+    await open();
+
+    expect(sentence('Changes exactly 85 rows in public.it[U+200B]em, otherwise nothing changes.')).toBeInTheDocument();
+  });
+
+  it('sends the checksum with the Yes', async () => {
+    changing();
+    const user = await open();
+    await user.click(screen.getByRole('button', { name: 'Yes, run it' }));
+
+    await screen.findByText('Released. The query is running.');
+    expect(decisions.map(({ verb, body }) => [verb, JSON.parse(body)])).toEqual([['approval', { checksum: 'abc123' }]]);
+  });
+
+  it.each([
+    ['Succeeded', 'The query ran and succeeded.', '85 rows changed in public.item'],
+    [
+      'Failed',
+      'The query failed.',
+      'Nothing changed. Stated: 85 rows changed in public.item and nothing else.\nThe statement reported 2 and would have changed: 2 rows changed in public.item',
+    ],
+    [
+      'Unknown',
+      'Nobody knows how far the run got. Look at the target before asking again.',
+      'The commit was sent and no answer came. The change may or may not have happened.',
+    ],
+  ] as const)('shows the output of a change which is %s as it is written', async (state, outcome, output) => {
+    changing({ state, output });
+    await open();
+
+    expect(screen.getByRole('status')).toHaveTextContent(outcome);
+    expect(region('Output').querySelector('pre')?.textContent).toBe(output);
+    expect(sentence(EFFECT)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /^(Result|Error)$/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Before a Yes/)).not.toBeInTheDocument();
+  });
+
+  it('says to look at the target when nothing was recorded of an unknown run', async () => {
+    changing({ state: 'Unknown' });
+    await open();
+
+    expect(screen.getByRole('status')).toHaveTextContent('Look at the target before asking again.');
+    expect(screen.queryByRole('region', { name: 'Output' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['is absent', UPDATE_DECLARATION.replace(/,"Change":\{[^}]*\}/, '')],
+    ['is of another kind', UPDATE_DECLARATION.replace('"Kind":"update"', '"Kind":"truncate"')],
+    ['names no table', UPDATE_DECLARATION.replace('"Table":"public.item",', '')],
+    ['names no row count', UPDATE_DECLARATION.replace(',"Rows":85', '')],
+    ['states no rows', UPDATE_DECLARATION.replace('"Rows":85', '"Rows":0')],
+    ['states a number too large to be exact', UPDATE_DECLARATION.replace('"Rows":85', '"Rows":9007199254740993')],
+    ['says more than this page knows', UPDATE_DECLARATION.replace('"Rows":85', '"Rows":85,"Cascade":true')],
+    ['comes with a login which only reads', UPDATE_DECLARATION.replace('"Rights":"change"', '"Rights":"read"')],
+  ])('offers no Yes when the stated change %s', async (_, declaration) => {
+    expect(declaration).not.toBe(UPDATE_DECLARATION);
+    changing({}, declaration);
+    await open();
+
+    expect(region('Request as stored')).toHaveTextContent('UPDATE public.item');
+    expect(screen.getByRole('button', { name: 'No' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /^Yes/ })).not.toBeInTheDocument();
   });
 });
