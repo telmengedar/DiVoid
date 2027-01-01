@@ -25,14 +25,9 @@ const OUTCOMES: Record<Exclude<ScriptRequestState, 'Waiting'>, string> = {
 
 const CHANGE_UNKNOWN = 'Nobody knows how far the run got. Look at the target before asking again.';
 
-const CHANGES: Record<QueryChange['kind'], { verb: string; check?: string }> = {
-  insert: { verb: 'Adds' },
-  update: {
-    verb: 'Changes',
-    check: 'Before a Yes, check that the rows are named by their number and that the new value stands there itself.',
-  },
-  delete: { verb: 'Deletes', check: 'Before a Yes, check that the rows are named by their number.' },
-};
+const VERBS: Record<QueryChange['kind'], string> = { insert: 'Adds', update: 'Changes', delete: 'Deletes' };
+
+const GUARANTEE = 'Rows and values may be worked out from other tables. What is guaranteed: this table and this number of rows.';
 
 interface QueryRequestProps {
   /** The request. */
@@ -49,7 +44,6 @@ interface QueryRequestProps {
 export function QueryRequest({ request, content, alerts, decide }: QueryRequestProps) {
   const { state, output } = request;
   const { change } = content;
-  const check = change && CHANGES[change.kind].check;
   const outcome = state === 'Waiting'
     ? `Waiting for a decision until ${formatApiTime(request.expiresAt)}.`
     : change && state === 'Unknown' ? CHANGE_UNKNOWN : OUTCOMES[state];
@@ -65,7 +59,7 @@ export function QueryRequest({ request, content, alerts, decide }: QueryRequestP
         </p>
         {change && (
           <p className="rounded-md border-2 border-red-700 bg-red-50 px-3 py-2 text-base font-semibold break-words text-red-950 dark:border-red-400 dark:bg-red-950 dark:text-red-100">
-            {CHANGES[change.kind].verb} exactly {change.rows} {change.rows === 1 ? 'row' : 'rows'} in{' '}
+            {VERBS[change.kind]} exactly {change.rows} {change.rows === 1 ? 'row' : 'rows'} in{' '}
             <PlainText text={change.table} />, otherwise nothing changes.
           </p>
         )}
@@ -86,7 +80,7 @@ export function QueryRequest({ request, content, alerts, decide }: QueryRequestP
         DiVoid runs exactly this query. The query is the agent&apos;s and is not checked.
       </p>
 
-      {check && state === 'Waiting' && <p className="text-sm font-semibold">{check}</p>}
+      {change && state === 'Waiting' && <p className="text-sm font-semibold">{GUARANTEE}</p>}
 
       <AgentWords>
         <dl>

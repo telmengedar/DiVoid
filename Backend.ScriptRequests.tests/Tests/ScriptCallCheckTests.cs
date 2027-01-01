@@ -1,0 +1,222 @@
+using Backend.Models.ScriptRequests;
+using Backend.Services.ScriptRequests;
+using Backend.tests.Fixtures;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using static Backend.tests.Fixtures.ScriptQueryRequests;
+
+namespace Backend.tests.Tests;
+
+/// <summary>Which functions a changing statement may call, as a real PostgreSQL resolves them.</summary>
+[TestFixture, Parallelizable]
+public sealed class ScriptCallCheckTests {
+    const string Unchanged = "1:first,2:second";
+    const string Refusal = "DiVoid did not run the statement: it calls functions which are not allowed: ";
+    const string Unchecked = "DiVoid cannot check statements on this database";
+    const string Sleep = "pg_catalog.pg_sleep(0)";
+    const string Plus = "1 OPERATOR(pg_catalog.+) 1";
+    const string Count = "pg_catalog.count(*)";
+    const string Window = "pg_catalog.row_number() OVER ()";
+
+    static async Task<ScriptOutcome?> CheckAsync(QueryDatabase database, string statement, CancellationToken ct = default) {
+        await using NpgsqlConnection connection = new(database.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(ct);
+        ScriptOutcome outcome = await ScriptCallCheck.RefuseAsync(1, transaction, statement, NullLogger.Instance, ct);
+        if (outcome == null) {
+            await using NpgsqlCommand left = new(
+                "SELECT count(*) FROM pg_proc WHERE proname IN ('divoid_probe', 'divoid_statement')", connection, transaction);
+            Assert.That(await left.ExecuteScalarAsync(ct), Is.Zero);
+        }
+
+        return outcome;
+    }
+
+    static void OwnFunctions(QueryDatabase database) => database.Execute(
+        "CREATE FUNCTION own(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT 1'; " +
+        "CREATE FUNCTION own_row(item) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT 1'; " +
+        "CREATE AGGREGATE own_sum(int) (sfunc = int4pl, stype = int); " +
+        "CREATE FUNCTION odd(int, int) RETURNS bool LANGUAGE sql VOLATILE AS 'SELECT true'; " +
+        "CREATE OPERATOR === (leftarg = int, rightarg = int, procedure = odd); " +
+        "CREATE TYPE mood AS ENUM ('a'); " +
+        "CREATE FUNCTION mood_of(int) RETURNS mood LANGUAGE sql IMMUTABLE AS $$ SELECT 'a'::mood $$; " +
+        "CREATE CAST (int AS mood) WITH FUNCTION mood_of(int)");
+
+    [TestCase("UPDATE item SET id = own(1)", "own"), Parallelizable, Category("Unit")]
+    [TestCase("UPDATE item SET id = public.\"own\"(1)", "own")]
+    [TestCase("UPDATE item SET id = U&\"o\\0077n\"(1)", "own")]
+    [TestCase("UPDATE item SET id = (1).own", "own")]
+    [TestCase("UPDATE item SET name = name WHERE (id).own = 1", "own")]
+    [TestCase("UPDATE item SET id = item.own_row", "own_row")]
+    [TestCase("UPDATE item SET id = (SELECT own(2))", "own")]
+    [TestCase("UPDATE item SET id = a.id FROM item a JOIN item b ON own(a.id) = b.id", "own")]
+    [TestCase("DELETE FROM item USING item other WHERE own(other.id) = item.id", "own")]
+    [TestCase("INSERT INTO item (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET id = own(excluded.id)", "own")]
+    [TestCase("UPDATE item SET id = (SELECT own_sum(id) FROM item)", "own_sum")]
+    [TestCase("UPDATE item SET id = (SELECT own_sum(id) OVER () FROM item LIMIT 1)", "own_sum")]
+    [TestCase("UPDATE item SET id = 1 WHERE id === 1", "odd")]
+    [TestCase("UPDATE item SET name = 1::mood", "mood_of")]
+    public async Task RefuseAsync_FunctionWhichIsNotBuiltInInAnySpelling_IsNamed(string statement, string named) {
+        using QueryDatabase database = new(writes: true);
+        OwnFunctions(database);
+
+        ScriptOutcome? outcome = await CheckAsync(database, statement);
+
+        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}{named}\nNothing changed."));
+    }
+
+    [TestCase("UPDATE item SET name = lower(trim(coalesce(name, chr(65), format('%s', now()))))"), Parallelizable, Category("Unit")]
+    [TestCase("UPDATE item SET name = jsonb_set('{}'::jsonb, '{a}', to_jsonb(round(random()::numeric, 2)))::text")]
+    [TestCase("UPDATE item SET name = gen_random_uuid()::text || clock_timestamp() || CURRENT_TIMESTAMP")]
+    [TestCase("UPDATE item SET id = (SELECT count(*) FROM item) + (SELECT row_number() OVER () FROM item LIMIT 1)")]
+    [TestCase("UPDATE item SET id = CAST(name AS int) FROM generate_series(1, 2) n WHERE item.id = ANY (ARRAY[n])")]
+    [TestCase("UPDATE item SET id = 1 WHERE id ==== 1")]
+    public async Task RefuseAsync_HarmlessBuiltInsAndStableOperators_AreAllowed(string statement) {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("CREATE FUNCTION even(int, int) RETURNS bool LANGUAGE sql IMMUTABLE AS 'SELECT true'; " +
+                         "CREATE OPERATOR ==== (leftarg = int, rightarg = int, procedure = even)");
+
+        ScriptOutcome? outcome = await CheckAsync(database, statement);
+
+        Assert.That(outcome, Is.Null);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RefuseAsync_FunctionsReachingOutside_HaveNoEffect() {
+        using QueryDatabase database = new(writes: true);
+        await using NpgsqlConnection other = new(database.ConnectionString);
+        await other.OpenAsync();
+        using CancellationTokenSource limit = new(TimeSpan.FromSeconds(30));
+
+        ScriptOutcome? outcome = await CheckAsync(database,
+            "UPDATE item SET name = setval('item_ids', 500)::text || " +
+            $"pg_terminate_backend({other.ProcessID})::text || pg_sleep(3600)::text", limit.Token);
+
+        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}pg_sleep, pg_terminate_backend, setval\nNothing changed."));
+        Assert.That(database.Scalar<bool>("SELECT is_called FROM item_ids"), Is.False);
+        await using NpgsqlCommand alive = new("SELECT 1", other);
+        Assert.That(await alive.ExecuteScalarAsync(), Is.EqualTo(1));
+    }
+
+    [TestCase("own"), Parallelizable, Category("Unit")]
+    [TestCase("lower")]
+    public async Task RunAsync_OwnFunctionMarkedImmutable_IsRefusedWhateverItsName(string name) {
+        using QueryDatabase database = new(writes: true);
+        database.Execute($"CREATE FUNCTION {name}(int) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT nextval('item_ids')::text $$");
+        using ScriptRequestFixture fixture = await ChangingHostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, $"UPDATE item SET name = {name}(1) WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo($"{Refusal}{name}\nNothing changed."));
+        Assert.That(database.Scalar<bool>("SELECT is_called FROM item_ids"), Is.False);
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_RefusedStatement_NamesTheFunctionButNoValue() {
+        using QueryDatabase database = new(writes: true);
+        using ScriptRequestFixture fixture = await ChangingHostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture,
+            "UPDATE item SET name = 'hidden-value' WHERE pg_notify('hidden-channel', secret) IS NULL");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo($"{Refusal}pg_notify\nNothing changed."));
+        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
+            $"Script request {row.Id} was released.\nState: failed\nPage: /script-requests/{row.Id}"));
+        Assert.That(fixture.Logs.Messages.Where(message => message.Contains($"event=script-request.change.call-refused id={row.Id}")),
+            Is.Not.Empty);
+        Assert.That(fixture.Logs.Messages.Where(message => message.Contains("hidden")), Is.Empty);
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_MoreThanFiveRefusedFunctions_NamesFive() {
+        using QueryDatabase database = new(writes: true);
+        using ScriptRequestFixture fixture = await ChangingHostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture,
+            "UPDATE item SET name = setval('item_ids', 5)::text || nextval('item_ids') || set_config('a.b', 'c', true) || " +
+            "pg_notify('a', 'b') || pg_sleep(1) || pg_advisory_lock(1)");
+
+        Assert.That(row.Output, Is.EqualTo($"{Refusal}nextval, pg_advisory_lock, pg_notify, pg_sleep, set_config\nNothing changed."));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_RefusedFunctionWithAnUnusualName_IsNotNamed() {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("CREATE FUNCTION \"odd name\"(int, int) RETURNS bool LANGUAGE sql VOLATILE AS 'SELECT true'; " +
+                         "CREATE OPERATOR === (leftarg = int, rightarg = int, procedure = \"odd name\")");
+        using ScriptRequestFixture fixture = await ChangingHostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id === 1");
+
+        Assert.That(row.Output,
+            Is.EqualTo("DiVoid did not run the statement: it calls a function which is not allowed\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    static void RewritesTheProbe(QueryDatabase database, string body) => database.Execute(
+        "CREATE FUNCTION rewrite() RETURNS event_trigger LANGUAGE plpgsql AS $f$ BEGIN " +
+        "IF current_setting('test.rewritten', true) IS DISTINCT FROM 'on' THEN " +
+        "PERFORM set_config('test.rewritten', 'on', true); " +
+        "EXECUTE format('CREATE OR REPLACE FUNCTION %s RETURNS void LANGUAGE sql BEGIN ATOMIC %s; END', " +
+        $"(SELECT object_identity FROM pg_event_trigger_ddl_commands()), $b$ {body} $b$); END IF; END $f$; " +
+        "CREATE EVENT TRIGGER rewrite ON ddl_command_end WHEN TAG IN ('CREATE FUNCTION') EXECUTE FUNCTION rewrite()");
+
+    [TestCase($"SELECT {Plus}, {Count}, {Window}"), Parallelizable, Category("Unit")]
+    [TestCase($"SELECT {Sleep}, {Count}, {Window}")]
+    [TestCase($"SELECT {Sleep}, {Plus}, {Window}")]
+    [TestCase($"SELECT {Sleep}, {Plus}, {Count}")]
+    public async Task RunAsync_ProbeNotFoundWhole_RunsNothing(string seen) {
+        using QueryDatabase database = new(writes: true);
+        RewritesTheProbe(database, seen);
+        using ScriptRequestFixture fixture = await ChangingHostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo($"{Unchecked}\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_ProbeFoundWholeAfterARewrite_Commits() {
+        using QueryDatabase database = new(writes: true);
+        RewritesTheProbe(database, $"SELECT {Sleep}, {Plus}, {Count}, {Window}");
+        using ScriptRequestFixture fixture = await ChangingHostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_ServerRefusingTheProbe_SaysItCannotCheck() {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("CREATE FUNCTION closed() RETURNS event_trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE 'closed'; END $f$; " +
+                         "CREATE EVENT TRIGGER closed ON ddl_command_end WHEN TAG IN ('CREATE FUNCTION') EXECUTE FUNCTION closed()");
+        using ScriptRequestFixture fixture = await ChangingHostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.Output, Is.EqualTo($"error P0001: {Unchecked}\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_LoginWithoutTemporaryRight_IsToldSo() {
+        using QueryDatabase database = new(writes: true);
+        database.Execute($"REVOKE TEMPORARY ON DATABASE {database.Login} FROM PUBLIC");
+        using ScriptRequestFixture fixture = await ChangingHostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo(
+            "error 42501: the login may not create temporary functions, which DiVoid needs to see what a statement calls. " +
+            "It needs the TEMPORARY privilege on this database and USAGE on the language sql\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+}

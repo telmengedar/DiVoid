@@ -2,10 +2,13 @@ using Microsoft.Extensions.Logging;
 
 namespace Backend.tests.Fixtures;
 
-/// <summary>Cancels a source once a message holding a text is logged.</summary>
+/// <summary>Cancels a source once a message holding a text is logged a number of times.</summary>
 /// <param name="text">The text.</param>
 /// <param name="source">What is cancelled.</param>
-public sealed class CancelOnLog(string text, CancellationTokenSource source) : ILoggerProvider, ILogger {
+/// <param name="times">How often the text has to be logged.</param>
+public sealed class CancelOnLog(string text, CancellationTokenSource source, int times = 1) : ILoggerProvider, ILogger {
+    int seen;
+
     /// <inheritdoc />
     public ILogger CreateLogger(string categoryName) => this;
 
@@ -18,7 +21,7 @@ public sealed class CancelOnLog(string text, CancellationTokenSource source) : I
     /// <inheritdoc />
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
         Func<TState, Exception?, string> formatter) {
-        if (formatter(state, exception).Contains(text))
+        if (formatter(state, exception).Contains(text) && ++seen == times)
             source.Cancel();
     }
 
