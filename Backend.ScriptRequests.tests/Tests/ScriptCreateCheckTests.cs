@@ -286,6 +286,19 @@ public sealed class ScriptCreateCheckTests {
     }
 
     [Test, Parallelizable, Category("Unit")]
+    public async Task CreateAsync_TwoChecks_AreLoggedUnderDifferentValues() {
+        using ApiStandIn api = Api();
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
+
+        await CreateAsync(fixture, Conditioned());
+        await CreateAsync(fixture, Conditioned());
+
+        object?[] checks = fixture.Logs.Entries.Where(entry => entry.Fields.ContainsKey("Result"))
+            .Select(entry => entry.Fields["Check"]).ToArray();
+        Assert.That(checks, Has.Length.EqualTo(2).And.Unique);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
     public async Task ApproveAsync_ConditionNoLongerFits_SendsNothing() {
         using ApiStandIn api = Api();
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
