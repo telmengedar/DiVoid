@@ -80,11 +80,11 @@ public sealed class ScriptQueryRunTests {
         Assert.That(row.Output, Is.EqualTo(expected));
     }
 
-    [TestCase("SELECT bump()", "25006"), Parallelizable, Category("Unit")]
-    [TestCase("SELECT unlock()", "25001")]
-    [TestCase("SELECT set_config('transaction_read_only', 'off', true), bump()", "25001")]
+    [TestCase("SELECT * FROM bumping", "25006"), Parallelizable, Category("Unit")]
+    [TestCase("SELECT * FROM unlocking", "25001")]
+    [TestCase("SELECT * FROM reopening", "25001")]
     [TestCase("WITH gone AS (DELETE FROM item RETURNING id) SELECT * FROM gone", "0A000")]
-    [TestCase("SELECT nextval('item_ids')", "25006")]
+    [TestCase("SELECT * FROM numbering", "25006")]
     [TestCase("SELECT * FROM item FOR UPDATE", "25006")]
     [TestCase("SELECT * INTO copied FROM item", "42601")]
     public async Task ApproveAsync_ReadingQueryCannotChangeAnything_FailsForALoginWhichCouldWrite(string query, string code) {
@@ -108,7 +108,7 @@ public sealed class ScriptQueryRunTests {
         await using (NpgsqlCommand listen = new("LISTEN told", listener))
             await listen.ExecuteNonQueryAsync();
 
-        ScriptRequest row = await ReadAsync(fixture, "SELECT pg_notify('told', 'by the query')");
+        ScriptRequest row = await ReadAsync(fixture, "SELECT * FROM telling");
         bool byTheQuery = await listener.WaitAsync(TimeSpan.FromSeconds(1));
         database.Execute("NOTIFY told");
         bool byTheControl = await listener.WaitAsync(TimeSpan.FromSeconds(5));
@@ -118,17 +118,19 @@ public sealed class ScriptQueryRunTests {
         Assert.That(byTheQuery, Is.False);
     }
 
-    [TestCase("SELECT 1; UPDATE item SET name = 'changed'"), Parallelizable, Category("Unit")]
-    [TestCase("SELECT 1; COMMIT; UPDATE item SET name = 'changed'")]
-    [TestCase("SELECT 1; COMMIT")]
-    public async Task ApproveAsync_SecondStatementIsRefusedByTheServer_AndChangesNothing(string query) {
+    [TestCase("SELECT 1; UPDATE item SET name = 'changed'", "42601"), Parallelizable, Category("Unit")]
+    [TestCase("SELECT 1; SELECT 2", "42601")]
+    [TestCase("SELECT 1; COMMIT; UPDATE item SET name = 'changed'", "0A000")]
+    [TestCase("SELECT 1; COMMIT", "0A000")]
+    [TestCase("SELECT 1; END; UPDATE item SET name = 'changed'", "42601")]
+    public async Task ApproveAsync_SecondStatementIsRefusedByTheServer_AndChangesNothing(string query, string code) {
         using QueryDatabase database = new(writes: true);
         using ScriptRequestFixture fixture = await HostAsync(database);
 
         ScriptRequest row = await ReadAsync(fixture, query);
 
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
-        Assert.That(row.Output, Does.StartWith("error 42601: "));
+        Assert.That(row.Output, Does.StartWith($"error {code}: "));
         Assert.That(database.Items(), Is.EqualTo("1:first,2:second"));
     }
 
@@ -160,7 +162,7 @@ public sealed class ScriptQueryRunTests {
 
     [TestCase("SELECT id FROM item_view", "view item_view", true), Parallelizable, Category("Unit")]
     [TestCase("SELECT id FROM item_copy", "materialized view item_copy", true)]
-    [TestCase("SELECT pg_read_file('x')", "function pg_read_file", false)]
+    [TestCase("SELECT * FROM host_file", "function pg_read_file", false)]
     public async Task ApproveAsync_RightMissing_NamesTheColumnsOnlyForATableOrView(string query, string what, bool columns) {
         using QueryDatabase database = new();
         using ScriptRequestFixture fixture = await HostAsync(database);
@@ -213,8 +215,8 @@ public sealed class ScriptQueryRunTests {
         Assert.That(row.Output, Is.EqualTo(expected));
     }
 
-    [TestCase("SELECT pg_sleep(60)"), Parallelizable, Category("Unit")]
-    [TestCase("SELECT set_config('statement_timeout', '0', true), pg_sleep(60)")]
+    [TestCase("SELECT * FROM slow"), Parallelizable, Category("Unit")]
+    [TestCase("SELECT * FROM endless")]
     public async Task ApproveAsync_TimeLimitEndsTheQueryOnTheServer_AndFails(string query) {
         using QueryDatabase database = new();
         using ScriptRequestFixture fixture = await HostAsync(database, new QueryLimits { Run = TimeSpan.FromSeconds(2) });
@@ -235,7 +237,7 @@ public sealed class ScriptQueryRunTests {
         using QueryDatabase database = new();
         using ScriptRequestFixture fixture = await HostAsync(database, new QueryLimits { Run = TimeSpan.FromSeconds(3) });
 
-        ScriptRequest row = await ReadAsync(fixture, "SELECT n, pg_sleep(0.5) FROM generate_series(1, 40) n");
+        ScriptRequest row = await ReadAsync(fixture, "SELECT * FROM steps");
 
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
         Assert.That(row.Output, Is.EqualTo("error 57014: the time limit ended the query"));
@@ -350,7 +352,7 @@ public sealed class ScriptQueryRunTests {
     public async Task StopAsync_DuringAQuery_CancelsItOnTheServerAndFails() {
         using QueryDatabase database = new();
         using ScriptRequestFixture fixture = await HostAsync(database);
-        ScriptRequestDetails request = await ScriptQueryRequests.WaitingAsync(fixture, "SELECT pg_sleep(60)");
+        ScriptRequestDetails request = await ScriptQueryRequests.WaitingAsync(fixture, "SELECT * FROM slow");
         await ScriptQueryRequests.YesAsync(fixture, request.Id, request.Checksum);
         await UntilAsync(() => database.Sleeping() == 1);
 

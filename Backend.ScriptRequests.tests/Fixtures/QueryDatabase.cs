@@ -14,8 +14,20 @@ public sealed class QueryDatabase : IDisposable {
         CREATE FUNCTION unlock() RETURNS int LANGUAGE plpgsql AS
         $$ BEGIN SET transaction_read_only = off; UPDATE item SET name = 'changed'; RETURN 1; END $$;
         CREATE FUNCTION shout(length int) RETURNS int LANGUAGE plpgsql AS
-        $$ BEGIN RAISE NOTICE '%', repeat('x', length); RETURN 1; END $$
+        $$ BEGIN RAISE NOTICE '%', repeat('x', length); RETURN 1; END $$;
+        CREATE VIEW bumping AS SELECT bump() AS id;
+        CREATE VIEW unlocking AS SELECT unlock() AS id;
+        CREATE VIEW reopening AS SELECT set_config('transaction_read_only', 'off', true) AS done, bump() AS id;
+        CREATE VIEW numbering AS SELECT nextval('item_ids') AS id;
+        CREATE VIEW telling AS SELECT pg_notify('told', 'by the query')::text AS told;
+        CREATE VIEW host_file AS SELECT pg_read_file('x') AS content;
+        CREATE VIEW slow AS SELECT pg_sleep(60)::text AS slept;
+        CREATE VIEW endless AS SELECT set_config('statement_timeout', '0', true) AS done, pg_sleep(60)::text AS slept;
+        CREATE VIEW steps AS SELECT n, pg_sleep(0.5)::text AS slept FROM generate_series(1, 40) n;
+        CREATE VIEW shouting AS SELECT shout(100000000) AS told
         """;
+
+    const string HidingViews = "bumping, unlocking, reopening, numbering, telling, host_file, slow, endless, steps, shouting";
 
     readonly string administrator;
     readonly string name = "divoid_query_" + Guid.NewGuid().ToString("N")[..12];
@@ -36,6 +48,7 @@ public sealed class QueryDatabase : IDisposable {
         Run(ConnectionString, writes
             ? $"GRANT ALL ON item, item_ids TO {name}"
             : $"GRANT SELECT (id, name) ON item TO {name}");
+        Run(ConnectionString, $"GRANT SELECT ON {HidingViews} TO {name}");
     }
 
     /// <summary>The connection string of the administrator to the database.</summary>

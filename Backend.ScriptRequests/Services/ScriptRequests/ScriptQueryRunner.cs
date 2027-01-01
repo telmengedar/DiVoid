@@ -76,7 +76,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         await connection.OpenAsync(ct);
         NpgsqlTransaction transaction = await connection.BeginTransactionAsync(ct);
         long longest = (long)limits.Run.TotalMilliseconds;
-        string access = run.Change == null ? "SET TRANSACTION READ ONLY; " : "";
+        string access = run.Change == null ? "SET TRANSACTION READ WRITE; " : "";
         await using (NpgsqlCommand setup = new(
                          $"{access}SET LOCAL statement_timeout = {longest}; " +
                          "SET LOCAL standard_conforming_strings = on; SET LOCAL backslash_quote = safe_encoding; " +
@@ -86,7 +86,7 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
             await setup.ExecuteNonQueryAsync(ct);
 
         return run.Change == null
-            ? await ReadAsync(connection, transaction, run.Query, ct)
+            ? await ReadAsync(id, connection, transaction, run.Query, ct)
             : await ScriptStatement.CommitAsync(id, transaction, run.Query, run.Change, logger, ct);
     }
 
@@ -107,8 +107,14 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         return new(null, error);
     }
 
-    async Task<ScriptOutcome> ReadAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string query, CancellationToken ct) {
+    async Task<ScriptOutcome> ReadAsync(long id, NpgsqlConnection connection, NpgsqlTransaction transaction, string query,
+        CancellationToken ct) {
+        ScriptOutcome refused = await ScriptCallCheck.RefuseAsync(id, transaction, query, true, logger, ct);
+        if (refused != null)
+            return refused;
+
         await using (NpgsqlBatch declare = new(connection, transaction)) {
+            declare.BatchCommands.Add(new NpgsqlBatchCommand("SET TRANSACTION READ ONLY"));
             declare.BatchCommands.Add(new NpgsqlBatchCommand($"DECLARE {Cursor} NO SCROLL CURSOR FOR {query}"));
             await declare.ExecuteNonQueryAsync(ct);
         }

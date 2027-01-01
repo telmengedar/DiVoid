@@ -31,7 +31,7 @@ public static class ScriptStatement {
     /// <returns>How it ended.</returns>
     public static async Task<ScriptOutcome> CommitAsync(long id, NpgsqlTransaction transaction, string statement, ScriptChange change,
         ILogger logger, CancellationToken ct) {
-        ScriptOutcome refused = await ScriptCallCheck.RefuseAsync(id, transaction, statement, logger, ct);
+        ScriptOutcome refused = await ScriptCallCheck.RefuseAsync(id, transaction, statement, false, logger, ct);
         if (refused != null)
             return refused;
 

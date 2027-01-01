@@ -1,3 +1,4 @@
+using System.Net;
 using Backend.Models.ScriptRequests;
 using Backend.Services.ScriptRequests;
 using Backend.tests.Fixtures;
@@ -8,7 +9,7 @@ using static Backend.tests.Fixtures.ScriptQueryRequests;
 
 namespace Backend.tests.Tests;
 
-/// <summary>Which functions a changing statement may call, as a real PostgreSQL resolves them.</summary>
+/// <summary>Which functions a reading query or changing statement may call, as a real PostgreSQL resolves them.</summary>
 [TestFixture, Parallelizable]
 public sealed class ScriptCallCheckTests {
     const string Unchanged = "1:first,2:second";
@@ -23,7 +24,7 @@ public sealed class ScriptCallCheckTests {
         await using NpgsqlConnection connection = new(database.ConnectionString);
         await connection.OpenAsync(ct);
         await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(ct);
-        ScriptOutcome outcome = await ScriptCallCheck.RefuseAsync(1, transaction, statement, NullLogger.Instance, ct);
+        ScriptOutcome outcome = await ScriptCallCheck.RefuseAsync(1, transaction, statement, false, NullLogger.Instance, ct);
         if (outcome == null) {
             await using NpgsqlCommand left = new(
                 "SELECT count(*) FROM pg_proc WHERE proname IN ('divoid_probe', 'divoid_statement')", connection, transaction);
@@ -33,10 +34,17 @@ public sealed class ScriptCallCheckTests {
         return outcome;
     }
 
+    static async Task<ScriptRequest> ReadAsync(ScriptRequestFixture fixture, string query) {
+        ScriptRequestDetails request = await WaitingAsync(fixture, query);
+        (HttpStatusCode status, string body) = await YesAsync(fixture, request.Id, request.Checksum);
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        return await EndedAsync(fixture, request.Id);
+    }
+
     static (LogLevel Level, Exception? Exception, IReadOnlyDictionary<string, object?> Fields) UncheckedLog(
-        ScriptRequestFixture fixture, long id) =>
+        ScriptRequestFixture fixture, long id, string kind = "change") =>
         fixture.Logs.Entries.Single(entry => entry.Fields.GetValueOrDefault("{OriginalFormat}") is string format &&
-                                             format.StartsWith("event=script-request.change.unchecked") &&
+                                             format.StartsWith($"event=script-request.{kind}.unchecked") &&
                                              Equals(entry.Fields["Id"], id));
 
     static void OwnFunctions(QueryDatabase database) => database.Execute(
@@ -299,5 +307,124 @@ public sealed class ScriptCallCheckTests {
             "error 42501: the login may not create temporary functions, which DiVoid needs to see what a statement calls. " +
             "It needs the TEMPORARY privilege on this database and USAGE on the language sql\nNothing changed."));
         Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [TestCase("SELECT bump()", "bump (not built in)"), Parallelizable, Category("Unit")]
+    [TestCase("SELECT (1).shout", "shout (not built in)")]
+    [TestCase("WITH a AS (SELECT digest('a', 'sha1') AS d) SELECT d FROM a", "digest (not built in)")]
+    [TestCase("SELECT id FROM item WHERE id = own(1)", "own (not built in)")]
+    [TestCase("SELECT setval('item_ids', 500)", "setval")]
+    [TestCase("SELECT id FROM item; SELECT pg_notify('a', 'b')", "pg_notify")]
+    [TestCase("SELECT pg_tablespace_size('pg_default')", "pg_tablespace_size")]
+    public async Task ApproveAsync_ReadingQueryCallingARefusedFunction_NamesItAndRunsNothing(string query, string named) {
+        using QueryDatabase database = new(writes: true);
+        database.Execute("CREATE EXTENSION pgcrypto; " +
+                         "CREATE FUNCTION own(int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT setval('item_ids', 500)::int $$");
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: database.Settings());
+
+        ScriptRequest row = await ReadAsync(fixture, query);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo($"DiVoid did not run the query: it calls functions which are not allowed: {named}"));
+        Assert.That(fixture.Logs.Messages.Where(message => message.Contains($"event=script-request.query.call-refused id={row.Id}")),
+            Is.Not.Empty);
+        Assert.That(database.Scalar<bool>("SELECT is_called FROM item_ids"), Is.False);
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [TestCase("pg_relation_size('item')"), Parallelizable, Category("Unit")]
+    [TestCase("pg_total_relation_size('item')")]
+    [TestCase("pg_table_size('item')")]
+    [TestCase("pg_indexes_size('item')")]
+    [TestCase("pg_database_size(current_database())")]
+    public async Task ApproveAsync_ReadingQueryAskingForASize_ReadsIt(string size) {
+        using QueryDatabase database = new();
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: database.Settings());
+
+        ScriptRequest row = await ReadAsync(fixture, $"SELECT {size} > 0 AS sized");
+
+        Assert.That(row.Output, Is.EqualTo("[\"sized\"]\n[true]"));
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded));
+    }
+
+    [TestCase("pg_relation_size", "'item'"), Parallelizable, Category("Unit")]
+    [TestCase("pg_total_relation_size", "'item'")]
+    [TestCase("pg_table_size", "'item'")]
+    [TestCase("pg_indexes_size", "'item'")]
+    [TestCase("pg_database_size", "current_database()")]
+    public async Task RefuseAsync_SizeFunctionInAChangingStatement_IsNamed(string function, string argument) {
+        using QueryDatabase database = new(writes: true);
+
+        ScriptOutcome? outcome = await CheckAsync(database, $"UPDATE item SET name = {function}({argument})::text WHERE id = 1");
+
+        Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}{function}\nNothing changed."));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_ReadingQueryCallingAnOwnFunctionNamedLikeASizeFunction_NamesIt() {
+        using QueryDatabase database = new();
+        database.Execute("CREATE FUNCTION public.pg_table_size(int) RETURNS int LANGUAGE sql VOLATILE AS 'SELECT 1'");
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: database.Settings());
+
+        ScriptRequest row = await ReadAsync(fixture, "SELECT pg_table_size(1)");
+
+        Assert.That(row.Output,
+            Is.EqualTo("DiVoid did not run the query: it calls functions which are not allowed: pg_table_size (not built in)"));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_ReadingQueryCallingARefusedFunctionWithAnUnusualName_IsNotNamed() {
+        using QueryDatabase database = new();
+        database.Execute("CREATE FUNCTION \"odd name\"(int, int) RETURNS bool LANGUAGE sql VOLATILE AS 'SELECT true'; " +
+                         "CREATE OPERATOR === (leftarg = int, rightarg = int, procedure = \"odd name\")");
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: database.Settings());
+
+        ScriptRequest row = await ReadAsync(fixture, "SELECT id FROM item WHERE id === 1");
+
+        Assert.That(row.Output, Is.EqualTo("DiVoid did not run the query: it calls a function which is not allowed"));
+    }
+
+    [TestCase(false), Parallelizable, Category("Unit")]
+    [TestCase(true)]
+    public async Task ApproveAsync_ReadingLoginWhoseTransactionsAreReadOnlyByDefault_ReadsAsBefore(bool refused) {
+        using QueryDatabase database = new();
+        database.Execute($"ALTER ROLE {database.Login} SET default_transaction_read_only = on");
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: database.Settings());
+
+        ScriptRequest row = await ReadAsync(fixture,
+            refused ? "SELECT pg_sleep(0)" : "SELECT current_setting('transaction_read_only') AS mode");
+
+        Assert.That(row.Output, Is.EqualTo(refused
+            ? "DiVoid did not run the query: it calls functions which are not allowed: pg_sleep"
+            : "[\"mode\"]\n[\"on\"]"));
+    }
+
+    [TestCase("REVOKE TEMPORARY ON DATABASE {0} FROM PUBLIC"), Parallelizable, Category("Unit")]
+    [TestCase("REVOKE USAGE ON LANGUAGE sql FROM PUBLIC")]
+    public async Task ApproveAsync_ReadingLoginWithoutARightTheCheckNeeds_IsToldWhyInTheOutput(string revoke) {
+        using QueryDatabase database = new();
+        database.Execute(string.Format(revoke, database.Login));
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: database.Settings());
+
+        ScriptRequest row = await ReadAsync(fixture, "SELECT id FROM item");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo(
+            "error 42501: the login may not create temporary functions, which DiVoid needs to see what a query calls. " +
+            "It needs the TEMPORARY privilege on this database and USAGE on the language sql"));
+        Assert.That(UncheckedLog(fixture, row.Id, "query").Level, Is.EqualTo(LogLevel.Error));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task ApproveAsync_ReadingQueryWithTheProbeNotFoundWhole_RunsNothing() {
+        using QueryDatabase database = new();
+        RewritesTheProbe(database, $"SELECT {Plus}, {Count}, {Window}");
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: database.Settings());
+
+        ScriptRequest row = await ReadAsync(fixture, "SELECT id FROM item");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("DiVoid cannot check queries on this database"));
+        Assert.That(UncheckedLog(fixture, row.Id, "query").Level, Is.EqualTo(LogLevel.Error));
     }
 }
