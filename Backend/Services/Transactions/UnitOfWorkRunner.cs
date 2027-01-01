@@ -41,10 +41,11 @@ public sealed class UnitOfWorkRunner {
     /// <summary>Runs <paramref name="action"/> as one unit of work whose recorded changes are published when it commits.</summary>
     /// <typeparam name="T">The result type of the action.</typeparam>
     /// <param name="action">The work to run in the transaction.</param>
-    /// <param name="serializable">Whether PostgreSQL runs the transaction with serializable isolation.</param>
+    /// <param name="serializable">Whether PostgreSQL runs the transaction with serializable isolation; a request runs at most one such unit.</param>
     /// <param name="ct">The cancellation of the work.</param>
     /// <returns>The result of the action.</returns>
     /// <exception cref="CallerGoneException">the caller was gone before the work was committed</exception>
+    /// <exception cref="DatabaseBusyException">no slot became free, or PostgreSQL aborted a serializable unit because of other writes</exception>
     public Task<T> RunAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, CancellationToken ct = default) =>
         ExecuteAsync(action, serializable, ct);
 
@@ -65,11 +66,17 @@ public sealed class UnitOfWorkRunner {
         return false;
     }
 
-    internal static bool SerializationFailure(Exception exception) {
+    internal static bool SerializationFailure(Exception exception) =>
+        SqlState(exception) == PostgresErrorCodes.SerializationFailure;
+
+    static bool ConflictAbort(Exception exception) =>
+        SqlState(exception) is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.OutOfMemory or PostgresErrorCodes.DeadlockDetected;
+
+    static string SqlState(Exception exception) {
         for (Exception current = exception; current != null; current = current.InnerException)
             if (current is PostgresException postgres)
-                return postgres.SqlState == PostgresErrorCodes.SerializationFailure;
-        return false;
+                return postgres.SqlState;
+        return null;
     }
 
     async Task<T> ExecuteAsync<T>(Func<UnitOfWork, Task<T>> action, bool serializable, CancellationToken ct) {
@@ -124,6 +131,9 @@ public sealed class UnitOfWorkRunner {
             }
             catch (Exception exception) when (attempt < 7 && !commitConfirmed && SerializationFailure(exception)) {
                 await Task.Delay(Random.Shared.Next(10, Math.Min(200, 20 << attempt)), ct);
+            }
+            catch (Exception exception) when (serializable && !commitConfirmed && ConflictAbort(exception)) {
+                throw new DatabaseBusyException(exception);
             }
         }
     }

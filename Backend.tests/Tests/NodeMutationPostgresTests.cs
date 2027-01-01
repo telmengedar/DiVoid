@@ -72,15 +72,20 @@ public class NodeMutationPostgresTests {
     /// <param name="expectedAttempts">Expected number of transaction attempts.</param>
     /// <param name="succeeds">Whether the upload should complete.</param>
     /// <param name="atCommit">Whether the failure occurs during commit.</param>
+    /// <param name="busy">Whether the failure is reported as a busy database.</param>
     /// <returns>The asynchronous check.</returns>
-    [TestCase("40001", 1, 2, true, false), Parallelizable]
-    [TestCase("40001", 1, 2, true, true)]
-    [TestCase("40001", 100, 8, false, false)]
-    [TestCase("40001", 100, 8, false, true)]
-    [TestCase("23505", 1, 1, false, false)]
-    [TestCase("08006", 1, 1, false, false)]
-    [Description("Only serialization aborts replay, at most eight attempts, with failed writes rolled back.")]
-    public async Task UploadContent_DatabaseFailure_RetriesOnlySerializationAbort(string sqlState, int failures, long expectedAttempts, bool succeeds, bool atCommit) {
+    [TestCase("40001", 1, 2, true, false, false), Parallelizable]
+    [TestCase("40001", 1, 2, true, true, false)]
+    [TestCase("40001", 100, 8, false, false, true)]
+    [TestCase("40001", 100, 8, false, true, true)]
+    [TestCase("53200", 100, 1, false, false, true)]
+    [TestCase("53200", 100, 1, false, true, true)]
+    [TestCase("40P01", 100, 1, false, false, true)]
+    [TestCase("40P01", 100, 1, false, true, true)]
+    [TestCase("23505", 1, 1, false, false, false)]
+    [TestCase("08006", 1, 1, false, false, false)]
+    [Description("Only serialization aborts replay, at most eight attempts; aborts caused by other writes end as busy, with failed writes rolled back.")]
+    public async Task UploadContent_DatabaseFailure_RetriesOnlySerializationAbort(string sqlState, int failures, long expectedAttempts, bool succeeds, bool atCommit, bool busy) {
         using EmbeddingPostgresDatabase database = await CreateDatabase();
         NodeService service = new(database.Entities, new EmbeddingCapability(false), new UnitOfWorkRunner(database.Entities, new ChangeHub(), []));
         long nodeId = (await service.CreateNode(new NodeDetails { Name = "failure guard" }, 0)).Id!.Value;
@@ -104,6 +109,7 @@ public class NodeMutationPostgresTests {
         if (succeeds) await service.UploadContent(nodeId, "text/plain", data, 0, true);
         else {
             Exception exception = Assert.CatchAsync(() => service.UploadContent(nodeId, "text/plain", data, 0, true))!;
+            Assert.That(exception is DatabaseBusyException, Is.EqualTo(busy));
             while (exception is not PostgresException && exception.InnerException != null) exception = exception.InnerException;
             Assert.That(exception, Is.InstanceOf<PostgresException>());
             Assert.That(((PostgresException)exception).SqlState, Is.EqualTo(sqlState));

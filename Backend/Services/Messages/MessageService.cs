@@ -9,6 +9,7 @@ using Backend.Services.Transactions;
 using Pooshit.AspNetCore.Services.Errors.Exceptions;
 using Pooshit.AspNetCore.Services.Data;
 using Pooshit.AspNetCore.Services.Formatters.DataStream;
+using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Entities.Operations;
 using Pooshit.Ocelot.Entities.Operations.Prepared;
@@ -35,10 +36,11 @@ public class MessageService : IMessageService {
 
 
     /// <inheritdoc />
-    public async Task<MessageDetails> Create(long callerId, MessageDetails details, CancellationToken ct = default) {
-        long id = await units.RunAsync(work => InsertAsync(database, callerId, details, work), serializable: false, ct);
-        return await GetById(callerId, isAdmin: true, id);
-    }
+    public Task<MessageDetails> Create(long callerId, MessageDetails details, CancellationToken ct = default) =>
+        units.RunAsync(async work => {
+            long id = await InsertAsync(database, callerId, details, work);
+            return await ReadMessage(callerId, isAdmin: true, id, work.Transaction);
+        }, serializable: false, ct);
 
     /// <inheritdoc />
     public Task<long> Insert(long callerId, MessageDetails details, UnitOfWork work) =>
@@ -75,14 +77,18 @@ public class MessageService : IMessageService {
 
 
     /// <inheritdoc />
-    public async Task<MessageDetails> GetById(long callerId, bool isAdmin, long id) {
+    public Task<MessageDetails> GetById(long callerId, bool isAdmin, long id) =>
+        ReadMessage(callerId, isAdmin, id, null);
+
+    async Task<MessageDetails> ReadMessage(long callerId, bool isAdmin, long id, Transaction transaction) {
         MessageMapper mapper = new();
         long scopedCallerId = callerId;
         LoadOperation<Message> operation = isAdmin
             ? mapper.CreateOperation(database).Where(m => m.Id == id)
             : mapper.CreateOperation(database).Where(m => m.Id == id && (m.AuthorId == scopedCallerId || m.RecipientId == scopedCallerId));
 
-        MessageDetails message = await mapper.EntityFromOperation(operation);
+        using Reader reader = await operation.ExecuteReaderAsync(transaction);
+        MessageDetails message = await mapper.EntityFromReader(reader);
 
         if (message == null)
             throw new NotFoundException<Message>(id);
