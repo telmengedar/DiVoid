@@ -71,7 +71,7 @@ public static class ScriptJson {
             case JsonValueKind.Object:
                 HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
                 foreach (JsonProperty property in element.EnumerateObject()) {
-                    ScriptText.Require(property.Name, what);
+                    ScriptText.RequirePlain(property.Name, what);
                     if (!names.Add(property.Name))
                         throw new ArgumentException($"{what} names '{property.Name}' twice");
                     Check(property.Value, what);
@@ -83,7 +83,7 @@ public static class ScriptJson {
                     Check(entry, what);
                 break;
             case JsonValueKind.String:
-                ScriptText.Require(element.GetString(), what);
+                ScriptText.RequireProse(element.GetString(), what);
                 break;
         }
     }

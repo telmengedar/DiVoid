@@ -145,6 +145,7 @@ public sealed class ScriptQueryRequestTests {
     [TestCase("SELECT 1 -- all", "comment")]
     [TestCase("SELECT '/* no */'", "comment")]
     [TestCase("SELECT '\u0430'", "The query may only hold")]
+    [TestCase("SELECT '\u2013'", "The query may only hold")]
     [TestCase("SELECT 1\r\n", "The query may only hold")]
     public async Task CreateAsync_QueryNotReadable_IsRefusedNamingTheRule(string query, string rule) {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: Nowhere());
