@@ -5,6 +5,13 @@ import type { useDecideScriptRequest } from './useScriptRequests';
 
 const BUTTON = 'h-11 px-6 rounded-md text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-opacity hover:opacity-90';
 
+/** Tells whether a Yes was refused because it does not match the stored request.
+ * @param error Failure of the decision request.
+ */
+export function isChecksumRefusal(error: unknown): boolean {
+  return error instanceof DivoidApiError && error.code === 'script_request_checksum';
+}
+
 /** Words a failed decision for the person who took it.
  * @param error Failure of the decision request.
  */
@@ -17,6 +24,9 @@ export function decisionFailure(error: unknown): string {
   }
   if (error.code === 'script_request_not_waiting') {
     return 'This request was already decided or has expired. Your decision changed nothing.';
+  }
+  if (isChecksumRefusal(error)) {
+    return 'Your Yes did not match the stored request, so nothing ran. Read the request again before deciding.';
   }
   if (error.status === 403) return `You are not allowed to decide this request. ${error.text}`;
   return `The decision was not accepted. ${error.text}`;

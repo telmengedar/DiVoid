@@ -49,6 +49,7 @@ const waiting: ScriptRequestDetails = {
   text: '#!/usr/bin/env bash\n',
   parameters: { repository: 'owner/name', target: 'dev' },
   files: [build],
+  checksum: 'a'.repeat(64),
   shipped: true,
   reason: 'run the quick tests in CI',
   requesterId: 2,
@@ -61,6 +62,8 @@ const NOT_CHECKED = "The workflow content is the agent's and is not checked.";
 const WARNING =
   'GitHub may start this workflow right after the Yes. A Yes allows this content on every branch of the repository.';
 const UNREADABLE = 'The changed files are missing or cannot be read.';
+const NORMAL_FILE = 'Every file is written as a normal file: an executable bit it had is lost.';
+const MISMATCH = 'Your Yes did not match the stored request, so nothing ran. Read the request again before deciding.';
 
 let stored: ScriptRequestDetails;
 let approvals: string[];
@@ -118,6 +121,7 @@ describe('a waiting workflow change', () => {
       screen.getByText(NOT_CHECKED),
       screen.getByRole('region', { name: `File ${build.path}` }),
       screen.getByText(WARNING),
+      screen.getByText(NORMAL_FILE),
       screen.getByText(waiting.reason),
       screen.getByRole('button', { name: 'Yes, run it' }),
       screen.getByRole('button', { name: 'No' }),
@@ -200,7 +204,22 @@ describe('a waiting workflow change', () => {
     const lines = [removed('  a  '), { ...added('  a\u200B  \r'), noNewline: true }];
     await open({ ...waiting, files: [{ ...build, lines }] });
 
-    expect(rows()).toEqual(['−Removed:   a  ', '+Added:   a[U+200B]  [U+000D]No newline at end of file']);
+    expect(rows()).toEqual([
+      '−Removed:   a[U+0020][U+0020]',
+      '+Added:   a[U+200B][U+0020][U+0020][U+000D]No newline at end of file',
+    ]);
+  });
+
+  it('tells apart lines which differ only in a tab or in blanks at the end', async () => {
+    const lines = [removed('run:  make'), added('run:\t make'), removed('end'), added('end ')];
+    await open({ ...waiting, files: [{ ...build, lines }] });
+
+    expect(rows()).toEqual([
+      '−Removed: run:  make',
+      '+Added: run:[U+0009] make',
+      '−Removed: end',
+      '+Added: end[U+0020]',
+    ]);
   });
 
   it('does not call the workflow content checked', async () => {
@@ -212,16 +231,59 @@ describe('a waiting workflow change', () => {
     );
   });
 
-  it('sends a Yes without body or checksum and keeps showing what was released', async () => {
+  it('sends the checksum with the Yes and keeps showing what was released', async () => {
     const user = await open();
 
     await user.click(screen.getByRole('button', { name: 'Yes, run it' }));
 
     expect(await screen.findByText('The script ran and succeeded.')).toBeInTheDocument();
-    expect(approvals).toEqual(['']);
+    expect(approvals).toEqual([JSON.stringify({ checksum: waiting.checksum })]);
     expect(file().getByText('second change')).toBeInTheDocument();
     expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
     expect(screen.queryByText(NOT_CHECKED)).not.toBeInTheDocument();
+  });
+
+  const refuseOnce = (reload: () => void) =>
+    server.use(
+      http.post(
+        url('/script-requests/7/approval'),
+        async ({ request }) => {
+          approvals.push(await request.text());
+          reload();
+          return HttpResponse.json({ code: 'script_request_checksum', text: 'no match' }, { status: 409 });
+        },
+        { once: true },
+      ),
+    );
+
+  it('loads the request again after a Yes which did not match, and offers Yes for what is shown then', async () => {
+    const user = await open();
+    const checksum = 'b'.repeat(64);
+    refuseOnce(() => {
+      stored = { ...waiting, checksum, files: [{ ...build, lines: [added('other content')] }] };
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Yes, run it' }));
+
+    expect(await screen.findByText(MISMATCH)).toBeInTheDocument();
+    expect(file().getByText('other content')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Yes, run it' }));
+    expect(await screen.findByText('The script ran and succeeded.')).toBeInTheDocument();
+    expect(approvals).toEqual([JSON.stringify({ checksum: waiting.checksum }), JSON.stringify({ checksum })]);
+  });
+
+  it('offers no Yes after a mismatch while the request cannot be loaded again', async () => {
+    const user = await open();
+    refuseOnce(() => {
+      server.use(http.get(url('/script-requests/7'), () => HttpResponse.json({ text: 'down' }, { status: 500 })));
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Yes, run it' }));
+
+    expect(await screen.findByText(MISMATCH)).toBeInTheDocument();
+    expect(screen.getByText(/No Yes is offered until the request has been loaded again/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'No' })).toBeEnabled();
+    expect(yes()).not.toBeInTheDocument();
   });
 
   it.each([

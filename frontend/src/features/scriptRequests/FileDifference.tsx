@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { ScriptDifferenceLine, ScriptFileDifference } from '@/types/divoid';
 import { PlainText } from './PlainText';
 import { runsOf } from './workflowFiles';
@@ -27,7 +27,7 @@ function Line({ line }: { line: ScriptDifferenceLine }) {
       <span className="min-w-0 flex-1">
         {word && <span className="sr-only">{word}</span>}
         <span className="break-words whitespace-break-spaces">
-          <PlainText text={line.text} />
+          <PlainText text={line.text} nameBlanks />
         </span>
         {line.noNewline && <span className="block italic opacity-80">No newline at end of file</span>}
       </span>
@@ -59,10 +59,13 @@ function FoldedLines({ lines }: { lines: ScriptDifferenceLine[] }) {
   );
 }
 
-/** What one file changes, in one column: every added and removed line, the unchanged rest folded. */
-export function FileDifference({ file }: { file: ScriptFileDifference }) {
-  const runs = useMemo(() => runsOf(file.lines), [file.lines]);
+interface FileDifferenceProps {
+  /** The file with every line of both of its texts. */
+  file: ScriptFileDifference;
+}
 
+/** What one file changes, in one column: every added and removed line, the unchanged rest folded. */
+export function FileDifference({ file }: FileDifferenceProps) {
   return (
     <section aria-label={`File ${file.path}`} className="overflow-hidden rounded-md border border-border">
       <h2 className="border-b border-border bg-muted px-2 py-2 text-sm break-words">
@@ -72,7 +75,7 @@ export function FileDifference({ file }: { file: ScriptFileDifference }) {
         </span>
       </h2>
       <ol className="font-mono text-xs leading-5">
-        {runs.map((run) =>
+        {runsOf(file.lines).map((run) =>
           run.folded ? (
             <FoldedLines key={run.start} lines={run.lines} />
           ) : (

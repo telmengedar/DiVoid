@@ -9,7 +9,7 @@ import { PlainText } from './PlainText';
 import { QueryRequest } from './QueryRequest';
 import { readRequestContent, type RequestContent } from './requestContent';
 import { AgentWords, AskedBy, DecisionRecord, Field, TextBlock } from './RequestFields';
-import { decisionFailure, ScriptRequestDecision } from './ScriptRequestDecision';
+import { decisionFailure, isChecksumRefusal, ScriptRequestDecision } from './ScriptRequestDecision';
 import { ScriptRequestStateBadge } from './ScriptRequestStateBadge';
 import { StepCard } from './StepCard';
 import { useDecideScriptRequest, useScriptRequest } from './useScriptRequests';
@@ -84,6 +84,7 @@ function RequestView({ id }: { id: number }) {
         outcome={outcomeOf(request, true)}
         alerts={alerts}
         decide={decide}
+        isOutdated={isChecksumRefusal(decide.error) && query.dataUpdatedAt < decide.submittedAt}
       />
     );
   }
