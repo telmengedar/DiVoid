@@ -111,6 +111,22 @@ public sealed class ScriptCallCheckTests {
         Assert.That(outcome?.Output, Is.EqualTo($"{Refusal}{function}\nNothing changed."));
     }
 
+    [TestCase("table_to_xml", "'item'::regclass, true, false, ''"), Parallelizable, Category("Unit")]
+    [TestCase("table_to_xml_and_xmlschema", "'item'::regclass, true, false, ''")]
+    [TestCase("schema_to_xml", "'public', true, false, ''")]
+    [TestCase("schema_to_xml_and_xmlschema", "'public', true, false, ''")]
+    [TestCase("database_to_xml", "true, false, ''")]
+    [TestCase("database_to_xml_and_xmlschema", "true, false, ''")]
+    public async Task ApproveAsync_ReadingQueryCopyingTablesItDoesNotName_NamesIt(string function, string arguments) {
+        using QueryDatabase database = new();
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: database.Settings());
+
+        ScriptRequest row = await ReadAsync(fixture, $"SELECT {function}({arguments})::text");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo($"DiVoid did not run the query: it calls functions which are not allowed: {function}"));
+    }
+
     [Test, Parallelizable, Category("Unit")]
     public async Task RefuseAsync_FunctionsReachingOutside_HaveNoEffect() {
         using QueryDatabase database = new(writes: true);
