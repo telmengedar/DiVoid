@@ -60,6 +60,39 @@ public sealed class ScriptFreeRequestTests {
         Assert.That(api.Writes, Has.Length.EqualTo(2));
     }
 
+    static ScriptStepParameters ChangeOfLength(int number, int length) {
+        string path = $"/v1/specs/{number}";
+        int values = length - path.Length - "value".Length - 4;
+        return Change(path, $"\"{new string('<', values / 2)}\"", $"\"{new string('ü', values - values / 2)}\"", "value");
+    }
+
+    [TestCase(false), Parallelizable, Category("Unit")]
+    [TestCase(true)]
+    public async Task ApproveAsync_MostStepsOfTheGreatestLength_RunsThemAllAndShowsEverything(bool postgres) {
+        using ApiStandIn api = new();
+        ScriptStepParameters[] steps = Enumerable.Range(1, 50).Select(number => ChangeOfLength(number, 400)).ToArray();
+        foreach (ScriptStepParameters step in steps)
+            api.Records[step.Path] = $"{{\"value\":{step.Old}}}";
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres, api: api);
+        ScriptRequestDetails request = await WaitingAsync(fixture, steps);
+
+        (HttpStatusCode status, string body) = await YesAsync(fixture, request.Id, request.Checksum);
+        ScriptRequest row = await fixture.WaitForAsync(request.Id, ScriptRequestState.Succeeded);
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        Assert.That(steps.Sum(step => step.Path.Length + step.Old.Length + step.New.Length + step.Field[0].Length), Is.EqualTo(20_000));
+        Assert.That(row.Output, Is.EqualTo(string.Join('\n', Enumerable.Range(1, 50).Select(number => $"step {number}: accepted with 200"))));
+        Assert.That(api.Writes.Select(write => write.Target), Is.EqualTo(steps.Select(step => step.Path)));
+        Assert.That(api.Requests, Has.Count.EqualTo(1 + 4 * 50));
+        ScriptRequestDetails read = await fixture.ReadAsync(request.Id);
+        Assert.That(read.Text, Is.EqualTo(request.Text));
+        Assert.That(Json.Read<ScriptStep[]>(read.Text).Select(step => step.New), Is.EqualTo(steps.Select(step => step.New)));
+        Assert.That(read.Output, Is.EqualTo(row.Output));
+        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
+            $"Script request {request.Id} was released.\nState: succeeded\nPage: /script-requests/{request.Id}"));
+        TestContext.Out.WriteLine($"stored text {row.Text.Length}, declaration {row.Declaration.Length}, output {row.Output.Length}");
+    }
+
     [Test, Parallelizable, Category("Unit")]
     public async Task CreateAsync_FreeChange_FreezesStepsAndTargetWithoutSecrets() {
         using ApiStandIn api = new();

@@ -640,6 +640,19 @@ describe('ScriptRequestPage of a free change', () => {
     expect(decisions).toEqual([]);
   });
 
+  it('shows all of the most steps a request may have, with the decision after them', async () => {
+    const one = JSON.parse(CHANGE_STEPS)[1];
+    await openChange({
+      text: JSON.stringify(Array.from({ length: 50 }, (_, index) => ({ ...one, Path: `/v1/wallets/${index + 1}` }))),
+    });
+    const cards = screen.getAllByRole('region', { name: /^Step / });
+
+    expect(cards).toHaveLength(50);
+    expect(step(50)).toHaveTextContent('PATCH /v1/wallets/50');
+    expect(screen.getByText(/: 50 steps, one after the other/)).toBeInTheDocument();
+    expect(precedes(cards[49], screen.getByRole('button', { name: 'Yes, send it' }))).toBe(true);
+  });
+
   it('names a single step as one, and the access by its name when it has no description', async () => {
     const declared = JSON.parse(CHANGE_DECLARATION);
     delete declared.Target.Description;

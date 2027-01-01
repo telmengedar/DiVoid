@@ -27,7 +27,9 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
 
         for (int i = 0; i < run.Steps.Length; i++)
             if (!await FitsAsync(id, run.Access, token, run.Steps[i], deadline.Token))
-                return Failed([$"step {i + 1}: the condition does not fit or could not be read; nothing sent"]);
+                return deadline.IsCancellationRequested
+                    ? Ended([], 1, run)
+                    : Failed([$"step {i + 1}: the condition does not fit or could not be read; nothing sent"]);
 
         List<string> lines = [];
         for (int i = 0; i < run.Steps.Length; i++) {
@@ -35,10 +37,14 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
             int number = i + 1;
             (bool fits, string body, JsonNode record) = await PrepareAsync(id, run.Access, token, step, deadline.Token);
             if (!fits)
-                return Failed([.. lines, $"step {number}: the condition does not fit or could not be read", .. NotSent(number + 1, run)]);
+                return deadline.IsCancellationRequested
+                    ? Ended(lines, number, run)
+                    : Failed([.. lines, $"step {number}: the condition does not fit or could not be read", .. NotSent(number + 1, run)]);
 
             if (!await SaveAsync(id, save, [.. lines, $"step {number}: is being sent"]))
                 return Failed([.. lines, $"step {number}: not sent, the progress could not be saved", .. NotSent(number + 1, run)]);
+            if (deadline.IsCancellationRequested)
+                return Ended(lines, number, run);
 
             int status;
             try {
@@ -76,6 +82,9 @@ public sealed class ScriptCallRunner(IHttpService http, CallLimits limits, ILogg
     static ScriptOutcome Failed(IEnumerable<string> lines) => new(null, string.Join('\n', lines));
 
     static ScriptOutcome Unknown(IEnumerable<string> lines) => new(null, string.Join('\n', lines), true);
+
+    static ScriptOutcome Ended(IEnumerable<string> lines, int from, ScriptCallRun run) =>
+        Failed([.. lines, "the run ran out of time or DiVoid stopped", .. NotSent(from, run)]);
 
     static IEnumerable<string> NotSent(int from, ScriptCallRun run) {
         if (from > run.Steps.Length)

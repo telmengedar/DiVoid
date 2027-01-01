@@ -311,6 +311,45 @@ public sealed class ScriptCallRunnerTests {
         Assert.That(api.Writes, Has.Length.EqualTo(1));
     }
 
+    [TestCase(1, "the run ran out of time or DiVoid stopped\nsteps 1 to 50: not sent"), Parallelizable, Category("Unit")]
+    [TestCase(81, "step 30: accepted with 200\nthe run ran out of time or DiVoid stopped\nsteps 31 to 50: not sent")]
+    public async Task RunAsync_RunEndedWhileReadingOfTheMostSteps_SaysWhatWasNotSent(int endingRead, string end) {
+        using ApiStandIn api = new();
+        using CancellationTokenSource run = new();
+        int reads = 0;
+        api.Behaviour = request => {
+            if (request.Method != "GET" || Interlocked.Increment(ref reads) != endingRead)
+                return null;
+            run.Cancel();
+            return new(Hang: true);
+        };
+        api.Records["/v1/items/1"] = "{\"a\":1}";
+        ScriptStepParameters step = Call("POST", "/v1/items", "{}", When("/v1/items/1", "value", "1", "a"));
+
+        ScriptOutcome outcome = await RunAsync(api, Enumerable.Repeat(step, 50).ToArray(), ct: run.Token);
+
+        Assert.That(reads, Is.EqualTo(endingRead));
+        Assert.That(outcome.Output, Does.EndWith(end));
+        Assert.That(outcome.Interrupted, Is.False);
+        Assert.That(api.Writes, Has.Length.EqualTo(endingRead == 1 ? 0 : 30));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_RunEndedWhileTheProgressIsSaved_DoesNotSendTheStepNorCallItUnknown() {
+        using ApiStandIn api = new();
+        using CancellationTokenSource run = new();
+
+        ScriptOutcome outcome = await RunAsync(api, [Call("POST", "/v1/items/1"), Call("POST", "/v1/items/2")], save: async _ => {
+            await run.CancelAsync();
+            return true;
+        }, ct: run.Token);
+
+        Assert.That(outcome.Output, Is.EqualTo("the run ran out of time or DiVoid stopped\nsteps 1 to 2: not sent"));
+        Assert.That(outcome.Interrupted, Is.False);
+        Assert.That(api.Requests, Is.Not.Empty);
+        Assert.That(api.Writes, Is.Empty);
+    }
+
     [Test, Parallelizable, Category("Unit")]
     public async Task RunAsync_HugeAnswerIsCut_AsAFailedCondition() {
         using ApiStandIn api = new();
