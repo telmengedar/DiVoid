@@ -286,6 +286,22 @@ describe('a waiting workflow change', () => {
     expect(yes()).not.toBeInTheDocument();
   });
 
+  it('keeps offering Yes after it failed for another reason, even while the request cannot be loaded again', async () => {
+    const user = await open();
+    server.use(
+      http.post(url('/script-requests/7/approval'), () => {
+        server.use(http.get(url('/script-requests/7'), () => HttpResponse.json({ text: 'down' }, { status: 500 })));
+        return HttpResponse.json({ code: 'script_runner_busy', text: 'busy' }, { status: 503 });
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Yes, run it' }));
+
+    expect(await screen.findByText(/The request could not be reloaded/)).toBeInTheDocument();
+    expect(screen.getByText(/^Busy: no script can be started now/)).toBeInTheDocument();
+    expect(yes()).toBeEnabled();
+  });
+
   it.each([
     ['no files', undefined],
     ['an empty list', []],

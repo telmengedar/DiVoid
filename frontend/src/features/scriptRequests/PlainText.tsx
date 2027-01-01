@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 
 const HIDDEN = /((?!\t|\n|\r\n| |(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F]|(?<=[\d#*])\uFE0F\u20E3)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zs}\p{Zl}\p{Zp}\u2800])/gu;
-const BLANKS = /(\t| +(?=\r?$))/;
+const BLANKS = /(\t|(?<! ) +(?=\r?$))/;
 
 function nameOf(character: string): string {
   return `[U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}]`;
