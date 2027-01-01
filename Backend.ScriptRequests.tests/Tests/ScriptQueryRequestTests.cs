@@ -250,7 +250,7 @@ public sealed class ScriptQueryRequestTests {
                 Assert.That(declaration, Is.Not.EqualTo(request.Declaration));
                 await fixture.Database.Update<ScriptRequest>().Set(r => r.Declaration == declaration).Where(r => r.Id == request.Id)
                     .ExecuteAsync();
-                checksum = (await fixture.Services.GetRequiredService<IScriptRequestService>().GetAsync(request.Id)).Checksum;
+                checksum = (await fixture.ReadAsync(request.Id)).Checksum;
                 break;
         }
 
@@ -272,8 +272,12 @@ public sealed class ScriptQueryRequestTests {
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed));
         Assert.That(row.Output, Is.EqualTo("DiVoid got no result from the database"));
         Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
-            $"Script request {request.Id} (db) was released.\nState: failed\nError: no result from the database\nPage: /script-requests/{request.Id}"));
+            $"Script request {request.Id} was released.\nState: failed\nPage: /script-requests/{request.Id}"));
         Assert.That(fixture.Logs.Messages.Where(message => message.Contains("event=script-request.query.connection.broken")), Is.Not.Empty);
+        (LogLevel Level, Exception? Exception, IReadOnlyDictionary<string, object?> Fields) failure = fixture.Logs.Entries
+            .Single(entry => entry.Fields.ContainsKey("Error"));
+        Assert.That(failure.Exception, Is.Null);
+        Assert.That(failure.Fields["Error"], Is.EqualTo("NpgsqlException"));
     }
 
     [Test, Parallelizable, Category("Unit")]
@@ -291,18 +295,18 @@ public sealed class ScriptQueryRequestTests {
 
         Assert.That((await fixture.RowAsync(request.Id)).State, Is.EqualTo(ScriptRequestState.Unknown));
         Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
-            $"Script request {request.Id} (db) was released.\nState: unknown\nLook at the target before asking again.\n" +
+            $"Script request {request.Id} was released.\nState: unknown\nLook at the target before asking again.\n" +
             $"Page: /script-requests/{request.Id}"));
     }
 
     [Test, Parallelizable, Category("Unit")]
-    public async Task RefuseAsync_Query_TellsStateReasonAndPage() {
+    public async Task RefuseAsync_Query_TellsStateAndPage() {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: Nowhere());
         ScriptRequestDetails request = await ScriptQueryRequests.WaitingAsync(fixture, "SELECT 1");
 
         await fixture.RefuseAsync(request.Id, fixture.Token(fixture.ReleaserId));
 
         Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
-            $"Script request {request.Id} (db) was not run.\nState: refused\nReason: not today\nPage: /script-requests/{request.Id}"));
+            $"Script request {request.Id} was not run.\nState: refused\nPage: /script-requests/{request.Id}"));
     }
 }

@@ -32,7 +32,8 @@ public sealed class ScriptRequestDecisionTests {
         Assert.That(message.RecipientId, Is.EqualTo(fixture.AgentId));
         Assert.That(message.AuthorId, Is.EqualTo(fixture.ReleaserId));
         Assert.That(message.Subject, Is.EqualTo($"[divoid] script request {request.Id}: refused"));
-        Assert.That(message.Body, Does.Contain("State: refused").And.Contain("Reason: not today"));
+        Assert.That(message.Body, Is.EqualTo(
+            $"Script request {request.Id} was not run.\nState: refused\nPage: /script-requests/{request.Id}"));
     }
 
     [Test, Parallelizable, Category("Unit")]

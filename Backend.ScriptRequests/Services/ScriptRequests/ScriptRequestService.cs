@@ -30,11 +30,11 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     QueryLimits queryLimits) : IScriptRequestService {
     const int MaximumWaiting = 10;
     const int MaximumWaitingPerRequester = 5;
-    const int MaximumMessageOutputLength = 4000;
     const int MaximumSubjectLength = 200;
     const int MaximumFreeReasonLength = 1000;
     const string CallsKind = "http";
     const string QueryKind = "postgres";
+    const string ScriptKind = "script";
     const string FreeParameter = "free change";
     static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
     static readonly TimeSpan MaximumRunTime = TimeSpan.FromMinutes(10);
@@ -90,12 +90,12 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     }
 
     /// <inheritdoc />
-    public async Task<ScriptRequestDetails> GetAsync(long id) =>
-        await DetailsAsync(await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync()
-                           ?? throw new NotFoundException<ScriptRequest>(id));
+    public async Task<ScriptRequestDetails> GetAsync(ClaimsPrincipal caller, long id) =>
+        await ShownAsync(caller, await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync()
+                                 ?? throw new NotFoundException<ScriptRequest>(id));
 
     /// <inheritdoc />
-    public AsyncPageResponseWriter<ScriptRequestDetails> List(ScriptRequestFilter filter) {
+    public AsyncPageResponseWriter<ScriptRequestDetails> List(ClaimsPrincipal caller, ScriptRequestFilter filter) {
         filter ??= new();
         DateTime now = Now;
 
@@ -115,7 +115,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         if (string.IsNullOrEmpty(filter.Sort))
             operation.OrderBy(new OrderByCriteria(DB.Property<ScriptRequest>(r => r.Id), false));
 
-        return new(ReadAsync(operation.Where(predicate?.Content)),
+        return new(ReadAsync(caller, operation.Where(predicate?.Content)),
             () => database.Load<ScriptRequest>(DB.Count()).Where(predicate?.Content).ExecuteScalarAsync<long>(), filter.Continue);
     }
 
@@ -134,7 +134,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
             if (changed == 0)
                 throw NotWaiting();
 
-            await TellAsync(row, deciderId, work, null);
+            await TellAsync(row, deciderId, work);
             return await DetailsAsync(row);
         }, false);
     }
@@ -181,6 +181,23 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     }
 
     /// <inheritdoc />
+    public async Task<ScriptRequestDetails> EmptyOutputAsync(ClaimsPrincipal caller, long id) {
+        long releaserId = await RequireReleaserAsync(caller);
+        long changed = await database.Update<ScriptRequest>()
+                                     .Set(r => r.Output == null)
+                                     .Where(r => r.Id == id && r.State != ScriptRequestState.Running)
+                                     .ExecuteAsync();
+        ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync()
+                            ?? throw new NotFoundException<ScriptRequest>(id);
+        if (changed == 0)
+            throw new MessageReplyException(HttpStatusCode.Conflict, "script_request_running",
+                "The result of a running request can not be emptied.");
+
+        logger.LogInformation("event=script-request.output.emptied id={Id} releaser={ReleaserId}", id, releaserId);
+        return await DetailsAsync(row);
+    }
+
+    /// <inheritdoc />
     public async Task<bool> NoteAsync(long id, string progress) =>
         await database.Update<ScriptRequest>()
                       .Set(r => r.Output == progress)
@@ -191,7 +208,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     public Task FinishAsync(long id, ScriptOutcome outcome) {
         ScriptRequestState state = outcome.Interrupted ? ScriptRequestState.Unknown
             : outcome.Accepted || outcome.ExitCode == 0 ? ScriptRequestState.Succeeded : ScriptRequestState.Failed;
-        return EndRunAsync(id, state, outcome.ExitCode, outcome.Output, outcome.Told, default);
+        return EndRunAsync(id, state, outcome.ExitCode, outcome.Output, default);
     }
 
     /// <inheritdoc />
@@ -211,7 +228,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                                              .ExecuteAsync(work.Transaction);
                 if (changed > 0) {
                     ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync(work.Transaction);
-                    await TellAsync(row, row.RequesterId, work, null);
+                    await TellAsync(row, row.RequesterId, work);
                 }
 
                 return changed;
@@ -225,10 +242,10 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                 lost.Add(row);
 
         foreach (ScriptRequest row in lost)
-            await EndRunAsync(row.Id, ScriptRequestState.Unknown, null, row.Output, null, ct);
+            await EndRunAsync(row.Id, ScriptRequestState.Unknown, null, row.Output, ct);
     }
 
-    Task EndRunAsync(long id, ScriptRequestState state, int? exitCode, string output, string told, CancellationToken ct) =>
+    Task EndRunAsync(long id, ScriptRequestState state, int? exitCode, string output, CancellationToken ct) =>
         units.RunAsync(async work => {
             DateTime now = Now;
             long changed = await database.Update<ScriptRequest>()
@@ -237,7 +254,7 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
                                          .ExecuteAsync(work.Transaction);
             if (changed > 0) {
                 ScriptRequest row = await database.Load<ScriptRequest>().Where(r => r.Id == id).ExecuteEntityAsync(work.Transaction);
-                await TellAsync(row, row.DecidedBy!.Value, work, told);
+                await TellAsync(row, row.DecidedBy!.Value, work);
             }
 
             return changed;
@@ -324,19 +341,14 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
 
     static string PagePath(long id) => $"/script-requests/{id}";
 
-    static string End(string output) {
-        int start = Math.Max(0, output.Length - MaximumMessageOutputLength);
-        return output[(output.SplitsSurrogatePair(start) ? start + 1 : start)..];
-    }
-
     static TimeSpan RunTime(ScriptDeclaration declaration) =>
         declaration.TimeLimitSeconds > 0 && declaration.TimeLimitSeconds < MaximumRunTime.TotalSeconds
             ? TimeSpan.FromSeconds(declaration.TimeLimitSeconds)
             : MaximumRunTime;
 
     async Task<long> RequireReleaserAsync(ClaimsPrincipal caller) {
-        if (caller.Identities.All(identity => identity.AuthenticationType != DiVoidBearer.ValidatedJwtIdentityType))
-            throw new AuthorizationFailedException("Only a browser login decides script requests");
+        if (!SignedInByBrowser(caller))
+            throw new AuthorizationFailedException("Only a browser login decides script requests or empties results");
 
         long userId = caller.GetDivoidUserId();
         if (!options.Releasers.Contains(userId))
@@ -349,20 +361,21 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
         return userId;
     }
 
-    async Task TellAsync(ScriptRequest row, long authorId, UnitOfWork work, string told) {
+    static bool SignedInByBrowser(ClaimsPrincipal caller) =>
+        caller.Identities.Any(identity => identity.AuthenticationType == DiVoidBearer.ValidatedJwtIdentityType);
+
+    bool ReadsContent(ClaimsPrincipal caller, ScriptRequest row) {
+        long userId = caller.GetDivoidUserId();
+        return userId == row.RequesterId || SignedInByBrowser(caller) && options.Releasers.Contains(userId);
+    }
+
+    async Task TellAsync(ScriptRequest row, long authorId, UnitOfWork work) {
         string state = row.State.ToString().ToLowerInvariant();
         bool released = row.State is not (ScriptRequestState.Refused or ScriptRequestState.Expired);
-        string body = $"Script request {row.Id} ({row.Script}) {(released ? "was released" : "was not run")}.\nState: {state}";
-        if (!string.IsNullOrEmpty(row.Refusal))
-            body += $"\nReason: {row.Refusal}";
-        if (row.ExitCode != null)
-            body += $"\nExit code: {row.ExitCode}";
+        string body = $"Script request {row.Id} {(released ? "was released" : "was not run")}.\nState: {state}";
         if (row.State == ScriptRequestState.Unknown)
             body += "\nLook at the target before asking again.";
-        if (Json.Read<ScriptDeclaration>(row.Declaration).Kind == QueryKind)
-            body += $"{(told == null ? "" : "\n" + told)}\nPage: {PagePath(row.Id)}";
-        else if (!string.IsNullOrEmpty(row.Output))
-            body += $"\nEnd of the output:\n{End(row.Output)}";
+        body += $"\nPage: {PagePath(row.Id)}";
 
         try {
             await messages.Insert(authorId, new MessageDetails {
@@ -400,32 +413,41 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
             : parameters.Aggregate(link, (filled, parameter) => filled.Replace($"{{{parameter.Key}}}",
                 string.Join('/', parameter.Value.Split('/').Select(Uri.EscapeDataString))));
 
-    async IAsyncEnumerable<ScriptRequestDetails> ReadAsync(LoadOperation<ScriptRequest> operation) {
+    async IAsyncEnumerable<ScriptRequestDetails> ReadAsync(ClaimsPrincipal caller, LoadOperation<ScriptRequest> operation) {
         await foreach (ScriptRequest row in operation.ExecuteEntitiesAsync())
-            yield return await DetailsAsync(row);
+            yield return await ShownAsync(caller, row);
     }
 
-    async Task<ScriptRequestDetails> DetailsAsync(ScriptRequest row) => new() {
+    async Task<ScriptRequestDetails> ShownAsync(ClaimsPrincipal caller, ScriptRequest row) =>
+        ReadsContent(caller, row) ? await DetailsAsync(row) : Summary(row);
+
+    ScriptRequestDetails Summary(ScriptRequest row) => new() {
         Id = row.Id,
-        Script = row.Script,
-        Text = row.Text,
-        Declaration = row.Declaration,
-        Shipped = await catalog.OffersAsync(row.Script, row.Text, row.Declaration),
-        Checksum = Json.Read<ScriptDeclaration>(row.Declaration).Kind == null ? null : Checksum(row),
-        Parameters = Json.Read<Dictionary<string, string>>(row.Parameters),
-        Link = row.Link,
-        Reason = row.Reason,
-        RequesterId = row.RequesterId,
-        Subject = row.Subject,
+        Kind = Json.Read<ScriptDeclaration>(row.Declaration).Kind ?? ScriptKind,
+        State = row.State == ScriptRequestState.Waiting && row.ExpiresAt <= Now ? ScriptRequestState.Expired : row.State,
         CreatedAt = row.CreatedAt,
         ExpiresAt = row.ExpiresAt,
-        State = row.State == ScriptRequestState.Waiting && row.ExpiresAt <= Now ? ScriptRequestState.Expired : row.State,
-        DecidedBy = row.DecidedBy,
         DecidedAt = row.DecidedAt,
-        Refusal = row.Refusal,
-        ExitCode = row.ExitCode,
-        Output = row.Output,
         FinishedAt = row.FinishedAt,
         Path = PagePath(row.Id)
     };
+
+    async Task<ScriptRequestDetails> DetailsAsync(ScriptRequest row) {
+        ScriptRequestDetails details = Summary(row);
+        details.Script = row.Script;
+        details.Text = row.Text;
+        details.Declaration = row.Declaration;
+        details.Shipped = await catalog.OffersAsync(row.Script, row.Text, row.Declaration);
+        details.Checksum = details.Kind == ScriptKind ? null : Checksum(row);
+        details.Parameters = Json.Read<Dictionary<string, string>>(row.Parameters);
+        details.Link = row.Link;
+        details.Reason = row.Reason;
+        details.RequesterId = row.RequesterId;
+        details.Subject = row.Subject;
+        details.DecidedBy = row.DecidedBy;
+        details.Refusal = row.Refusal;
+        details.ExitCode = row.ExitCode;
+        details.Output = row.Output;
+        return details;
+    }
 }

@@ -319,7 +319,7 @@ public sealed class PromoteScriptTests {
         Assert.That(row.Output, Does.Contain("GIT_TERMINAL_PROMPT=0").And.Contain($"GITHUB_TOKEN={mask}"));
         Assert.That(row.Output, Does.Not.Contain(token).And.Not.Contain("PRIVATE KEY").And.Not.Contain("Scripts"));
         Message message = (await fixture.MessagesAsync()).Single();
-        Assert.That(message.Body, Does.Contain($"token={mask}").And.Not.Contain(token));
+        Assert.That(message.Body, Does.Not.Contain("token=").And.Not.Contain(token));
         Assert.That(fixture.Logs.Messages, Has.None.Contains(token).And.None.Contains("PRIVATE KEY"));
     }
 

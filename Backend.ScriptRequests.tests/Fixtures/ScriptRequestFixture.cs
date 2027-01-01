@@ -203,7 +203,7 @@ public sealed class ScriptRequestFixture : IDisposable {
         await host.StartAsync();
 
         ScriptRequestFixture fixture = new(host, rsa, signingKey, pg, clock, logs, scripts, runner);
-        fixture.ReleaserId = await fixture.AddUserAsync("releaser");
+        fixture.ReleaserId = await fixture.AddUserAsync("releaser", "read");
         Assert.That(fixture.ReleaserId, Is.EqualTo(1));
         fixture.AgentId = await fixture.AddUserAsync("agent", "write");
         fixture.AgentKey = await fixture.AddKeyAsync(fixture.AgentId, "write");
@@ -237,12 +237,13 @@ public sealed class ScriptRequestFixture : IDisposable {
     /// <summary>Sends a request.</summary>
     /// <param name="method">The verb.</param>
     /// <param name="url">The address.</param>
-    /// <param name="bearer">The key or token.</param>
+    /// <param name="bearer">The key or token, null for none.</param>
     /// <param name="body">The JSON body.</param>
     /// <returns>Status and text of the answer.</returns>
-    public async Task<(HttpStatusCode Status, string Body)> SendAsync(HttpMethod method, string url, string bearer, string? body = null) {
+    public async Task<(HttpStatusCode Status, string Body)> SendAsync(HttpMethod method, string url, string? bearer, string? body = null) {
         using HttpRequestMessage request = new(method, url);
-        request.Headers.Authorization = new("Bearer", bearer);
+        if (bearer != null)
+            request.Headers.Authorization = new("Bearer", bearer);
         if (body != null)
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         using HttpResponseMessage response = await http.Send<HttpResponseMessage>(request, null);
@@ -277,6 +278,15 @@ public sealed class ScriptRequestFixture : IDisposable {
     public async Task FillAsync(int count) {
         for (int i = 0; i < count; i++)
             await RequestAsync(requesterId: 1000 + i / 5);
+    }
+
+    /// <summary>Reads a request over HTTP as the releaser.</summary>
+    /// <param name="id">The request.</param>
+    /// <returns>The request with its content.</returns>
+    public async Task<ScriptRequestDetails> ReadAsync(long id) {
+        (HttpStatusCode status, string body) = await SendAsync(HttpMethod.Get, Url(id.ToString()), Token(ReleaserId));
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        return Json.Read<ScriptRequestDetails>(body);
     }
 
     /// <summary>Says Yes over HTTP.</summary>

@@ -54,8 +54,8 @@ public sealed class ScriptFreeRequestTests {
         Assert.That(row.ExitCode, Is.Null);
         Assert.That(api.Writes.Select(write => write.Method), Is.EqualTo(new[] { "POST", "DELETE" }));
         Message message = (await fixture.MessagesAsync()).Single();
-        Assert.That(message.Body, Does.StartWith($"Script request {request.Id} (api) was released.\nState: succeeded")
-            .And.Contain("step 2: accepted with 200").And.Not.Contain("Exit code"));
+        Assert.That(message.Body, Is.EqualTo(
+            $"Script request {request.Id} was released.\nState: succeeded\nPage: /script-requests/{request.Id}"));
         Assert.That((await YesAsync(fixture, request.Id, request.Checksum)).Status, Is.EqualTo(HttpStatusCode.Conflict));
         Assert.That(api.Writes, Has.Length.EqualTo(2));
     }
@@ -143,7 +143,7 @@ public sealed class ScriptFreeRequestTests {
         declaration.Kind = kind;
         string written = Json.WriteString(declaration);
         await fixture.Database.Update<ScriptRequest>().Set(r => r.Declaration == written).Where(r => r.Id == request.Id).ExecuteAsync();
-        string checksum = (await fixture.Services.GetRequiredService<IScriptRequestService>().GetAsync(request.Id)).Checksum;
+        string checksum = (await fixture.ReadAsync(request.Id)).Checksum;
 
         (HttpStatusCode status, string body) = await YesAsync(fixture, request.Id, checksum);
 
@@ -220,7 +220,6 @@ public sealed class ScriptFreeRequestTests {
         using ApiStandIn api = new();
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(api: api);
         ScriptRequestDetails request = await WaitingAsync(fixture);
-        IScriptRequestService requests = fixture.Services.GetRequiredService<IScriptRequestService>();
         long id = request.Id;
         string declaration = request.Declaration.Replace("stand-in", "another target");
         string text = request.Text.Replace("/v1/items", "/v1/other");
@@ -235,7 +234,7 @@ public sealed class ScriptFreeRequestTests {
 
         foreach (Expression<Func<ScriptRequest, bool>> change in changes) {
             await fixture.Database.Update<ScriptRequest>().Set(change).Where(r => r.Id == id).ExecuteAsync();
-            checksums.Add((await requests.GetAsync(id)).Checksum);
+            checksums.Add((await fixture.ReadAsync(id)).Checksum);
         }
 
         Assert.That(checksums, Is.Unique.And.Count.EqualTo(9));
@@ -388,6 +387,7 @@ public sealed class ScriptFreeRequestTests {
         ScriptRequest row = await fixture.RowAsync(request.Id);
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown));
         Assert.That(row.Output, Is.EqualTo("step 1: is being sent"));
-        Assert.That((await fixture.MessagesAsync()).Single().Body, Does.Contain("step 1: is being sent"));
+        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
+            $"Script request {request.Id} was released.\nState: unknown\nLook at the target before asking again.\nPage: /script-requests/{request.Id}"));
     }
 }

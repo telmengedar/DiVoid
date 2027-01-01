@@ -86,6 +86,7 @@ export const API = {
     DETAIL: (id: number) => `/script-requests/${id}`,
     APPROVAL: (id: number) => `/script-requests/${id}/approval`,
     REFUSAL: (id: number) => `/script-requests/${id}/refusal`,
+    OUTPUT: (id: number) => `/script-requests/${id}/output`,
   },
   HEALTH: '/health',
   /** Public onboarding markdown, readable without a session. */

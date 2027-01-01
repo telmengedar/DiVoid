@@ -48,7 +48,8 @@ public sealed class ScriptRequestRunTests {
         Message message = (await fixture.MessagesAsync()).Single();
         Assert.That(message.RecipientId, Is.EqualTo(fixture.AgentId));
         Assert.That(message.Subject, Is.EqualTo($"[divoid] script request {request.Id}: succeeded"));
-        Assert.That(message.Body, Does.Contain("State: succeeded").And.Contain("Exit code: 0").And.Contain("promoted"));
+        Assert.That(message.Body, Is.EqualTo(
+            $"Script request {request.Id} was released.\nState: succeeded\nPage: /script-requests/{request.Id}"));
     }
 
     [Test, Parallelizable, Category("Unit")]
@@ -62,39 +63,8 @@ public sealed class ScriptRequestRunTests {
         ScriptRequest row = await fixture.WaitForAsync(request.Id, ScriptRequestState.Failed);
 
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed));
-        Assert.That((await fixture.MessagesAsync()).Single().Body, Does.Contain("Exit code: 3"));
-    }
-
-    [Test, Parallelizable, Category("Unit")]
-    public async Task FinishAsync_LongOutput_SendsOnlyItsEnd() {
-        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync();
-        (ScriptRequestDetails request, string token) = await WaitingAsync(fixture);
-        await fixture.ApproveAsync(request.Id, token);
-        await fixture.WaitForRunsAsync(1);
-
-        fixture.Runner.End(new(0, "FIRST" + new string('x', 5000) + "LAST"));
-        await fixture.WaitForAsync(request.Id, ScriptRequestState.Succeeded);
-
-        string body = (await fixture.MessagesAsync()).Single().Body;
-        Assert.That(body, Does.EndWith("LAST").And.Not.Contain("FIRST"));
-    }
-
-    [TestCase(false), Parallelizable, Category("Unit")]
-    [TestCase(true)]
-    public async Task FinishAsync_CutInsideACharacter_StoresAndTellsTheEnd(bool postgres) {
-        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres);
-        (ScriptRequestDetails request, string token) = await WaitingAsync(fixture);
-        await fixture.ApproveAsync(request.Id, token);
-        await fixture.WaitForRunsAsync(1);
-        string output = string.Concat(Enumerable.Repeat("\U0001F600", 2500)) + "x";
-        Assert.That(char.IsLowSurrogate(output[^4000]), Is.True);
-
-        fixture.Runner.End(new(0, output));
-        ScriptRequest row = await fixture.WaitForAsync(request.Id, ScriptRequestState.Succeeded);
-
-        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded));
-        Assert.That(row.ExitCode, Is.EqualTo(0));
-        Assert.That((await fixture.MessagesAsync()).Single().Body, Does.EndWith("\U0001F600x"));
+        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
+            $"Script request {request.Id} was released.\nState: failed\nPage: /script-requests/{request.Id}"));
     }
 
     [Test, Parallelizable, Category("Unit")]
@@ -108,7 +78,8 @@ public sealed class ScriptRequestRunTests {
         ScriptRequest row = await fixture.WaitForAsync(request.Id, ScriptRequestState.Failed);
 
         Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed));
-        Assert.That((await fixture.MessagesAsync()).Single().Body, Does.Contain("State: failed").And.Not.Contain("Exit code"));
+        Assert.That((await fixture.MessagesAsync()).Single().Body, Is.EqualTo(
+            $"Script request {request.Id} was released.\nState: failed\nPage: /script-requests/{request.Id}"));
     }
 
     [Test, Parallelizable, Category("Unit")]

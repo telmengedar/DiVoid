@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router-dom';
 import { formatApiTime } from '@/features/apiKeys/apiKeyRows';
 import { ROUTES } from '@/lib/constants';
 import { DivoidApiError, type ScriptRequestDetails } from '@/types/divoid';
+import { EmptyResult } from './EmptyResult';
 import { KnownScriptRequest } from './KnownScriptRequest';
 import { Failure, Loading, reasonOf } from './Notice';
 import { PlainText } from './PlainText';
@@ -12,6 +13,8 @@ import { decisionFailure, ScriptRequestDecision } from './ScriptRequestDecision'
 import { ScriptRequestStateBadge } from './ScriptRequestStateBadge';
 import { StepCard } from './StepCard';
 import { useDecideScriptRequest, useScriptRequest } from './useScriptRequests';
+import { isShown } from './withheld';
+import { WithheldRequest } from './WithheldRequest';
 
 function outcomeOf(request: ScriptRequestDetails, isScript: boolean): string {
   switch (request.state) {
@@ -26,7 +29,8 @@ function outcomeOf(request: ScriptRequestDetails, isScript: boolean): string {
     case 'Succeeded':
       return isScript ? 'The script ran and succeeded.' : 'Every call was accepted. That does not prove its effect.';
     case 'Failed':
-      return isScript ? 'The script ran and failed.' : 'The run failed. The output says how far it got.';
+      if (isScript) return 'The script ran and failed.';
+      return request.output ? 'The run failed. The output says how far it got.' : 'The run failed.';
     case 'Unknown':
       return 'Nobody knows how far the run got. Look at the target before asking again.';
   }
@@ -54,10 +58,20 @@ function RequestView({ id }: { id: number }) {
     );
   }
 
+  const reloadFailure = query.error && <Failure message={`The request could not be reloaded. ${reasonOf(query.error)}`} />;
+  if (!isShown(request)) {
+    return (
+      <>
+        {reloadFailure}
+        <WithheldRequest request={request} />
+      </>
+    );
+  }
+
   const content = readRequestContent(request.declaration, request.text);
   const alerts = (
     <>
-      {query.error && <Failure message={`The request could not be reloaded. ${reasonOf(query.error)}`} />}
+      {reloadFailure}
       {decide.error && <Failure message={decisionFailure(decide.error)} />}
     </>
   );
@@ -130,6 +144,7 @@ function RequestView({ id }: { id: number }) {
       </dl>
 
       {request.output && <TextBlock title="Output" text={request.output} />}
+      <EmptyResult request={request} />
       {content.kind === 'unknown' && <TextBlock title="Request as stored" text={request.text} />}
 
       {request.state === 'Waiting' && (

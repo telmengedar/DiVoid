@@ -23,7 +23,7 @@ vi.mock('@/components/layout', () => ({ AppShell: ({ children }: { children: Rea
 
 function request(id: number, state: ScriptRequestState): ScriptRequestDetails {
   return {
-    id, script: 'promote', text: 'echo', declaration: '{}', parameters: {}, reason: `reason <b>${id}</b>`, requesterId: 2,
+    id, kind: 'script', path: `/script-requests/${id}`, script: 'promote', text: 'echo', declaration: '{}', parameters: {}, reason: `reason <b>${id}</b>`, requesterId: 2,
     createdAt: '2026-12-30T14:00:00', expiresAt: '2026-12-31T14:00:00', state,
   };
 }
