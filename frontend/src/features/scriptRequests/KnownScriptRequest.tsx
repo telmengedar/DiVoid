@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { formatApiTime } from '@/features/apiKeys/apiKeyRows';
 import type { ScriptRequestDetails } from '@/types/divoid';
 import { EmptyResult } from './EmptyResult';
+import { FileDifference } from './FileDifference';
+import { Failure } from './Notice';
 import { PlainText } from './PlainText';
 import type { RequestContent } from './requestContent';
 import { AgentWords, AskedBy, DecisionRecord, durationOf, Field, TextBlock } from './RequestFields';
@@ -9,6 +11,8 @@ import { ScriptCallLine } from './ScriptCallLine';
 import { ScriptRequestDecision } from './ScriptRequestDecision';
 import { ScriptRequestStateBadge } from './ScriptRequestStateBadge';
 import type { useDecideScriptRequest } from './useScriptRequests';
+import { readWorkflowFiles } from './workflowFiles';
+import { WorkflowHeadline } from './WorkflowHeadline';
 
 const RELEASE = { label: 'Yes, run it', effect: 'Yes runs the script once.' };
 const SUMMARY = 'cursor-pointer py-3 text-sm font-semibold';
@@ -43,12 +47,22 @@ interface KnownScriptRequestProps {
 export function KnownScriptRequest({ request, content, outcome, alerts, decide }: KnownScriptRequestProps) {
   const isWaiting = request.state === 'Waiting';
   const shipped = request.shipped ?? false;
+  const changesWorkflows = content.parameters.some((parameter) => parameter.workflowfiles);
+  const files = useMemo(() => readWorkflowFiles(request.files), [request.files]);
+  const isUnreadable = changesWorkflows && !files;
 
   return (
     <article className="space-y-3">
       <header className="space-y-2">
-        <ScriptCallLine script={request.script} values={request.parameters} parameters={content.parameters} />
+        {changesWorkflows ? (
+          <WorkflowHeadline repository={request.parameters.repository} target={request.parameters.target} />
+        ) : (
+          <ScriptCallLine script={request.script} values={request.parameters} parameters={content.parameters} />
+        )}
         {isWaiting && <CheckMark shipped={shipped} />}
+        {isWaiting && changesWorkflows && (
+          <p className="text-sm font-semibold">The workflow content is the agent&apos;s and is not checked.</p>
+        )}
         <div className="flex items-start gap-2 text-sm">
           <span className="text-muted-foreground">#{request.id}</span>
           <ScriptRequestStateBadge state={request.state} />
@@ -57,6 +71,15 @@ export function KnownScriptRequest({ request, content, outcome, alerts, decide }
       </header>
 
       {alerts}
+
+      {changesWorkflows && files?.map((file) => <FileDifference key={file.path} file={file} />)}
+      {isUnreadable && <Failure message="The changed files are missing or cannot be read." />}
+      {isWaiting && changesWorkflows && (
+        <p className="rounded-md border-2 border-foreground px-3 py-2 text-sm font-semibold">
+          GitHub may start this workflow right after the Yes. A Yes allows this content on every branch of the
+          repository.
+        </p>
+      )}
 
       <AgentWords>
         <div role="group" aria-label="Reason text" tabIndex={0} className="max-h-[8.125rem] overflow-y-auto">
@@ -84,8 +107,12 @@ export function KnownScriptRequest({ request, content, outcome, alerts, decide }
         <ScriptRequestDecision
           id={request.id}
           decide={decide}
-          release={shipped ? RELEASE : null}
-          withheld="No Yes is offered for a script which is not checked. No refuses the request."
+          release={shipped && !isUnreadable ? RELEASE : null}
+          withheld={
+            shipped
+              ? 'No Yes is offered while the changed files cannot be shown. No refuses the request.'
+              : 'No Yes is offered for a script which is not checked. No refuses the request.'
+          }
         />
       )}
 
