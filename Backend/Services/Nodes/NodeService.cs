@@ -93,33 +93,6 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
                       .ExecuteAsync(transaction);
     }
 
-    /// <summary>
-    /// resolves a type name to its <see cref="NodeType"/> id, creating the row if it does not exist.
-    /// <paramref name="type"/> that is null, empty, or whitespace-only normalizes to the untyped
-    /// marker (null), so an empty-string type never spawns a row distinct from the null-named one.
-    /// the untyped lookup branches on a literal <c>== null</c> rather than a captured-null variable:
-    /// a captured null compiles to <c>Type = NULL</c> (never true), which is why stray null-named
-    /// rows accumulated before (DiVoid #508); the literal emits <c>Type IS NULL</c> and reuses the row.
-    /// all operations are bound to <paramref name="transaction"/>.
-    /// </summary>
-    async Task<long> ResolveOrCreateTypeId(string type, Transaction transaction)
-    {
-        string normalized = string.IsNullOrWhiteSpace(type) ? null : type;
-
-        LoadOperation<NodeType> lookup = normalized == null
-            ? database.Load<NodeType>(t => t.Id).Where(t => t.Type == null)
-            : database.Load<NodeType>(t => t.Id).Where(t => t.Type == normalized);
-        long? existing = await lookup.ExecuteScalarAsync<long?>(transaction);
-        if (existing.HasValue)
-            return existing.Value;
-
-        return await database.Insert<NodeType>()
-                             .Columns(n => n.Type)
-                             .Values(normalized)
-                             .ReturnID()
-                             .ExecuteAsync(transaction);
-    }
-
     /// <inheritdoc />
     public async Task<NodeDetails> CreateNode(NodeDetails node, long callerId, bool isAdmin = false, CancellationToken ct = default) {
         if (node.OrganizationIdSpecified)
@@ -142,7 +115,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             await RequireReadable(work.Transaction, target, callerId, isAdmin);
         Dictionary<long, Node> targetsBefore = [];
         foreach (long targetId in existingTargets) targetsBefore[targetId] = await Snapshot(work.Transaction, targetId);
-        long typeId = await ResolveOrCreateTypeId(node.Type, work.Transaction);
+        long typeId = await NodeTypeRows.ResolveOrCreate(database, node.Type, work.Transaction);
 
         double insertX = node.X ?? 0.0;
         double insertY = node.Y ?? 0.0;
@@ -1094,7 +1067,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
 
             if (typeOp != null)
             {
-                long typeId = await ResolveOrCreateTypeId(typeOp.Value as string, work.Transaction);
+                long typeId = await NodeTypeRows.ResolveOrCreate(database, typeOp.Value as string, work.Transaction);
                 long affected = await database.Update<Node>()
                                               .Set(n => n.TypeId == typeId)
                                               .Where(predicate.Content)

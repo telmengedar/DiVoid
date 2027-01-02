@@ -33,7 +33,7 @@ public static class CliDispatcher {
     const string EnrollUsage = "Usage: enroll (--name <new name> | --user-id <id of existing user>) [--permissions <p,p,...>]";
 
     const string PrepareImportUsage = "Usage: prepare-import --first-new-id <number> --default-owner <user id> [--owner <old id>:<new id>]...";
-    const string ImportPackageUsage = "Usage: import-package <folder> --release <checksum of release.json> --check";
+    const string ImportPackageUsage = "Usage: import-package <folder> --release <checksum of release.json> [--check]";
 
     /// <summary>
     /// runs the CLI verb indicated by <paramref name="args"/>
@@ -191,8 +191,8 @@ public static class CliDispatcher {
             }
         }
 
-        if (folder == null || release == null || !check) {
-            Console.Error.WriteLine($"error: usage: the folder, --release and --check are required. {ImportPackageUsage}");
+        if (folder == null || release == null) {
+            Console.Error.WriteLine($"error: usage: the folder and --release are required. {ImportPackageUsage}");
             return Task.FromResult(2);
         }
 
@@ -200,13 +200,15 @@ public static class CliDispatcher {
             (services, _) => {
                 services.AddTransient<ImportTargetService>();
                 services.AddTransient<PackageReader>();
+                services.AddTransient<ImportMemory>();
+                services.AddTransient<NodeImporter>();
                 services.AddTransient<ImportService>();
             },
             provider => provider.GetRequiredService<ImportTargetService>().RequirePrepared(),
             async provider => {
-                ImportReport report = await provider.GetRequiredService<ImportService>().Check(folder, release);
+                ImportReport report = await provider.GetRequiredService<ImportService>().Run(folder, release, check);
                 Console.WriteLine(Json.WriteString(report, JsonOptions.RestApi));
-                return 0;
+                return report.NeedsAttention() ? 3 : 0;
             });
     }
 
@@ -232,7 +234,7 @@ public static class CliDispatcher {
 
             try {
                 return await work();
-            } catch (ArgumentException ex) {
+            } catch (ArgumentException ex) when (ex.Data[ImportError.Subject] == null) {
                 return Refuse(logger, verb, ex.Message);
             } catch (Exception ex) {
                 string error = ImportError.Describe(ex);

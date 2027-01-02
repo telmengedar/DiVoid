@@ -24,4 +24,9 @@ public static class MetadataKeys {
     /// owner: import target. json of <see cref="Imports.ImportTargetMark"/>; present on a database which accepts imports
     /// </summary>
     public const string ImportTarget = "import.target";
+
+    /// <summary>
+    /// owner: import memory. json array of <see cref="Imports.ImportedPart"/>, the last release of every imported part
+    /// </summary>
+    public const string ImportedParts = "import.parts";
 }

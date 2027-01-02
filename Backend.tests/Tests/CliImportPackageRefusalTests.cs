@@ -4,9 +4,7 @@ using Backend.Models.Imports;
 using Backend.Services.Imports;
 using Backend.Models.Nodes;
 using Pooshit.Ocelot.Schemas;
-using Backend.Models.Imports;
 using Backend.tests.Fixtures;
-using Pooshit.Json;
 
 namespace Backend.tests.Tests;
 
@@ -53,8 +51,11 @@ public class CliImportPackageRefusalTests {
         CliResult result = await Check(instance, package, package.Write());
 
         Assert.That(result.ExitCode, Is.Zero, result.StdErr);
-        ImportReport report = Json.Read<ImportReport>(result.StdOut);
-        Assert.That((report.Part, report.Nodes.InPackage, report.Links.InPackage), Is.EqualTo(("orchard", 2, 1)));
+        Assert.Multiple(() => {
+            Assert.That(PrintedReport.At(result, "part"), Is.EqualTo("orchard"));
+            Assert.That(PrintedReport.At(result, "nodes", "inPackage"), Is.EqualTo(2));
+            Assert.That(PrintedReport.At(result, "links", "inPackage"), Is.EqualTo(1));
+        });
     }
 
     [Test, Parallelizable]

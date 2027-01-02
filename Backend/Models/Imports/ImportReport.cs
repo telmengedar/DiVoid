@@ -19,4 +19,50 @@ public class ImportReport {
     /// numbers of the links; those in the package are the ones with both ends in it
     /// </summary>
     public ImportCounts Links { get; set; } = new();
+
+    /// <summary>
+    /// changed in this instance while the package stayed as before
+    /// </summary>
+    public ImportSubjects ChangedHere { get; set; } = new();
+
+    /// <summary>
+    /// changed in the package and in this instance
+    /// </summary>
+    public ImportSubjects Conflicts { get; set; } = new();
+
+    /// <summary>
+    /// deleted in this instance
+    /// </summary>
+    public ImportSubjects DeletedHere { get; set; } = new();
+
+    /// <summary>
+    /// roots which were left empty
+    /// </summary>
+    public List<EmptiedRoot> EmptiedRoots { get; set; } = [];
+
+    /// <summary>
+    /// owners the nodes of the package got
+    /// </summary>
+    public List<OwnerUse> Owners { get; set; } = [];
+
+    /// <summary>
+    /// private nodes which belong to the default owner
+    /// </summary>
+    public List<long> PrivateOnDefaultOwner { get; set; } = [];
+
+    /// <summary>
+    /// nodes whose organization was not taken over
+    /// </summary>
+    public List<long> DroppedOrganizations { get; set; } = [];
+
+    /// <summary>
+    /// whether the part is new
+    /// </summary>
+    public NewPart NewPart { get; set; }
+
+    /// <summary>
+    /// whether something was kept or is missing and has to be looked at
+    /// </summary>
+    /// <returns>true if the import is not simply complete</returns>
+    public bool NeedsAttention() => Conflicts.Nodes.Count > 0 || DeletedHere.Nodes.Count > 0;
 }
