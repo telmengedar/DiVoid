@@ -116,7 +116,7 @@ function gate() {
 }
 
 describe('creating an API key', () => {
-  it('offers enabled users by name and id and the five rights, with nothing preselected', async () => {
+  it('offers enabled users by name and id and the six rights, with nothing preselected', async () => {
     await open();
 
     expect(within(picker()).getAllByRole('option').map((option) => option.textContent))
@@ -124,7 +124,7 @@ describe('creating an API key', () => {
     expect(picker()).toHaveValue('');
     const boxes = screen.getAllByRole('checkbox');
     expect(boxes.map((box) => box.closest('label')?.textContent))
-      .toEqual(['admin', 'read', 'write', 'enroll', 'alert']);
+      .toEqual(['admin', 'read', 'write', 'enroll', 'alert', 'message']);
     boxes.forEach((box) => expect(box).not.toBeChecked());
     expect(screen.getByRole('radio', { name: 'In one hour' })).toBeChecked();
     expect(screen.getByRole('dialog', { name: 'Create API key' }))
@@ -163,6 +163,43 @@ describe('creating an API key', () => {
 
     expect(submitButton()).toBeDisabled();
     await opened.user.click(right('read'));
+    expect(submitButton()).toBeEnabled();
+  });
+
+  it('creates a key with the message right alone', async () => {
+    const opened = await open();
+    await fill(opened, '1', ['message']);
+    expect(submitButton()).toHaveAccessibleName('Create message key for Toni (id 1)');
+    await opened.user.click(submitButton());
+
+    expect(await keyField()).toHaveValue(secret);
+    expect(bodies).toEqual([expect.objectContaining({ permissions: ['message'] })]);
+  });
+
+  it.each([
+    [['message', 'read'], 'message'],
+    [['write', 'message'], 'message'],
+    [['admin', 'alert'], 'alert'],
+    [['message', 'alert'], 'alert'],
+  ])('refuses %j and says why until only one is left', async (rights, standalone) => {
+    const opened = await open();
+    await fill(opened, '1', rights);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      `The ${standalone} permission stands alone, it cannot be combined with another one.`,
+    );
+    expect(screen.getByRole('group', { name: 'Rights' }))
+      .toHaveAccessibleDescription(screen.getByRole('alert').textContent);
+    expect(submitButton()).toBeDisabled();
+    expect(submitButton()).toHaveAccessibleName('Create key');
+    await opened.user.click(submitButton());
+    fireEvent.submit(submitButton());
+    expect(mutations(opened)).toEqual([]);
+
+    await opened.user.click(right(rights[0]));
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Rights' })).not.toHaveAttribute('aria-describedby');
     expect(submitButton()).toBeEnabled();
   });
 
@@ -390,9 +427,9 @@ describe('creating an API key', () => {
 
   it.each([
     [
-      'badparameter: The alert permission stands alone, it cannot be combined with another one.',
+      'badparameter: expiresAt must lie in the future.',
       () => HttpResponse.json(
-        { code: 'badparameter', text: 'The alert permission stands alone, it cannot be combined with another one.' },
+        { code: 'badparameter', text: 'expiresAt must lie in the future.' },
         { status: 400 },
       ),
     ],
@@ -403,7 +440,7 @@ describe('creating an API key', () => {
   ])('keeps the form, reloads the list and reports "%s"', async (message, respond) => {
     server.use(http.post(`${base}/apikeys`, respond, { once: true }));
     const opened = await open();
-    await fill(opened, '1', ['read', 'alert']);
+    await fill(opened, '1', ['read', 'write']);
     const before = listings;
     await opened.user.click(submitButton());
 

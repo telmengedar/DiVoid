@@ -30,6 +30,7 @@ public class MessageController(ILogger<MessageController> logger, IMessageServic
     /// <returns>persisted message details including server-assigned id and createdAt</returns>
     [HttpPost]
     [Authorize(Policy = "write")]
+    [MessageKeyRoute]
     [ProducesResponseType(200)]
     [ProducesResponseType(400)]
     [ProducesResponseType(401)]
@@ -53,6 +54,7 @@ public class MessageController(ILogger<MessageController> logger, IMessageServic
     /// <returns>streamed page of message details</returns>
     [HttpGet]
     [Authorize(Policy = "read")]
+    [MessageKeyRoute]
     [ProducesResponseType(200)]
     [ProducesResponseType(400)]
     [ProducesResponseType(401)]
@@ -77,6 +79,7 @@ public class MessageController(ILogger<MessageController> logger, IMessageServic
     /// <returns>details of the requested message</returns>
     [HttpGet("{id:long}")]
     [Authorize(Policy = "read")]
+    [MessageKeyRoute]
     [ProducesResponseType(200)]
     [ProducesResponseType(401)]
     [ProducesResponseType(404)]
@@ -97,6 +100,7 @@ public class MessageController(ILogger<MessageController> logger, IMessageServic
     /// <param name="ct">cancellation token bound to the HTTP request lifetime</param>
     [HttpDelete("{id:long}")]
     [Authorize(Policy = "write")]
+    [MessageKeyRoute]
     [ProducesResponseType(200)]
     [ProducesResponseType(401)]
     [ProducesResponseType(404)]
