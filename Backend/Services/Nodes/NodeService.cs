@@ -46,10 +46,11 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     /// <summary>
     /// if the candidate node is at (0, 0) and any of the anchor candidates has a non-zero position,
     /// moves the candidate to the golden-angle offset from the first positioned anchor.
-    /// no-op when the candidate is already positioned, or when no positioned anchor is found.
+    /// no-op when the candidate is already positioned, when no positioned anchor is found,
+    /// or when <paramref name="writeGate"/> excludes the candidate.
     /// all DB operations are bound to the supplied transaction.
     /// </summary>
-    async Task TryAnchorOrphanToPositioned(Transaction transaction, long candidateId, long[] anchorCandidates)
+    async Task TryAnchorOrphanToPositioned(Transaction transaction, long candidateId, long[] anchorCandidates, PredicateExpression<Node> writeGate = null)
     {
         long[] ids = new long[anchorCandidates.Length + 1];
         ids[0] = candidateId;
@@ -82,9 +83,13 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
             return;
 
         (double newX, double newY) = ComputeAutoPosition(candidateId, anchor.X, anchor.Y);
+        PredicateExpression<Node> predicate = new PredicateExpression<Node>(n => n.Id == candidateId);
+        if (writeGate != null)
+            predicate &= writeGate;
+
         await database.Update<Node>()
                       .Set(n => n.X == newX, n => n.Y == newY)
-                      .Where(n => n.Id == candidateId)
+                      .Where(predicate.Content)
                       .ExecuteAsync(transaction);
     }
 
@@ -269,7 +274,7 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
                           .Values(sourceNodeId, targetNodeId, linkType, context)
                           .ExecuteAsync(work.Transaction);
             await TryAnchorOrphanToPositioned(work.Transaction, sourceNodeId, [targetNodeId]);
-            await TryAnchorOrphanToPositioned(work.Transaction, targetNodeId, [sourceNodeId]);
+            await TryAnchorOrphanToPositioned(work.Transaction, targetNodeId, [sourceNodeId], gate);
             await work.RecordAsync(sourceBefore, await Snapshot(work.Transaction, sourceNodeId), "Link added");
             await work.RecordAsync(targetBefore, await Snapshot(work.Transaction, targetNodeId), "Link added");
         }, serializable: true, ct);
