@@ -88,9 +88,10 @@ public sealed class MessagePermissionHttpTests {
         Assert.That(answer, Does.Contain("only sends, lists, reads and deletes messages"));
     }
 
-    [Test, Parallelizable]
-    public async Task HandleRequirementAsync_MessagePermissionOutsideMessageKeyRoute_NotGranted() {
-        PermissionRequirement requirement = new("write");
+    [TestCase("read"), Parallelizable]
+    [TestCase("write")]
+    public async Task HandleRequirementAsync_MessagePermissionOutsideMessageKeyRoute_NotGranted(string required) {
+        PermissionRequirement requirement = new(required);
         ClaimsPrincipal caller = new(new ClaimsIdentity([new Claim("permission", "message")], "test"));
         AuthorizationHandlerContext context = new([requirement], caller, new DefaultHttpContext());
 

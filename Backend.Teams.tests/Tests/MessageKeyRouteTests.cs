@@ -6,6 +6,7 @@ using Backend.Models.Auth;
 using Backend.Modules;
 using Backend.Services.Auth;
 using Backend.tests.Fixtures;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -23,11 +24,14 @@ namespace Backend.tests.Tests;
 public sealed class MessageKeyRouteTests {
     const string Refusal = "only sends, lists, reads and deletes messages";
 
-    static readonly string[] OpenRoutes = [
+    static readonly string[] MessageRoutes = [
         "GET api/messages",
         "GET api/messages/{id:long}",
         "POST api/messages",
-        "DELETE api/messages/{id:long}",
+        "DELETE api/messages/{id:long}"
+    ];
+
+    static readonly string[] AnonymousRoutes = [
         "GET api/health",
         "GET api/onboarding",
         "POST api/apikeys/enrollments/redemptions",
@@ -74,7 +78,7 @@ public sealed class MessageKeyRouteTests {
             _ => ((RoutePatternSeparatorPart)part).Content
         }))));
 
-    static async Task<(HttpStatusCode Status, string Body)> Send(IHttpService http, string method, string path, AuthenticationHeaderValue credentials) {
+    static async Task<(HttpStatusCode Status, string Body)> Send(IHttpService http, string method, string path, AuthenticationHeaderValue? credentials) {
         using HttpRequestMessage request = await http.CreateRequest(Rest.Path(TestSetup.BaseUrl, path), new HttpMethod(method), null);
         request.Headers.Authorization = credentials;
         using HttpResponseMessage response = await http.Send<HttpResponseMessage>(request, null);
@@ -82,7 +86,7 @@ public sealed class MessageKeyRouteTests {
     }
 
     [Test, Parallelizable]
-    [Description("Only the listed routes of the composed host answer a message key with anything but a refusal, sent as bearer or as basic password.")]
+    [Description("Only the listed routes of the composed host answer a message key with anything but a refusal, and anonymous ones answer its bearer as they answer no credential.")]
     public async Task HandleAuthenticateAsync_MessageKeyOnEveryRoute_RefusedOutsideTheListedRoutes() {
         MatchedEndpointFilter matched = new();
         using WebApplicationFactory<Backend.Host.Program> factory = TestSetup.CreateTestFactory<Backend.Host.Program>(configuration: Configuration(),
@@ -101,6 +105,8 @@ public sealed class MessageKeyRouteTests {
 
         RouteEndpoint[] endpoints = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.Cast<RouteEndpoint>().ToArray();
         List<string> open = [];
+        List<string> anonymous = [];
+        List<string> changedByBearer = [];
         foreach (RouteEndpoint endpoint in endpoints) {
             foreach (string method in endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["GET", "POST"]) {
                 string route = $"{method} {Template(endpoint)}";
@@ -114,6 +120,12 @@ public sealed class MessageKeyRouteTests {
                                && answers.Any(answer => answer.Status == HttpStatusCode.Forbidden && answer.Body.Contains(Refusal));
                 if (!refused)
                     open.Add(route);
+
+                if (endpoint.Metadata.GetMetadata<IAllowAnonymous>() != null) {
+                    anonymous.Add(route);
+                    if ((await Send(http, method, SamplePath(endpoint), null)).Status != answers[0].Status)
+                        changedByBearer.Add(route);
+                }
             }
         }
 
@@ -122,6 +134,8 @@ public sealed class MessageKeyRouteTests {
             "api/script-requests", "api/alerts/google-cloud", "api/v1/messagechanges"
         ];
         Assert.That(endpoints.Select(Template), Is.SupersetOf(ofEveryModule));
-        Assert.That(open, Is.EquivalentTo(OpenRoutes));
+        Assert.That(open, Is.EquivalentTo(MessageRoutes.Concat(AnonymousRoutes)));
+        Assert.That(anonymous, Is.EquivalentTo(AnonymousRoutes));
+        Assert.That(changedByBearer, Is.Empty);
     }
 }
