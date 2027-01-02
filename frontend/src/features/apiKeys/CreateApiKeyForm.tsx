@@ -4,7 +4,8 @@ import type { ApiKeyPermission, UserDetails } from '@/types/divoid';
 import { userLabelOf } from './apiKeyRows';
 import type { ApiKeyRequest } from './useApiKeys';
 
-const PERMISSIONS: ApiKeyPermission[] = ['admin', 'read', 'write', 'enroll', 'alert'];
+const PERMISSIONS: ApiKeyPermission[] = ['admin', 'read', 'write', 'enroll', 'alert', 'message'];
+const STANDALONE: ApiKeyPermission[] = ['alert', 'message'];
 
 const HOUR = 60 * 60 * 1000;
 
@@ -31,7 +32,10 @@ export function CreateApiKeyForm({ users, isPending, onSubmit }: CreateApiKeyFor
   const [lifetime, setLifetime] = useState<(typeof LIFETIMES)[number]>(LIFETIMES[0]);
 
   const user = users.find((candidate) => String(candidate.id) === userId);
-  const isComplete = user !== undefined && permissions.length > 0;
+  const conflict = permissions.length > 1
+    ? STANDALONE.find((permission) => permissions.includes(permission))
+    : undefined;
+  const isComplete = user !== undefined && permissions.length > 0 && conflict === undefined;
 
   const toggle = (permission: ApiKeyPermission) =>
     setPermissions((chosen) =>
@@ -72,7 +76,7 @@ export function CreateApiKeyForm({ users, isPending, onSubmit }: CreateApiKeyFor
         </select>
       </label>
 
-      <fieldset>
+      <fieldset aria-describedby={conflict && 'rights-conflict'}>
         <legend className="mb-1 font-medium">Rights</legend>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {PERMISSIONS.map((permission) => (
@@ -86,6 +90,11 @@ export function CreateApiKeyForm({ users, isPending, onSubmit }: CreateApiKeyFor
             </label>
           ))}
         </div>
+        {conflict && (
+          <p id="rights-conflict" role="alert" className="mt-1 text-destructive">
+            The {conflict} permission stands alone, it cannot be combined with another one.
+          </p>
+        )}
       </fieldset>
 
       <fieldset>

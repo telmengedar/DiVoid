@@ -105,7 +105,7 @@ export interface ApiKeyDetails {
 }
 
 /** Rights the service knows for an API key. */
-export type ApiKeyPermission = 'admin' | 'read' | 'write' | 'enroll' | 'alert';
+export type ApiKeyPermission = 'admin' | 'read' | 'write' | 'enroll' | 'alert' | 'message';
 
 /** Body of POST /api/apikeys. */
 export interface ApiKeyParameters {

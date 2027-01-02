@@ -21,7 +21,7 @@ public class UserController(ILogger<UserController> logger, IUserService userSer
 
     /// <summary>
     /// returns the full details of the currently authenticated user.
-    /// Reachable by any authenticated principal (JWT or API key) regardless of permissions.
+    /// Reachable by any authenticated principal (JWT or API key), except keys with the alert or message permission.
     /// For JWT-authenticated requests the permissions array reflects the owning user's
     /// permission set; for API-key-authenticated requests it reflects the key's own
     /// permission set, which may differ from the user's.

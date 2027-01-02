@@ -45,6 +45,10 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationS
 
         try {
             Models.Auth.ApiKeyDetails details = await gate.RunAsync(() => apiKeyService.GetApiKey(key), Context.RequestAborted);
+            if (details.Permissions?.Contains("message") == true && !IsOpenToMessageKeys(Context.GetEndpoint())) {
+                logger.LogWarning("event=auth.failed reason=message_key_route path={Path} apiKeyId={ApiKeyId}", Request.Path, details.Id);
+                throw new AuthorizationFailedException("A key with the message permission only sends, lists, reads and deletes messages");
+            }
 
             ClaimsIdentity identity = new(SchemeName);
             // NameIdentifier carries the underlying-scheme principal id (the API-key's owning user id).
@@ -72,11 +76,14 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationS
                 Request.Path, Request.HttpContext.Connection.RemoteIpAddress);
             Context.Items["divoid.auth.failure_reason"] = "invalid_key";
             return AuthenticateResult.Fail("invalid api key");
-        } catch (Exception ex) when (ex is not CallerGoneException) {
+        } catch (Exception ex) when (ex is not CallerGoneException and not AuthorizationFailedException) {
             logger.LogWarning(ex, "event=auth.failed reason=lookup_failed path={Path}", Request.Path);
             throw new AuthenticationUnavailableException("The API key could not be checked, try again later");
         }
     }
+
+    static bool IsOpenToMessageKeys(Microsoft.AspNetCore.Http.Endpoint endpoint) =>
+        endpoint?.Metadata.GetMetadata<MessageKeyRouteAttribute>() != null || endpoint?.Metadata.GetMetadata<IAllowAnonymous>() != null;
 
     /// <summary>
     /// reads the API key the request presents to this scheme
