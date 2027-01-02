@@ -146,6 +146,23 @@ async def test_file_reply_on_busy_database_reports_repeatable(server, source):
     assert "unknown" not in text
 
 
+@pytest.mark.parametrize("status", [400, 502, 503])
+@respx.mock
+async def test_failed_file_reply_withholds_the_backend_body(server, source, status):
+    stage_route(f"messages/7/replies/{_ID}/file")
+    respx.post(f"{_API}/messages/7/replies").mock(
+        return_value=httpx.Response(status, json={"code": "other", "text": "shown text", "detail": "hidden detail"}))
+
+    result = await call(server, "divoid_reply_message",
+                        {"message_id": 7, "reply_id": _ID, "format": "file", "file_path": source})
+
+    text = result["content"][0]["text"]
+    assert result["isError"]
+    assert "hidden detail" not in text
+    assert ("shown text" in text) == (status == 400)
+    assert not text.startswith("divoid_database_busy: ")
+
+
 @respx.mock
 async def test_download_saves_the_verified_slack_file(server, tmp_path):
     destination = tmp_path / "saved.txt"
