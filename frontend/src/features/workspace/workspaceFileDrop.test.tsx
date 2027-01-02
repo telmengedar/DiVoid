@@ -88,17 +88,32 @@ describe('file drop on the canvas', () => {
   it('says that the node exists without content when the upload is refused, and keeps the node', async () => {
     server.use(
       http.post(`${BASE_URL}/nodes/7/content`, () =>
-        HttpResponse.json({ code: 'unhandled', text: 'Storage is full.' }, { status: 500 }),
+        HttpResponse.json({ code: 'badparameter', text: 'File too large.' }, { status: 413 }),
       ),
     );
 
     drop();
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
-      'Could not upload the content of "notes.md". Storage is full. The node exists without content.',
+      'Could not upload the content of "notes.md". File too large. The node exists without content.',
     ));
     expect(toast.error).toHaveBeenCalledTimes(1);
     expect(toast.success).not.toHaveBeenCalled();
+    expect(deletions).toBe(0);
+  });
+
+  it.each([500, 502, 504])('does not claim the node is empty after a %i', async (status) => {
+    server.use(
+      http.post(`${BASE_URL}/nodes/7/content`, () =>
+        HttpResponse.json({ code: 'unhandled', text: 'Upstream failed.' }, { status }),
+      ),
+    );
+
+    drop();
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+      'Could not upload the content of "notes.md". Upstream failed. The node exists, but may be without content.',
+    ));
     expect(deletions).toBe(0);
   });
 

@@ -77,7 +77,7 @@ import {
   DEFAULT_PAN,
 } from './constants';
 import type { LinkType, NodeLink, PositionedNodeDetails } from '@/types/divoid';
-import { DivoidApiError, isServiceAnswer } from '@/types/divoid';
+import { DivoidApiError } from '@/types/divoid';
 import { API } from '@/lib/constants';
 import { useApiClient } from '@/lib/useApiClient';
 import { useStatusVocabulary } from '@/features/vocabulary/useStatusVocabulary';
@@ -276,10 +276,11 @@ function inferNodeType(mimeType: string): string {
   return 'documentation';
 }
 
-/** Words a dropped file's failed upload; without an answer from the service the content may have arrived. */
+/** Words a dropped file's failed upload; only a 4xx refusal proves that no content was stored. */
 function uploadFailureMessage(fileName: string, error: unknown): string {
   const reason = error instanceof DivoidApiError ? error.text : 'No answer arrived.';
-  const outcome = isServiceAnswer(error)
+  const isRefused = error instanceof DivoidApiError && error.status >= 400 && error.status < 500;
+  const outcome = isRefused
     ? 'The node exists without content.'
     : 'The node exists, but may be without content.';
   return `Could not upload the content of "${fileName}". ${reason} ${outcome}`;
