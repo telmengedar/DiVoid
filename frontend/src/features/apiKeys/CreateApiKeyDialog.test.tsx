@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -370,6 +370,22 @@ describe('creating an API key', () => {
     pending.release();
     expect(await keyField()).toHaveValue(secret);
     expect(bodies).toHaveLength(1);
+  });
+
+  it('warns that the key may exist when the request times out', async () => {
+    const pending = holdAnswer();
+    const opened = await open();
+    await fill(opened);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(bodies).toHaveLength(1));
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+      'No answer arrived. The key may have been created; check the list before trying again.',
+    ));
+    pending.release();
   });
 
   it.each([

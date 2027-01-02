@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { createApiClient, type ApiClient } from '@/lib/api';
 import { API, API_BASE_URL, ROUTES } from '@/lib/constants';
-import { DivoidApiError, type UserDetails } from '@/types/divoid';
+import { DivoidApiError, isServiceAnswer, type UserDetails } from '@/types/divoid';
 import { AppSessionContext } from './AppSession';
 
 interface Boundary {
@@ -87,7 +87,7 @@ export function ApiKeyProvider({ children }: { children: ReactNode }) {
       if (current.current !== next) return;
       replace(createBoundary());
       setChecking(false);
-      const message = failure instanceof DivoidApiError
+      const message = isServiceAnswer(failure)
         ? 'The API key was not accepted. Check your key and access permissions.'
         : 'Unable to reach DiVoid. Check the connection and try again.';
       setError(new Error(message));

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAuth } from '@/features/auth/AppSession';
-import { DivoidApiError } from '@/types/divoid';
+import { DivoidApiError, isServiceAnswer } from '@/types/divoid';
 import type { useDecideScriptRequest } from './useScriptRequests';
 
 const BUTTON = 'h-11 px-6 rounded-md text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-opacity hover:opacity-90';
@@ -16,7 +16,7 @@ export function isChecksumRefusal(error: unknown): boolean {
  * @param error Failure of the decision request.
  */
 export function decisionFailure(error: unknown): string {
-  if (!(error instanceof DivoidApiError)) {
+  if (!isServiceAnswer(error)) {
     return 'No answer arrived. The decision may have been taken; reload before trying again.';
   }
   if (error.code === 'script_runner_busy') {
