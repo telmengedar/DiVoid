@@ -364,7 +364,7 @@ public class TeamsWebhookTests {
             claims: [new("userId", author.ToString())]);
         ApiKeyDetails apiKey = await fixture.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters {
             UserId = author, Permissions = ["read", "write"]
-        });
+        }, null);
         MessageDetails payload = new() { RecipientId = recipient, Subject = "setup isolation", Body = "caller preserved", AuthorId = recipient };
 
         using HttpResponseMessage jwtResponse = await fixture.PostBody(keycloak,

@@ -12,6 +12,7 @@ public sealed class QueryProxy : IDisposable {
     readonly long answered;
     readonly bool tls;
     readonly bool keeps;
+    readonly TimeSpan later;
     long passed;
     volatile bool mended;
     volatile bool stalled;
@@ -21,12 +22,15 @@ public sealed class QueryProxy : IDisposable {
     /// <param name="answered">The bytes of the server which all connections together pass on before every one of them stalls.</param>
     /// <param name="tls">Whether TLS is passed to the server, otherwise it is refused as by a server without it.</param>
     /// <param name="keeps">Whether the connection to the server stays open when the client has gone.</param>
-    public QueryProxy(Dictionary<string, string?> settings, long answered = long.MaxValue, bool tls = true, bool keeps = false) {
+    /// <param name="later">How long every connection after the first waits before it reaches the server.</param>
+    public QueryProxy(Dictionary<string, string?> settings, long answered = long.MaxValue, bool tls = true, bool keeps = false,
+        TimeSpan later = default) {
         host = settings["Scripts:Access:db:Host"]!;
         port = int.Parse(settings["Scripts:Access:db:Port"]!);
         this.answered = answered;
         this.tls = tls;
         this.keeps = keeps;
+        this.later = later;
         listener.Start();
         settings["Scripts:Access:db:Host"] = IPAddress.Loopback.ToString();
         settings["Scripts:Access:db:Port"] = ((IPEndPoint)listener.LocalEndpoint).Port.ToString();
@@ -47,16 +51,17 @@ public sealed class QueryProxy : IDisposable {
 
     async Task AcceptAsync() {
         try {
-            while (true)
-                _ = CarryAsync(await listener.AcceptTcpClientAsync(stopped.Token));
+            for (TimeSpan wait = default;; wait = later)
+                _ = CarryAsync(await listener.AcceptTcpClientAsync(stopped.Token), wait);
         } catch (OperationCanceledException) {
         }
     }
 
-    async Task CarryAsync(TcpClient client) {
+    async Task CarryAsync(TcpClient client, TimeSpan wait) {
         using TcpClient near = client;
         using TcpClient far = new();
         try {
+            await Task.Delay(wait, stopped.Token);
             await far.ConnectAsync(host, port, stopped.Token);
             if (!tls)
                 await RefuseTlsAsync(near.GetStream());

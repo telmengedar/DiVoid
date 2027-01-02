@@ -33,7 +33,7 @@ public class TeamsDiagnosisObservationTests {
         using TeamsRoutingFixture fixture = Fixture(database, provider, capture);
         string caller = apiKey ? (await fixture.Host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters {
             UserId = database.RecipientId, Permissions = ["read", "write"]
-        })).PlaintextKey : fixture.UserToken(database.RecipientId);
+        }, null)).PlaintextKey : fixture.UserToken(database.RecipientId);
         bool liveCallerObserved = false;
         provider.Setup(auth => auth.CreateAuthorizationHeaderForAppAsync(It.IsAny<string>(),
                 It.IsAny<AuthorizationHeaderProviderOptions>(), It.IsAny<CancellationToken>()))

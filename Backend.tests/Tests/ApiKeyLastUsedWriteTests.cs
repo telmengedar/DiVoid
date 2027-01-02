@@ -43,7 +43,7 @@ public class ApiKeyLastUsedWriteTests
             .Build();
         IApiKeyService keySvc = new ApiKeyService(entityManager, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(entityManager, new ChangeHub(), []));
         UserDetails user = await new UserService(entityManager, new UnitOfWorkRunner(entityManager, new ChangeHub(), [])).CreateUser(new UserParameters { Name = "U" });
-        ApiKeyDetails created = await keySvc.CreateApiKey(new ApiKeyParameters { UserId = user.Id, Permissions = ["read"] });
+        ApiKeyDetails created = await keySvc.CreateApiKey(new ApiKeyParameters { UserId = user.Id, Permissions = ["read"] }, null);
 
         gate.Arm();
         Task<ApiKeyDetails> authentication = keySvc.GetApiKey(created.PlaintextKey!);

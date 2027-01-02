@@ -404,7 +404,7 @@ public class MessageChangeFeedTests {
     static async Task<ApiKeyDetails> AddRecipient(JwtAuthFixture host) {
         long user = await host.EntityManager.Insert<User>().Columns(row => row.Name, row => row.Enabled, row => row.Permissions, row => row.CreatedAt)
             .Values("schema-recipient", true, "[]", DateTime.UtcNow).ReturnID().ExecuteAsync();
-        return await host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = user, Permissions = ["read"] });
+        return await host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = user, Permissions = ["read"] }, null);
     }
 
     static Task<MessageDetails> Send(JwtAuthFixture host, long recipient) =>

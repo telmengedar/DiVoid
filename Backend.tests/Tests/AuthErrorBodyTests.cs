@@ -361,7 +361,7 @@ public class AuthErrorBodyTests
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,
             Permissions = ["read"]
-        });
+        }, null);
 
         // Disable the key directly via the entity manager
         await db.Update<ApiKey>()
@@ -411,7 +411,7 @@ public class AuthErrorBodyTests
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,
             Permissions = ["read"]
-        });
+        }, null);
 
         // Set expiry to 1 hour in the past
         DateTime expiredAt = DateTime.UtcNow.AddHours(-1);
@@ -462,7 +462,7 @@ public class AuthErrorBodyTests
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,
             Permissions = ["read"]
-        });
+        }, null);
 
         HttpClient client = fixture.CreateClient();
         client.DefaultRequestHeaders.Authorization =
@@ -510,7 +510,7 @@ public class AuthErrorBodyTests
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,
             Permissions = ["read"]
-        });
+        }, null);
 
         HttpClient client = fixture.CreateClient();
         client.DefaultRequestHeaders.Authorization =

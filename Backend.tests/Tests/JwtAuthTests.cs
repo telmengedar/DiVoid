@@ -278,7 +278,7 @@ public class JwtAuthTests
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,
             Permissions = ["read"]
-        });
+        }, null);
 
         HttpClient client = fixture.CreateClient();
         client.DefaultRequestHeaders.Authorization =

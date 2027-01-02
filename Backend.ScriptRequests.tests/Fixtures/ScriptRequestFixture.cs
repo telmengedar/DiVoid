@@ -238,7 +238,7 @@ public sealed class ScriptRequestFixture : IDisposable {
     /// <param name="permissions">The permissions.</param>
     /// <returns>The plaintext key.</returns>
     public async Task<string> AddKeyAsync(long userId, params string[] permissions) =>
-        (await Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = permissions })).PlaintextKey;
+        (await Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = permissions }, null)).PlaintextKey;
 
     /// <summary>Mints a browser token.</summary>
     /// <param name="userId">The user id of the token.</param>

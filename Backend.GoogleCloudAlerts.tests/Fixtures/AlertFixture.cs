@@ -160,7 +160,7 @@ public sealed class AlertFixture : IDisposable {
     /// <param name="permissions">The permissions of the key.</param>
     /// <returns>The key with its plaintext.</returns>
     public Task<ApiKeyDetails> AddKeyAsync(long userId, params string[] permissions) =>
-        Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = permissions });
+        Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = permissions }, null);
 
     /// <summary>Builds the basic header Google sends.</summary>
     /// <param name="password">The password, the key of the sender when absent.</param>

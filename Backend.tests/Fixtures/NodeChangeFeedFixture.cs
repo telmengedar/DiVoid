@@ -112,7 +112,7 @@ public sealed class NodeChangeFeedFixture : IDisposable {
     /// <param name="owner">The owning user.</param>
     /// <param name="permissions">The effective key permissions.</param>
     /// <returns>The new fixture credential.</returns>
-    public Task<ApiKeyDetails> AddKeyAsync(long owner, string[] permissions) => Keys.CreateApiKey(new ApiKeyParameters { UserId = owner, Permissions = permissions });
+    public Task<ApiKeyDetails> AddKeyAsync(long owner, string[] permissions) => Keys.CreateApiKey(new ApiKeyParameters { UserId = owner, Permissions = permissions }, null);
 
     /// <summary>Creates the required HTTP service for finite requests.</summary>
     /// <returns>The real host HTTP service.</returns>

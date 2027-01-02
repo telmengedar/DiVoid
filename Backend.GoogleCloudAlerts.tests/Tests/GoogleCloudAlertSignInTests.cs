@@ -89,7 +89,7 @@ public sealed class GoogleCloudAlertSignInTests {
     public async Task HandleChallengeAsync_DisabledKey_NamesTheReason() {
         using AlertFixture fixture = await AlertFixture.CreateAsync();
         await fixture.Services.GetRequiredService<IApiKeyService>()
-            .UpdateApiKey(fixture.KeyRowId, new PatchOperation { Op = "replace", Path = "/enabled", Value = false });
+            .UpdateApiKey(fixture.KeyRowId, null, new PatchOperation { Op = "replace", Path = "/enabled", Value = false });
 
         using HttpResponseMessage response = await fixture.SendAsync(Alert(), fixture.Basic());
 

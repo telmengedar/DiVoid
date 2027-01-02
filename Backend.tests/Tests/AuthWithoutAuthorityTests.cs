@@ -55,7 +55,7 @@ public class AuthWithoutAuthorityTests {
             .AddInMemoryCollection(new Dictionary<string, string?> { ["DIVOID_KEY_PEPPER"] = Pepper, ["Auth:Enabled"] = "true" })
             .Build();
         ApiKeyService service = new(db, new KeyGenerator(), config, NullLogger<ApiKeyService>.Instance, new UnitOfWorkRunner(db, new ChangeHub(), []));
-        ApiKeyDetails key = await service.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
+        ApiKeyDetails key = await service.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] }, null);
         return key.PlaintextKey!;
     }
 
