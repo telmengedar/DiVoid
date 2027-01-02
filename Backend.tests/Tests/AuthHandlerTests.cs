@@ -68,7 +68,7 @@ public class AuthHandlerTests
         using DatabaseFixture fixture = new();
         IApiKeyService svc = MakeApiKeyService(fixture);
         long userId = await CreateUser(fixture);
-        ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read", "write"] });
+        ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read", "write"] }, null);
 
         ApiKeyDetails fetched = await svc.GetApiKey(key.PlaintextKey!);
 
@@ -399,7 +399,7 @@ file sealed class ThrowIfCalledApiKeyService : IApiKeyService
         throw new InvalidOperationException("GetApiKey must not be called for a JWT-shaped bearer token");
     }
 
-    public Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey) =>
+    public Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey, long? callerId) =>
         throw new NotSupportedException();
 
     public string GenerateFullKey() =>
@@ -429,7 +429,7 @@ file sealed class ThrowIfCalledApiKeyService : IApiKeyService
     public AsyncPageResponseWriter<ApiKeyDetails> ListApiKeys(ListFilter filter = null!) =>
         throw new NotSupportedException();
 
-    public Task<ApiKeyDetails> UpdateApiKey(long keyId, params PatchOperation[] patches) =>
+    public Task<ApiKeyDetails> UpdateApiKey(long keyId, long? callerId, params PatchOperation[] patches) =>
         throw new NotSupportedException();
 
     public Task DeleteApiKey(long keyId) =>
@@ -450,7 +450,7 @@ file sealed class FixedReturnApiKeyService : IApiKeyService
 
     public Task<ApiKeyDetails> GetApiKey(string fullKey) => Task.FromResult(details);
 
-    public Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey) =>
+    public Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey, long? callerId) =>
         throw new NotSupportedException();
 
     public string GenerateFullKey() =>
@@ -480,7 +480,7 @@ file sealed class FixedReturnApiKeyService : IApiKeyService
     public AsyncPageResponseWriter<ApiKeyDetails> ListApiKeys(ListFilter filter = null!) =>
         throw new NotSupportedException();
 
-    public Task<ApiKeyDetails> UpdateApiKey(long keyId, params PatchOperation[] patches) =>
+    public Task<ApiKeyDetails> UpdateApiKey(long keyId, long? callerId, params PatchOperation[] patches) =>
         throw new NotSupportedException();
 
     public Task DeleteApiKey(long keyId) =>

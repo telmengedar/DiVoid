@@ -38,7 +38,7 @@ public class NodeChangeFeedTests {
         long root = (await nodes.CreateNode(new NodeDetails { Name = "private-root", Access = NodeAccess.None }, ownerId)).Id!.Value;
         ApiKeyDetails key = await fixture.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters {
             UserId = ownerId, Permissions = ["read", "write"]
-        });
+        }, null);
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(10));
         await using NodeChangeFeedConnection stream = await NodeChangeFeedConnection.OpenAsync(fixture, FeedPath(root, new QueryParameters("type", "configuration")), key.PlaintextKey, deadline.Token);
         Assert.That(await stream.Frame(), Is.EqualTo("event:ready\ndata:{\"version\":1,\"coverage\":\"this-process\",\"replay\":false,\"resyncRequired\":true}"));
@@ -258,10 +258,10 @@ public class NodeChangeFeedTests {
         await fixture.Nodes.Patch(member, [Patch("/name", "queued")], fixture.OwnerId, false, default);
         Assert.That(sub.Reader.TryPeek(out _), Is.True);
         switch (scenario) {
-            case "key-enabled": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/enabled", false)); break;
-            case "key-permissions": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/permissions", Array.Empty<string>())); break;
-            case "key-owner": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/userId", await fixture.AddUserAsync())); break;
-            case "key-expiry": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/expiresAt", DateTime.UtcNow.AddHours(2))); break;
+            case "key-enabled": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/enabled", false)); break;
+            case "key-permissions": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/permissions", Array.Empty<string>())); break;
+            case "key-owner": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/userId", await fixture.AddUserAsync())); break;
+            case "key-expiry": await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/expiresAt", DateTime.UtcNow.AddHours(2))); break;
             case "key-delete": await fixture.Keys.DeleteApiKey(fixture.Key.Id!.Value); break;
             case "user-enabled": await fixture.Users.UpdateUser(fixture.OwnerId, Patch("/enabled", false)); break;
             case "user-permissions": await fixture.Users.UpdateUser(fixture.OwnerId, Patch("/permissions", new[] { "admin" })); break;
@@ -301,12 +301,12 @@ public class NodeChangeFeedTests {
     [Test, Parallelizable]
     public async Task NodeChanges_ExpiryDeadlineSupportsAllLifetimesWithoutPolling() {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
-        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/expiresAt", DateTime.MaxValue));
+        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/expiresAt", DateTime.MaxValue));
         await using (NodeChangeFeedConnection distant = await Connect(fixture)) {
             await fixture.MemberAsync();
             Assert.That(await distant.Frame(), Is.EqualTo("event:invalidate\ndata:{}"));
         }
-        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/expiresAt", DateTime.UtcNow.AddSeconds(1)));
+        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/expiresAt", DateTime.UtcNow.AddSeconds(1)));
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
         int reads = fixture.Probe.Reads;
         await Task.Delay(TimeSpan.FromSeconds(1.2));
@@ -389,7 +389,7 @@ public class NodeChangeFeedTests {
     public async Task NodeChanges_RegistrationGenerationFence_NoStaleGrantOrNegative(bool postgres, bool negative) {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync(postgres);
         if (negative)
-            await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/permissions", Array.Empty<string>()));
+            await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/permissions", Array.Empty<string>()));
         TaskCompletionSource paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int entered = 0;
@@ -402,7 +402,7 @@ public class NodeChangeFeedTests {
         };
         Task<NodeChangeSubscription> registering = Task.Run(() => Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId }));
         await paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/permissions", negative ? new[] { "read" } : Array.Empty<string>()));
+        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/permissions", negative ? new[] { "read" } : Array.Empty<string>()));
         await fixture.SettleAsync();
         release.SetResult();
         if (negative) {
@@ -566,7 +566,7 @@ public class NodeChangeFeedTests {
         await fixture.MemberAsync();
         await barrier.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await fixture.MemberAsync().WaitAsync(TimeSpan.FromSeconds(5));
-        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/enabled", false)).WaitAsync(TimeSpan.FromSeconds(5));
+        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/enabled", false)).WaitAsync(TimeSpan.FromSeconds(5));
         try {
             Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
         } catch (IOException) {
@@ -650,7 +650,7 @@ public class NodeChangeFeedTests {
             TaskCompletionSource preparing = new(TaskCreationOptions.RunContinuationsAsynchronously);
             fixture.Probe.BeforeTransaction = () => preparing.TrySetResult();
             authority = Task.Run(() => key
-                ? fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/enabled", false))
+                ? fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/enabled", false))
                 : fixture.Users.UpdateUser(fixture.OwnerId, Patch("/enabled", false)));
             await preparing.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.That(fixture.Hub.Admit(sub), Is.True);
@@ -668,10 +668,10 @@ public class NodeChangeFeedTests {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
         await using NodeChangeSubscription sub = await Subscribe(fixture, new NodeChangeFilter { RootNodeId = fixture.RootId });
         await fixture.Keys.GetApiKey(fixture.Key.PlaintextKey);
-        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/lastUsedAt", DateTime.UtcNow));
+        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/lastUsedAt", DateTime.UtcNow));
         long other = await fixture.AddUserAsync();
         ApiKeyDetails key = await fixture.AddKeyAsync(other, ["read"]);
-        await fixture.Keys.UpdateApiKey(key.Id!.Value, Patch("/enabled", false));
+        await fixture.Keys.UpdateApiKey(key.Id!.Value, null, Patch("/enabled", false));
         await fixture.Users.UpdateUser(other, Patch("/enabled", false));
         Assert.That(key.Id, Is.EqualTo(fixture.OwnerId));
         await fixture.Users.UpdateUser(fixture.Key.Id!.Value, Patch("/enabled", false));
@@ -701,7 +701,7 @@ public class NodeChangeFeedTests {
     [Test, Parallelizable]
     public async Task NodeChanges_ExpiryBeforeGenerationCompare_NoReady() {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
-        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/expiresAt", DateTime.UtcNow.AddSeconds(1)));
+        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/expiresAt", DateTime.UtcNow.AddSeconds(1)));
         TaskCompletionSource paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int once = 0;
@@ -740,9 +740,9 @@ public class NodeChangeFeedTests {
     [Test, Parallelizable]
     public async Task NodeChanges_FarFutureExpiry_ClosesOnRevocation() {
         using NodeChangeFeedFixture fixture = await NodeChangeFeedFixture.CreateAsync();
-        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/expiresAt", DateTime.MaxValue));
+        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/expiresAt", DateTime.MaxValue));
         await using NodeChangeFeedConnection stream = await Connect(fixture);
-        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, Patch("/enabled", false));
+        await fixture.Keys.UpdateApiKey(fixture.Key.Id!.Value, null, Patch("/enabled", false));
         Assert.That(await stream.Frame(), Is.EqualTo("<eof>"));
     }
 

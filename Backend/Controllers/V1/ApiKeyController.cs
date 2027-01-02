@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Backend.Auth;
 using Backend.Models.Auth;
 using Backend.Services.Auth;
 using Microsoft.AspNetCore.Authorization;
@@ -18,6 +20,8 @@ public class ApiKeyController(ILogger<ApiKeyController> logger, IApiKeyService a
     readonly ILogger<ApiKeyController> logger = logger;
     readonly IApiKeyService apiKeyService = apiKeyService;
 
+    long? CallerId => long.TryParse(User.FindFirstValue(ClaimsExtensions.DivoidUserIdClaimType), out long id) ? id : null;
+
     /// <summary>
     /// creates a new api key
     /// </summary>
@@ -26,7 +30,7 @@ public class ApiKeyController(ILogger<ApiKeyController> logger, IApiKeyService a
     [HttpPost]
     public Task<ApiKeyDetails> CreateApiKey([FromBody] ApiKeyParameters parameters) {
         logger.LogInformation("Creating api key for user {UserId}", parameters.UserId);
-        return apiKeyService.CreateApiKey(parameters);
+        return apiKeyService.CreateApiKey(parameters, CallerId);
     }
 
     /// <summary>
@@ -54,7 +58,7 @@ public class ApiKeyController(ILogger<ApiKeyController> logger, IApiKeyService a
     [HttpPatch("{keyId:long}")]
     public Task<ApiKeyDetails> PatchApiKey(long keyId, [FromBody] PatchOperation[] patches) {
         logger.LogInformation("Patching api key {KeyId}", keyId);
-        return apiKeyService.UpdateApiKey(keyId, patches);
+        return apiKeyService.UpdateApiKey(keyId, CallerId, patches);
     }
 
     /// <summary>

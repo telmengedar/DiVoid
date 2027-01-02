@@ -53,7 +53,7 @@ public class CliCreateAdminTests
         ApiKeyDetails key = await keySvc.CreateApiKey(new ApiKeyParameters {
             UserId = user.Id,
             Permissions = ["admin", "write", "read"]
-        });
+        }, null);
 
         Assert.Multiple(() => {
             Assert.That(user.Id, Is.GreaterThan(0));
@@ -79,7 +79,7 @@ public class CliCreateAdminTests
         ApiKeyDetails created = await keySvc.CreateApiKey(new ApiKeyParameters {
             UserId = user.Id,
             Permissions = ["admin"]
-        });
+        }, null);
 
         // The printed key must authenticate successfully
         ApiKeyDetails fetched = await keySvc.GetApiKey(created.PlaintextKey!);
@@ -103,7 +103,7 @@ public class CliCreateAdminTests
         ApiKeyDetails key = await keySvc.CreateApiKey(new ApiKeyParameters {
             UserId = user.Id,
             Permissions = ["admin"]
-        });
+        }, null);
 
         Assert.Multiple(() => {
             Assert.That(user.Email, Is.Null.Or.Empty);
@@ -141,7 +141,7 @@ public class CliCreateAdminTests
         IApiKeyService keySvc = MakeApiKeyService(fixture);
 
         UserDetails user = await userSvc.CreateUser(new UserParameters { Name = "Admin", Email = "admin@example.com" });
-        await keySvc.CreateApiKey(new ApiKeyParameters { UserId = user.Id, Permissions = ["admin"] });
+        await keySvc.CreateApiKey(new ApiKeyParameters { UserId = user.Id, Permissions = ["admin"] }, null);
 
         bool result = await userSvc.AnyAdminHasEmail();
         Assert.That(result, Is.True);
@@ -155,7 +155,7 @@ public class CliCreateAdminTests
         IApiKeyService keySvc = MakeApiKeyService(fixture);
 
         UserDetails user = await userSvc.CreateUser(new UserParameters { Name = "Admin" });
-        await keySvc.CreateApiKey(new ApiKeyParameters { UserId = user.Id, Permissions = ["admin"] });
+        await keySvc.CreateApiKey(new ApiKeyParameters { UserId = user.Id, Permissions = ["admin"] }, null);
 
         bool result = await userSvc.AnyAdminHasEmail();
         Assert.That(result, Is.False);
