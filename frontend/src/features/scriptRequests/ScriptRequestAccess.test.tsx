@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
@@ -83,6 +83,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   server.resetHandlers();
   onlineManager.setOnline(true);
 });
@@ -216,6 +217,23 @@ describe('emptying a stored result', () => {
     await screen.findByRole('button', { name: 'Empty the result' });
     onlineManager.setOnline(false);
     await confirmEmptying(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No answer arrived. The result may have been emptied');
+  });
+
+  it('leaves open whether the result was emptied when the request times out', async () => {
+    let asked = false;
+    server.use(http.delete(url('/script-requests/7/output'), async () => {
+      asked = true;
+      await new Promise(() => {});
+    }));
+    const user = open();
+    await user.click(await screen.findByRole('button', { name: 'Empty the result' }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Empty it' }));
+    await waitFor(() => expect(asked).toBe(true));
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('No answer arrived. The result may have been emptied');
   });

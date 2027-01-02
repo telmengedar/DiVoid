@@ -43,6 +43,11 @@ public class RecordingEmbeddingProducer : IEmbeddingProducer
     }
 
     /// <summary>
+    /// cancellation token of the last several-texts request
+    /// </summary>
+    public CancellationToken ManyToken { get; private set; }
+
+    /// <summary>
     /// <c>prepare</c>, <c>embed</c> and <c>embed-many</c> in the order they were requested
     /// </summary>
     public string[] Events {
@@ -68,6 +73,7 @@ public class RecordingEmbeddingProducer : IEmbeddingProducer
         lock (calls) {
             manyCalls.Add((texts.ToArray(), purpose));
             events.Add("embed-many");
+            ManyToken = cancellationToken;
         }
         return Task.FromResult(texts.Select(text => (ISqlToken) DB.CustomFunction(MarkerFunction, DB.Constant(text))).ToArray());
     }

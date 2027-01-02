@@ -177,11 +177,12 @@ export function createApiClient(
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    // 30-second client-side timeout — guards against hanging path queries.
     const timeoutController = new AbortController();
-    const timeoutId = setTimeout(() => timeoutController.abort(), 30_000);
+    const timeoutId = setTimeout(
+      () => timeoutController.abort(new DivoidApiError(0, 'timeout', 'The request timed out after 30 seconds.')),
+      30_000,
+    );
 
-    // Combine caller signal with our timeout signal if supported
     let combinedSignal: AbortSignal;
     const signals = [timeoutController.signal];
     if (init.signal) signals.push(init.signal);

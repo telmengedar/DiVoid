@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
@@ -84,6 +84,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   server.resetHandlers();
   onlineManager.setOnline(true);
 });
@@ -367,6 +368,25 @@ describe('ScriptRequestPage deciding', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.getByText('waiting')).toBeInTheDocument();
+  });
+
+  it('leaves open whether the decision was taken when the request times out', async () => {
+    let asked = false;
+    server.use(http.post(url('/script-requests/7/:verb'), async () => {
+      asked = true;
+      await new Promise(() => {});
+    }));
+    open();
+    const yes = await screen.findByRole('button', { name: 'Yes, run it' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    fireEvent.click(yes);
+    await waitFor(() => expect(asked).toBe(true));
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No answer arrived. The decision may have been taken',
+    );
   });
 
   it('sends a decision taken offline at once instead of queueing it, and says when no answer arrives', async () => {
