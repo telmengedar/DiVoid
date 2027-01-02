@@ -442,6 +442,54 @@ public sealed class ScriptChangeRunTests {
     }
 
     [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_ChangeUnderTheShippedLimits_GivesTheServerTheRunAndCloseTimeForTheTransaction() {
+        using QueryDatabase database = new(writes: true);
+        Trigger(database, "IF current_setting('statement_timeout') <> '1min' OR current_setting('transaction_timeout') <> '65s' " +
+                          "THEN RAISE EXCEPTION 'other limits'; END IF");
+        using ScriptRequestFixture fixture = await ChangingHostAsync(database);
+
+        ScriptRequest row = await ChangeAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Succeeded), row.Output);
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_CancelOfASlowCommitArrivingLate_IsFailed() {
+        using QueryDatabase database = new(writes: true);
+        AtCommit(database, "SELECT pg_sleep(60)");
+        Dictionary<string, string?> settings = database.Settings("change");
+        using QueryProxy proxy = new(settings, later: TimeSpan.FromSeconds(1));
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings,
+            queryLimits: new QueryLimits { Run = TimeSpan.FromSeconds(3) });
+        ScriptRequestDetails request = await ReleasedAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+        await UntilAsync(() => database.Sleeping() == 1);
+
+        ScriptRequest row = await ScriptQueryRequests.EndedAsync(fixture, request.Id);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Failed), row.Output);
+        Assert.That(row.Output, Is.EqualTo("error 57014: the time limit ended the statement\nNothing changed."));
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
+    public async Task RunAsync_CancelOfASlowCommitNeverArriving_IsUnknownAndTheServerEndsIt() {
+        using QueryDatabase database = new(writes: true);
+        AtCommit(database, "SELECT pg_sleep(60)");
+        Dictionary<string, string?> settings = database.Settings("change");
+        using QueryProxy proxy = new(settings, later: Timeout.InfiniteTimeSpan);
+        using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(settings: settings,
+            queryLimits: new QueryLimits { Run = TimeSpan.FromSeconds(3), Close = TimeSpan.FromSeconds(1) });
+        ScriptRequestDetails request = await ReleasedAsync(fixture, "UPDATE item SET name = 'x' WHERE id = 1");
+        await UntilAsync(() => database.Sleeping() == 1);
+
+        ScriptRequest row = await ScriptQueryRequests.EndedAsync(fixture, request.Id);
+
+        Assert.That(row.State, Is.EqualTo(ScriptRequestState.Unknown), row.Output);
+        await UntilAsync(() => database.Sleeping() == 0);
+        Assert.That(database.Items(), Is.EqualTo(Unchanged));
+    }
+
+    [Test, Parallelizable, Category("Unit")]
     public async Task RunAsync_StatementTakingLongerThanTheTimeLimit_FailsAndChangesNothing() {
         using QueryDatabase database = new(writes: true);
         Trigger(database, "PERFORM pg_sleep(60)", "BEFORE UPDATE ON item FOR EACH ROW");

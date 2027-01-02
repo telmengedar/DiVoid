@@ -76,12 +76,13 @@ public sealed class ScriptQueryRunner(QueryLimits limits, ILogger<ScriptQueryRun
         await connection.OpenAsync(ct);
         NpgsqlTransaction transaction = await connection.BeginTransactionAsync(ct);
         long longest = (long)limits.Run.TotalMilliseconds;
+        long open = run.Change == null ? longest : longest + (long)limits.Close.TotalMilliseconds;
         string access = run.Change == null ? "SET TRANSACTION READ WRITE; " : "";
         await using (NpgsqlCommand setup = new(
                          $"{access}SET LOCAL statement_timeout = {longest}; " +
                          "SET LOCAL standard_conforming_strings = on; SET LOCAL backslash_quote = safe_encoding; " +
                          $"SET LOCAL lock_timeout = {(long)limits.LockWait.TotalMilliseconds}; " +
-                         $"SELECT set_config(name, '{longest}', true) FROM pg_settings WHERE name = 'transaction_timeout'",
+                         $"SELECT set_config(name, '{open}', true) FROM pg_settings WHERE name = 'transaction_timeout'",
                          connection, transaction))
             await setup.ExecuteNonQueryAsync(ct);
 
