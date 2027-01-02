@@ -14,6 +14,7 @@ using Moq;
 using Npgsql;
 using NUnit.Framework;
 using Pooshit.AspNetCore.Services.Errors;
+using Pooshit.AspNetCore.Services.Formatters.DataStream;
 using Pooshit.AspNetCore.Services.Patches;
 using Pooshit.Http;
 using Pooshit.Http.Paths;
@@ -26,7 +27,7 @@ using Pooshit.Ocelot.Tokens;
 namespace Backend.tests.Tests;
 
 /// <summary>
-/// pins on a real database how the Postgres function producer embeds the windows of a write at the same time
+/// pins on a real database how the Postgres function producer embeds the windows of a write and the phrasings of a search at the same time
 /// </summary>
 [TestFixture, Parallelizable, Category("PostgresParallelWindows")]
 public class ParallelWindowsPostgresTests {
@@ -83,6 +84,33 @@ public class ParallelWindowsPostgresTests {
 
     static string[] Windows(int count) => Enumerable.Range(0, count).Select(i => $"window {i}").ToArray();
 
+    static string[] Phrasings(int count) => Enumerable.Range(0, count).Select(i => $"phrasing {i}").ToArray();
+
+    static async Task<string> Search(NodeService service, string[] phrasings, string? path = null) {
+        NodePathFilter filter = new() { Path = path, Queries = phrasings, Fields = ["id", "similarity"] };
+        AsyncPageResponseWriter<NodeDetails> page = path == null
+            ? await service.ListPaged(filter, callerId: 0, isAdmin: true)
+            : await service.ListPagedByPath(filter, callerId: 0, isAdmin: true, CancellationToken.None);
+        using MemoryStream stream = new();
+        await page.Write(stream);
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    static async Task CreateRankedNodes(NodeService service) {
+        for (int i = 0; i < 12; i++)
+            await service.CreateNode(new NodeDetails { Type = "documentation", Name = $"ranked {i}" }, callerId: 0);
+    }
+
+    static bool ComputedByStatement(ISqlToken[] expressions) =>
+        expressions.All(expression => ExpressionPreparer.Prepare(expression).CommandText.Contains("embedding ( @"));
+
+    static async Task UntilClosed(EmbeddingPostgresDatabase database, string application) {
+        string open = $"SELECT count(*) FROM pg_stat_activity WHERE application_name = '{application}'";
+        for (int i = 0; i < 100 && database.Scalar<long>(open) > 0; i++)
+            await Task.Delay(50);
+        Assert.That(database.Scalar<long>(open), Is.Zero);
+    }
+
     static async Task<long> CreateNode(NodeService service) =>
         (await service.CreateNode(new NodeDetails { Type = "documentation", Name = "parallel" }, callerId: 0)).Id!.Value;
 
@@ -138,7 +166,7 @@ public class ParallelWindowsPostgresTests {
 
         Assert.Multiple(() => {
             Assert.That(database.Scalar<long>(Requests), Is.EqualTo(31));
-            Assert.That(database.Scalar<long>(HighestOverlap), Is.EqualTo(PostgresFunctionEmbeddingProducer.MaxCallsPerWrite));
+            Assert.That(database.Scalar<long>(HighestOverlap), Is.EqualTo(PostgresFunctionEmbeddingProducer.MaxCallsPerRequest));
         });
     }
 
@@ -172,14 +200,14 @@ public class ParallelWindowsPostgresTests {
         using CancellationTokenSource source = new();
         using NpgsqlConnection blocker = Block(database);
         Task upload = Upload(service, id, Text(112000), source.Token);
-        await UntilWaiting(database, PostgresFunctionEmbeddingProducer.MaxCallsPerWrite);
+        await UntilWaiting(database, PostgresFunctionEmbeddingProducer.MaxCallsPerRequest);
 
         source.Cancel();
         blocker.Close();
 
         Assert.CatchAsync<OperationCanceledException>(() => upload);
         Assert.Multiple(() => {
-            Assert.That(database.Scalar<long>(Requests), Is.EqualTo(PostgresFunctionEmbeddingProducer.MaxCallsPerWrite));
+            Assert.That(database.Scalar<long>(Requests), Is.EqualTo(PostgresFunctionEmbeddingProducer.MaxCallsPerRequest));
             Assert.That(Stored(database, id), Is.EqualTo(before));
         });
         await Upload(service, id, Text(112000));
@@ -233,10 +261,7 @@ public class ParallelWindowsPostgresTests {
 
         Assert.That(database.Scalar<long>(Requests), Is.GreaterThan(0), "the windows were computed ahead");
         Assert.That(failure != null, Is.EqualTo(window == "REFUSE"));
-        string open = $"SELECT count(*) FROM pg_stat_activity WHERE application_name = '{application}'";
-        for (int i = 0; i < 100 && database.Scalar<long>(open) > 0; i++)
-            await Task.Delay(50);
-        Assert.That(database.Scalar<long>(open), Is.Zero);
+        await UntilClosed(database, application);
     }
 
     [Test, Parallelizable]
@@ -308,8 +333,108 @@ public class ParallelWindowsPostgresTests {
         Assert.That(database.Scalar<long>(HighestOverlap), Is.EqualTo(8));
     }
 
+    [TestCase(2, null), Parallelizable]
+    [TestCase(3, null)]
+    [TestCase(10, null)]
+    [TestCase(3, "[type:documentation]")]
+    [Description("A search whose phrasings are embedded at the same time returns the rows, order and similarity values of the single statement, in list and path mode.")]
+    public async Task EmbedManyAsync_Search_ReturnsSameResultAsSingleStatement(int count, string? path) {
+        using EmbeddingPostgresDatabase database = await CreateDatabase(counting: false);
+        PostgresFunctionEmbeddingProducer producer = Producer(database.ConnectionString);
+        NodeService parallel = Service(database, producer);
+        NodeService inStatement = Service(database, new StubFunctionEmbeddingProducer());
+        await CreateRankedNodes(inStatement);
+        Assert.That(ComputedByStatement(await producer.EmbedManyAsync(Phrasings(count), EmbeddingPurpose.Query, CancellationToken.None)), Is.False);
+
+        string expected = await Search(inStatement, Phrasings(count), path);
+
+        Assert.That(expected, Does.Contain("similarity"));
+        Assert.That(await Search(parallel, Phrasings(count), path), Is.EqualTo(expected));
+    }
+
+    [TestCase(3, 3), Parallelizable]
+    [TestCase(10, 8)]
+    [Description("A search asks for its phrasings at the same time, up to the bound, and for every phrasing once.")]
+    public async Task EmbedManyAsync_Search_RunsBoundedCallsAtTheSameTime(int count, int overlap) {
+        using EmbeddingPostgresDatabase database = await CreateDatabase(counting: true);
+        NodeService service = Service(database, Producer(database.ConnectionString));
+        await CreateRankedNodes(Service(database, new StubFunctionEmbeddingProducer()));
+        database.Scalar<object>("TRUNCATE embedding_call; ALTER SEQUENCE embedding_requests RESTART; SELECT 1");
+
+        await Search(service, Phrasings(count));
+
+        Assert.Multiple(() => {
+            Assert.That(database.Scalar<long>(Requests), Is.EqualTo(count));
+            Assert.That(database.Scalar<long>(HighestOverlap), Is.EqualTo(overlap));
+        });
+    }
+
     [Test, Parallelizable]
-    [Description("Text the database cannot store is still answered as a bad request when it is found while the windows are embedded.")]
+    [Description("Searches and writes share the bound: while a search holds all connections a write and a further search embed in their statements.")]
+    public async Task EmbedManyAsync_ConnectionsHeldBySearch_LeavesOthersToTheirStatements() {
+        using EmbeddingPostgresDatabase database = await CreateDatabase(counting: true);
+        PostgresFunctionEmbeddingProducer producer = Producer(database.ConnectionString);
+        using NpgsqlConnection blocker = Block(database);
+        Task<ISqlToken[]> running = producer.EmbedManyAsync(Phrasings(10), EmbeddingPurpose.Query, CancellationToken.None);
+        await UntilWaiting(database, PostgresFunctionEmbeddingProducer.MaxParallelConnections);
+
+        ISqlToken[] write = await producer.EmbedWindowsAheadAsync(Windows(8), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        ISqlToken[] search = await producer.EmbedManyAsync(Phrasings(3), EmbeddingPurpose.Query, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Multiple(() => {
+            Assert.That(write, Is.Empty);
+            Assert.That(ComputedByStatement(search), Is.True);
+            Assert.That(database.Scalar<long>(Requests), Is.EqualTo(8));
+        });
+        blocker.Close();
+        await running;
+    }
+
+    [TestCase(1), Parallelizable]
+    [TestCase(4)]
+    [Description("A server which refuses further connections does not fail a search: it returns the result of the single statement.")]
+    public async Task EmbedManyAsync_ServerRefusesConnections_SearchStillAnswers(int limit) {
+        using EmbeddingPostgresDatabase database = await CreateDatabase(counting: false);
+        NodeService inStatement = Service(database, new StubFunctionEmbeddingProducer());
+        await CreateRankedNodes(inStatement);
+        string role = "search_" + Guid.NewGuid().ToString("N");
+        database.Scalar<object>($"CREATE ROLE {role} LOGIN PASSWORD 'limited' CONNECTION LIMIT {limit}; GRANT ALL ON ALL TABLES IN SCHEMA public TO {role}; SELECT 1");
+        string connection = new NpgsqlConnectionStringBuilder(database.ConnectionString) { Username = role, Password = "limited" }.ConnectionString;
+        try {
+            NodeService limited = Service(Entities(connection), Producer(connection));
+
+            string result = await Search(limited, Phrasings(6));
+
+            Assert.That(result, Is.EqualTo(await Search(inStatement, Phrasings(6))));
+        }
+        finally {
+            NpgsqlConnection.ClearAllPools();
+            database.Scalar<object>($"DROP OWNED BY {role}; DROP ROLE {role}; SELECT 1");
+        }
+    }
+
+    [Test, Parallelizable]
+    [Description("A search cancelled while phrasings are embedded asks for no further phrasing, closes the extra connections and frees them for the next search.")]
+    public async Task EmbedManyAsync_CancelledWhileEmbedding_ClosesExtraConnections() {
+        using EmbeddingPostgresDatabase database = await CreateDatabase(counting: true);
+        string application = "search-" + Guid.NewGuid().ToString("N");
+        PostgresFunctionEmbeddingProducer producer = Producer(new NpgsqlConnectionStringBuilder(database.ConnectionString) { ApplicationName = application }.ConnectionString);
+        using CancellationTokenSource source = new();
+        using NpgsqlConnection blocker = Block(database);
+        Task<ISqlToken[]> search = producer.EmbedManyAsync(Phrasings(10), EmbeddingPurpose.Query, source.Token);
+        await UntilWaiting(database, PostgresFunctionEmbeddingProducer.MaxCallsPerRequest);
+
+        source.Cancel();
+        blocker.Close();
+
+        Assert.CatchAsync<OperationCanceledException>(() => search);
+        Assert.That(database.Scalar<long>(Requests), Is.EqualTo(PostgresFunctionEmbeddingProducer.MaxCallsPerRequest));
+        await UntilClosed(database, application);
+        Assert.That(ComputedByStatement(await producer.EmbedManyAsync(Phrasings(8), EmbeddingPurpose.Query, CancellationToken.None)), Is.False);
+    }
+
+    [Test, Parallelizable]
+    [Description("Text the database cannot store is still answered as a bad request when it is found while windows or phrasings are embedded.")]
     public async Task EmbedWindowsAheadAsync_NulInLongContent_AnswersBadRequest() {
         using EmbeddingPostgresDatabase database = await CreateDatabase(counting: false);
         NpgsqlConnectionStringBuilder connection = new(database.ConnectionString);
@@ -334,5 +459,9 @@ public class ParallelWindowsPostgresTests {
         string body = await response.Content.ReadAsStringAsync();
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), body);
         Assert.That(Json.Read<ErrorResponse>(body).Text, Is.EqualTo("Text contains a NUL character (U+0000), which cannot be stored."));
+
+        using HttpResponseMessage search = await http.Get<HttpResponseMessage>(Rest.PathQuery(new QueryParameters(new QueryParameter("queries", "a\0b"), new QueryParameter("queries", "other")), TestSetup.BaseUrl, "api", "nodes"));
+
+        Assert.That(search.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), await search.Content.ReadAsStringAsync());
     }
 }
