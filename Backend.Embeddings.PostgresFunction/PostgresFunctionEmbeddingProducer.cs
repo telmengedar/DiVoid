@@ -123,7 +123,7 @@ public class PostgresFunctionEmbeddingProducer(string connectionString, ILogger<
         ISqlToken vector = Embed(text, purpose);
         PreparedLoadOperation query = new EntityManager(client).Load(DB.As(DB.Value<object>(v => DB.Cast(vector, CastType.Text)), "vector"))
                                                                .Prepare();
-        return (string) await client.ScalarAsync(null, query.CommandText, query.ConstantParameters, cancellationToken);
+        return await client.ScalarAsync(null, query.CommandText, query.ConstantParameters, cancellationToken) as string;
     }
 
     static ISqlToken Constant(string vector) {

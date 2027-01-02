@@ -47,6 +47,9 @@ public class ParallelWindowsPostgresTests {
             PERFORM pg_advisory_xact_lock_shared(1);
             PERFORM pg_sleep(0.2);
             INSERT INTO embedding_call VALUES (began, clock_timestamp());
+            IF position('NOTHING' in content) > 0 THEN
+                RETURN NULL;
+            END IF;
             RETURN (SELECT array_agg(sin(i)::real) FROM generate_series(1, 3072) i);
         END $$
         """;
@@ -186,6 +189,29 @@ public class ParallelWindowsPostgresTests {
             Assert.That(failure.ToString(), Does.Contain(Refused));
             Assert.That(database.Scalar<long>(Requests), Is.InRange(1, 30));
             Assert.That(Stored(database, id), Is.EqualTo(before));
+        });
+    }
+
+    [Test, Parallelizable]
+    [Description("A write for one of whose windows the model answers NULL saves the content without a vector, as the single statement does.")]
+    public async Task EmbedWindowsAheadAsync_NullForOneWindow_StoresSameAsSingleStatement() {
+        using EmbeddingPostgresDatabase database = await CreateDatabase(counting: true);
+        NodeService parallel = Service(database, Producer(database.ConnectionString));
+        NodeService inTurn = Service(database, new StubFunctionEmbeddingProducer());
+        byte[] body = Text(20000, "NOTHING ");
+        Assert.That(EmbeddingInputComposer.ComposeWindows("parallel", body, "text/markdown").Count(window => window.Contains("NOTHING")), Is.EqualTo(1));
+        long first = await CreateNode(parallel);
+        long second = await CreateNode(inTurn);
+        await Upload(inTurn, second, body);
+        database.Scalar<object>("TRUNCATE embedding_call; SELECT 1");
+
+        await Upload(parallel, first, body);
+
+        Assert.Multiple(() => {
+            Assert.That(database.Scalar<long>(HighestOverlap), Is.GreaterThan(1), "the windows were computed ahead");
+            Assert.That(database.Scalar<bool>("SELECT embedding IS NULL FROM node WHERE id = @id", ("id", first)), Is.True);
+            Assert.That(database.Scalar<bool>("SELECT embedding IS NULL FROM node WHERE id = @id", ("id", second)), Is.True);
+            Assert.That(database.Scalar<byte[]>("SELECT content FROM node WHERE id = @id", ("id", first)), Is.EqualTo(body));
         });
     }
 
@@ -350,6 +376,24 @@ public class ParallelWindowsPostgresTests {
 
         Assert.That(expected, Does.Contain("similarity"));
         Assert.That(await Search(parallel, Phrasings(count), path), Is.EqualTo(expected));
+    }
+
+    [TestCase(3, 1), Parallelizable]
+    [TestCase(2, 2)]
+    [Description("A search whose phrasings the model answers partly or only with NULL returns the result of the single statement.")]
+    public async Task EmbedManyAsync_NullFromModel_ReturnsSameResultAsSingleStatement(int count, int unanswered) {
+        using EmbeddingPostgresDatabase database = await CreateDatabase(counting: true);
+        PostgresFunctionEmbeddingProducer producer = Producer(database.ConnectionString);
+        NodeService parallel = Service(database, producer);
+        NodeService inStatement = Service(database, new StubFunctionEmbeddingProducer());
+        await CreateRankedNodes(inStatement);
+        string[] phrasings = [.. Phrasings(count - unanswered), .. Enumerable.Repeat("NOTHING", unanswered)];
+        Assert.That(ComputedByStatement(await producer.EmbedManyAsync(phrasings, EmbeddingPurpose.Query, CancellationToken.None)), Is.False);
+
+        string expected = await Search(inStatement, phrasings);
+
+        Assert.That(expected, Does.Contain("similarity"));
+        Assert.That(await Search(parallel, phrasings), Is.EqualTo(expected));
     }
 
     [TestCase(3, 3), Parallelizable]
