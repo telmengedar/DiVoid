@@ -36,6 +36,35 @@ If it fails, run the same command again with the same address: a saved key that 
 
 An existing key is exchanged with `divoid-mcp exchange <release>`, where the release comes from `divoid-mcp release <key id>`, run by somebody of another user with the `enroll` or `admin` permission (0.39.0, see [docs/install.md](docs/install.md)).
 
+## Export (0.41.0)
+
+```sh
+divoid-mcp export --root 1000 --exclude-status obsolete --target ./package
+divoid-mcp export --path '[id:1000]/[type:task,status:open]' --id 1001 --count-only
+```
+
+Writes a part of a DiVoid into a folder, with the rights of the configured key. It sends only `GET` requests.
+
+- **Selection:** the union of `--root` (the node and all nodes which have it as root), `--path` (a path query, its last step counts) and `--id`. At least one is required; each may be repeated. A `--root` or `--id` which does not exist or cannot be read ends the run; a path without a match is a warning.
+- **Leaving out**, applied to that union: `--exclude-status` and `--exclude-name` (`%` and `_` are wildcards, as in the node list), `--exclude-type`, `--exclude-id`. Nodes without a status are not left out by status. A value which matches no selected node is a warning. An empty or blank value of any option is a wrong call.
+- **`--changed-since <time>`:** only nodes changed at or after this ISO 8601 time (UTC unless it says otherwise).
+- **`--target <folder>`** must be new or empty and must not go through a link; **`--count-only`** prints numbers and writes nothing.
+- **Exit code:** 0 complete, 2 wrong call, 1 everything else.
+
+**Not in the package:** nodes the key cannot read, and links to them; their number is unknown. `--changed-since` does not find a change which only adds, removes or relabels a link, so run a full export where links matter.
+
+**Package, format version 1** (folder and files readable by the user only):
+
+| File | Content |
+|---|---|
+| `nodes.jsonl` | one node per line, sorted by id, with `contentLength`, `contentSha256` and `contentFile` (all `null` for a node without content) |
+| `content/<id>` | the content bytes as the service delivers them |
+| `links.jsonl` | `sourceId`, `targetId`, `linkType`, `context` of the links with both ends in the package |
+| `border.jsonl` | the links with one end outside, plus `inside`, the id of the end in the package |
+| `manifest.json` | written last: selection, times, user id, counts, roots outside the package, SHA-256 of the three lists |
+
+A folder without `manifest.json` is an aborted run and invalid. Lines end with `\n` only; split on that, because a text may hold other Unicode line separators. The nodes are read again after the contents, and what changed is fetched again; a run which has not settled after three further rounds fails and names the ids. Transport failures and 5xx answers are repeated three times.
+
 ## Tools (41)
 
 | Tool | What it does |

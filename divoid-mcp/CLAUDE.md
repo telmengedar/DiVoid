@@ -16,11 +16,11 @@ New tools require human sign-off from the repo owner before implementation — t
 
 ## Key invariants
 
-1. **The API key never leaves the process boundary.** The raw key value is read once from its configured source and thereafter lives only in `config.py`'s frozen `DivoidConfig` container and the HTTP client's pre-built header — nowhere else. Under the environment credential source, the source itself is the process environment for the lifetime of the process (see DiVoid **#13108** §9). Do not add it to log lines, error messages, tool return values, or any output. `onboard.py` and `exchange.py` are the other places that hold it: they make the key, write it to the credentials file and send it, and print neither a key nor a token. `release.py` sends the caller's key and prints a release, never a key.
+1. **The API key never leaves the process boundary.** The raw key value is read once from its configured source and thereafter lives only in `config.py`'s frozen `DivoidConfig` container and the HTTP client's pre-built header — nowhere else. Under the environment credential source, the source itself is the process environment for the lifetime of the process (see DiVoid **#13108** §9). Do not add it to log lines, error messages, tool return values, or any output. `onboard.py` and `exchange.py` are the other places that hold it: they make the key, write it to the credentials file and send it, and print neither a key nor a token. `release.py` sends the caller's key and prints a release, never a key. `export_source.py` sends the caller's key with `GET` requests only; `export` prints ids and numbers, never a key, an address, a node name or content.
 
 2. **All logs go to stderr.** stdout is reserved for the JSON-RPC stream. A `print()` to stdout corrupts the MCP session.
 
-3. **No retries.** The MCP layer is no-retries by design — see architecture §9.3. Adding retries for non-idempotent calls (POST node, POST link) without idempotency keys creates duplicates.
+3. **No retries.** The MCP layer is no-retries by design — see architecture §9.3. Adding retries for non-idempotent calls (POST node, POST link) without idempotency keys creates duplicates. The one exception is the `export` command, which only reads and repeats a failed `GET`.
 
 4. **Content is posted as `bytes`, not strings.** The UTF-8 mangling trap is in DiVoid node #187. `httpx` encodes the string to `bytes` before sending — this is done in `http_client.py`, not in tool dispatchers.
 
@@ -37,6 +37,11 @@ src/divoid_mcp/        # installable package
   onboard.py           # the `divoid-mcp onboard` command: one-time token to credentials file
   exchange.py          # the `divoid-mcp exchange` command: replace the key in that file
   release.py           # the `divoid-mcp release` command: release one exchange of another user's key
+  export.py            # the `divoid-mcp export` command: write a part of a DiVoid into a folder
+  export_source.py     # its GET-only connection
+  export_reading.py    # its selection of nodes
+  export_package.py    # its package format
+  export_error.py      # its failure type
   http_client.py       # shared async httpx client with auth header pre-set
   errors.py            # InvariantViolation + error_mapper
   drift.py             # startup canary against node #8 hash

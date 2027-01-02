@@ -1,4 +1,4 @@
-"""Select the default MCP server, the inbox event bridge, onboarding, release or key exchange."""
+"""Select the MCP server, the inbox event bridge, onboarding, release, key exchange or export."""
 
 from __future__ import annotations
 
@@ -19,10 +19,13 @@ def main() -> int | None:
     if arguments[:1] == ["release"]:
         from .release import main as release_main
         return release_main(arguments[1:])
+    if arguments[:1] == ["export"]:
+        from .export import main as export_main
+        return export_main(arguments[1:])
     if arguments in (["--help"], ["-h"]):
         print(
             "usage: divoid-mcp [--inbox-events | onboard <address> <token> [--replace] | "
-            "release <key id> | exchange [<release>]]"
+            "release <key id> | exchange [<release>] | export [--help]]"
         )
         return 0
     if arguments:
