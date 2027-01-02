@@ -1264,8 +1264,11 @@ public class NodeService(IEntityManager database, IEmbeddingCapability embedding
     {
         PredicateExpression<Node> gate = NodeAuthorization.BuildVisibilityPredicate(database, callerId, isAdmin, write: true);
         PredicateExpression<Node> predicate = new PredicateExpression<Node>(n => n.Id == nodeId);
-        if (gate != null)
+        if (gate != null) {
             predicate &= gate;
+            if (edits.Any(edit => edit?.Expected != null))
+                predicate &= NodeAuthorization.BuildVisibilityPredicate(database, callerId, isAdmin);
+        }
 
         return await units.RunAsync(async work => {
             await LockNodes(work.Transaction, nodeId);

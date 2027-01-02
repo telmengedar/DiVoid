@@ -12,7 +12,7 @@ The `divoid-mcp` server gives you the `divoid_*` tools. Their descriptions say h
 | create a task, a document, a session log | `divoid_create_task`, `divoid_create_documentation`, `divoid_create_session_log` |
 | create any other node | `divoid_create_node` |
 | change status or other properties | `divoid_set_status`, `divoid_patch_node` |
-| write or change text | `divoid_set_content`, `divoid_edit_content` |
+| write or change text | `divoid_set_content`, `divoid_edit_content` with `expected` |
 | connect or disconnect nodes | `divoid_link_nodes`, `divoid_patch_link`, `divoid_unlink_nodes` |
 | remove a node for good | `divoid_delete_node` |
 | work with messages | `divoid_send_message`, `divoid_list_messages`, `divoid_delete_message`, `divoid_resolve_user` |

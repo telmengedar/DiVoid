@@ -1448,3 +1448,80 @@ async def test_edit_content_404_missing_node_uses_default(server: FastMCP) -> No
         text = result["content"][0]["text"]
         assert "The node does not exist" in text
         assert "divoid_set_content" not in text
+
+
+_GUARDABLE_EDITS = [
+    {"op": "replace_lines", "start_line": 2, "end_line": 3, "value": "X"},
+    {"op": "replace_chars", "start": 2, "end": 3, "value": "X"},
+    {"op": "insert_before_line", "line": 2, "value": "X"},
+    {"op": "delete_lines", "start_line": 2, "end_line": 3},
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edit", _GUARDABLE_EDITS, ids=lambda edit: edit["op"])
+@pytest.mark.parametrize("expected", ["old\r\ntext", "old", ""])
+async def test_expected_is_forwarded_unchanged(
+    server: FastMCP, edit: dict[str, Any], expected: str
+) -> None:
+    edits = await _capture_backend_edits(server, [{**edit, "expected": expected}])
+    assert edits[0]["expected"] == expected
+
+
+@pytest.mark.asyncio
+async def test_expected_is_absent_from_edits_which_do_not_give_it(server: FastMCP) -> None:
+    edits = await _capture_backend_edits(
+        server,
+        [
+            *_GUARDABLE_EDITS,
+            {"op": "delete_lines", "start_line": 7, "end_line": 7, "expected": "seven"},
+        ],
+    )
+    assert [edit.get("expected") for edit in edits] == [None, None, None, None, "seven"]
+    assert all("expected" not in edit for edit in edits[:4])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edit", _GUARDABLE_EDITS, ids=lambda edit: edit["op"])
+@pytest.mark.parametrize("expected", [None, 7, ["old"]])
+async def test_non_string_expected_rejected_before_http(
+    server: FastMCP, edit: dict[str, Any], expected: Any
+) -> None:
+    with respx.mock(assert_all_called=False) as mock:
+        result = await _call(server, {"id": _NODE_ID, "edits": [{**edit, "expected": expected}]})
+        assert len(mock.calls) == 0
+
+    assert result.get("isError") is True
+    assert "invalid_field_type" in result["content"][0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_append_with_expected_rejected_before_http(server: FastMCP) -> None:
+    with respx.mock(assert_all_called=False) as mock:
+        result = await _call(
+            server,
+            {"id": _NODE_ID, "edits": [{"op": "append", "value": "x", "expected": "y"}]},
+        )
+        assert len(mock.calls) == 0
+
+    assert result.get("isError") is True
+    assert "unknown_field" in result["content"][0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_expected_mismatch_400_reaches_caller_with_its_text(server: FastMCP) -> None:
+    refusal = "edits[0]: the stored text at its range differs from 'expected'. Nothing was written."
+    with respx.mock(assert_all_called=True) as mock:
+        mock.patch(_CONTENT_URL_TEMPLATE.format(id=_NODE_ID)).mock(
+            return_value=httpx.Response(400, json={"code": "badparameter", "text": refusal})
+        )
+        result = await _call(
+            server,
+            {
+                "id": _NODE_ID,
+                "edits": [{"op": "delete_lines", "start_line": 1, "end_line": 1, "expected": "a"}],
+            },
+        )
+
+    assert result.get("isError") is True
+    assert refusal in result["content"][0]["text"]
