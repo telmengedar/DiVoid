@@ -137,6 +137,15 @@ export class DivoidApiError extends Error {
   }
 }
 
+/**
+ * Tells whether the service answered with an error; a timeout has status 0 and leaves the outcome open.
+ *
+ * @param error Failure of a request.
+ */
+export function isServiceAnswer(error: unknown): error is DivoidApiError {
+  return error instanceof DivoidApiError && error.status !== 0;
+}
+
 // ─── Node filter ──────────────────────────────────────────────────────────────
 
 /** Query parameters accepted by GET /api/nodes. */

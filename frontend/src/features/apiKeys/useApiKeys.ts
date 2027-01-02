@@ -4,6 +4,7 @@ import { useApiClient } from '@/lib/useApiClient';
 import { API } from '@/lib/constants';
 import {
   DivoidApiError,
+  isServiceAnswer,
   type ApiKeyDetails,
   type ApiKeyParameters,
   type CreatedApiKey,
@@ -85,7 +86,7 @@ export function useCreateApiKey(onCreated: (created: CreatedApiKey) => void) {
     },
     onError: (error) => {
       toast.error(
-        error instanceof DivoidApiError
+        isServiceAnswer(error)
           ? `${error.code}: ${error.text}`
           : 'No answer arrived. The key may have been created; check the list before trying again.',
       );

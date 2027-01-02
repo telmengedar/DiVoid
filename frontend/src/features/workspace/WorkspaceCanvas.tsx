@@ -77,6 +77,7 @@ import {
   DEFAULT_PAN,
 } from './constants';
 import type { LinkType, NodeLink, PositionedNodeDetails } from '@/types/divoid';
+import { DivoidApiError, isServiceAnswer } from '@/types/divoid';
 import { API } from '@/lib/constants';
 import { useApiClient } from '@/lib/useApiClient';
 import { useStatusVocabulary } from '@/features/vocabulary/useStatusVocabulary';
@@ -273,6 +274,15 @@ function inferNodeType(mimeType: string): string {
   if (mimeType.startsWith('text/markdown') || mimeType === 'text/plain') return 'documentation';
   if (mimeType === 'application/pdf') return 'documentation';
   return 'documentation';
+}
+
+/** Words a dropped file's failed upload; without an answer from the service the content may have arrived. */
+function uploadFailureMessage(fileName: string, error: unknown): string {
+  const reason = error instanceof DivoidApiError ? error.text : 'No answer arrived.';
+  const outcome = isServiceAnswer(error)
+    ? 'The node exists without content.'
+    : 'The node exists, but may be without content.';
+  return `Could not upload the content of "${fileName}". ${reason} ${outcome}`;
 }
 
 /** Load initial viewport from sessionStorage or return defaults. */
@@ -523,22 +533,24 @@ export function WorkspaceCanvas({ onPeek }: WorkspaceCanvasProps) {
       const worldX  = (screenX - vp.x) / vp.zoom;
       const worldY  = (screenY - vp.y) / vp.zoom;
 
-      // Create the node first, then upload content.
+      const nodeType = inferNodeType(file.type);
+      const nodeBody = { type: nodeType, name: file.name, x: worldX, y: worldY };
+      let created: Awaited<ReturnType<typeof createNode.mutateAsync>>;
       try {
-        const nodeType  = inferNodeType(file.type);
-        const nodeBody  = { type: nodeType, name: file.name, x: worldX, y: worldY };
-        const created   = await createNode.mutateAsync(nodeBody as Parameters<typeof createNode.mutateAsync>[0]);
+        created = await createNode.mutateAsync(nodeBody as Parameters<typeof createNode.mutateAsync>[0]);
+      } catch {
+        return;
+      }
 
-        // Upload file content.
+      try {
         await client.postRaw(
           API.NODES.CONTENT(created.id),
           file,
           file.type || 'application/octet-stream',
         );
-
         toast.success(`Created node "${file.name}"`);
-      } catch {
-        // Error toast already shown by mutation's onError.
+      } catch (error) {
+        toast.error(uploadFailureMessage(file.name, error));
       }
     },
     [createNode, client],

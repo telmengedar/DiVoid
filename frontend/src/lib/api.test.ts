@@ -18,6 +18,7 @@ import { describe, it, expect, vi, beforeAll, afterEach, afterAll } from 'vitest
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { createApiClient, buildQueryString } from './api';
+import { DivoidApiError, isServiceAnswer } from '@/types/divoid';
 
 const BASE_URL = 'http://localhost:5007/api';
 
@@ -494,5 +495,83 @@ describe('createApiClient.postRaw', () => {
     expect(signinRedirect).toHaveBeenCalledOnce();
     // Exactly 2 fetches: original + one retry. No third attempt.
     expect(callCount).toBe(2);
+  });
+});
+
+describe('createApiClient — a request that ends without an answer', () => {
+  function holdRequests() {
+    const seen = { count: 0 };
+    server.use(
+      http.get(`${BASE_URL}/slow`, async () => {
+        seen.count += 1;
+        await new Promise(() => {});
+      }),
+    );
+    return seen;
+  }
+
+  function outcomeOf(request: Promise<unknown>) {
+    return request.then(
+      () => { throw new Error('the request was answered'); },
+      (error: unknown) => error,
+    );
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['alone', false],
+    ['combined with a caller signal', true],
+  ])('reports the 30 s timeout as an API error, %s', async (_, withSignal) => {
+    const seen = holdRequests();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    const client = createApiClient(() => 'token', undefined, undefined, BASE_URL);
+    let settled = false;
+    const outcome = outcomeOf(
+      client.get('/slow', undefined, withSignal ? new AbortController().signal : undefined),
+    ).finally(() => { settled = true; });
+    await vi.waitFor(() => expect(seen.count).toBe(1));
+
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const error = await outcome;
+    expect(error).toBeInstanceOf(DivoidApiError);
+    expect(error).toMatchObject({ status: 0, code: 'timeout', text: 'The request timed out after 30 seconds.' });
+    expect(isServiceAnswer(error)).toBe(false);
+  });
+
+  it('leaves a cancellation by the caller as an AbortError', async () => {
+    const seen = holdRequests();
+    const client = createApiClient(() => 'token', undefined, undefined, BASE_URL);
+    const caller = new AbortController();
+    const outcome = outcomeOf(client.get('/slow', undefined, caller.signal));
+    await vi.waitFor(() => expect(seen.count).toBe(1));
+
+    caller.abort();
+
+    const error = await outcome;
+    expect(error).toMatchObject({ name: 'AbortError' });
+    expect(error).not.toBeInstanceOf(DivoidApiError);
+  });
+
+  it('leaves the end of the session as an AbortError', async () => {
+    const seen = holdRequests();
+    const session = new AbortController();
+    const client = createApiClient(() => 'token', undefined, undefined, BASE_URL, {
+      signal: session.signal,
+      onUnauthorized: () => {},
+    });
+    const outcome = outcomeOf(client.get('/slow'));
+    await vi.waitFor(() => expect(seen.count).toBe(1));
+
+    session.abort();
+
+    const error = await outcome;
+    expect(error).toMatchObject({ name: 'AbortError' });
+    expect(error).not.toBeInstanceOf(DivoidApiError);
   });
 });

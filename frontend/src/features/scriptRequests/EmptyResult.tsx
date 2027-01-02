@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { useAuth } from '@/features/auth/AppSession';
-import { DivoidApiError, type ScriptRequestDetails } from '@/types/divoid';
+import { isServiceAnswer, type ScriptRequestDetails } from '@/types/divoid';
 import { Failure } from './Notice';
 import { useEmptyScriptOutput } from './useScriptRequests';
 
 function failureOf(error: unknown): string {
-  if (!(error instanceof DivoidApiError)) {
+  if (!isServiceAnswer(error)) {
     return 'No answer arrived. The result may have been emptied; reload before trying again.';
   }
   if (error.status === 403) return `You are not allowed to empty this result. ${error.text}`;

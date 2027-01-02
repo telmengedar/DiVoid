@@ -38,11 +38,12 @@
  * Task: DiVoid node #230 / #318 / #1976
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApiClient } from '@/lib/useApiClient';
 import { API } from '@/lib/constants';
 import type { Page, PositionedNodeDetails } from '@/types/divoid';
 import { UNTYPED_VALUE, NO_STATUS_VALUE } from './useWorkspaceFilters';
+import { movesUnseenSince, withPositions } from './movedPositions';
 
 /** Maximum nodes rendered in one viewport to keep xyflow responsive. */
 export const MAX_VIEWPORT_NODES = 250;
@@ -94,6 +95,7 @@ export function useNodesInViewport(
   filters?: ViewportFilterParams,
 ) {
   const client = useApiClient();
+  const queryClient = useQueryClient();
   const params = filters ? deriveBackendParams(filters) : null;
 
   const typeParam     = params && params.types.length > 0 ? params.types : undefined;
@@ -103,8 +105,9 @@ export function useNodesInViewport(
 
   return useQuery<Page<PositionedNodeDetails>>({
     queryKey: nodesInViewportQueryKey(bounds, filters),
-    queryFn: ({ signal }) =>
-      client.get<Page<PositionedNodeDetails>>(
+    queryFn: async ({ signal }) => {
+      const requestedAt = Date.now();
+      const page = await client.get<Page<PositionedNodeDetails>>(
         API.NODES.LIST,
         {
           bounds: bounds ?? undefined,
@@ -116,7 +119,9 @@ export function useNodesInViewport(
           ...(notypeParam                 && { notype:   true }),
         },
         signal,
-      ),
+      );
+      return withPositions(page, movesUnseenSince(queryClient, requestedAt));
+    },
     enabled: bounds !== null,
     staleTime: 1_000,
   });

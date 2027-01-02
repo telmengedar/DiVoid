@@ -57,6 +57,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   server.resetHandlers();
 });
 
@@ -152,6 +153,22 @@ describe('API-key application session', () => {
     expect(screen.getByLabelText('Current location')).toHaveTextContent('/nodes/42?view=graph#details');
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it('says it could not reach the service when the key check times out', async () => {
+    server.use(http.get(`${base}/users/me`, async () => {
+      identityRequests.push('asked');
+      await new Promise(() => {});
+    }));
+    mount();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'slow-test-key' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Sign in to DiVoid' }));
+    await waitFor(() => expect(identityRequests).toEqual(['asked']));
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to reach');
   });
 
   it.each([401, 403, 'network'] as const)('rejects %s safely without admitting graph access or reflecting server text', async (failure) => {
