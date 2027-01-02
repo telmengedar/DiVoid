@@ -12,15 +12,15 @@ using Pooshit.Ocelot.Tokens;
 namespace Backend.tests.Tests;
 
 /// <summary>
-/// pins that the several-texts request of the Postgres function producer yields the expressions of single requests
+/// pins what the Postgres function producer does when it computes no vector ahead of the statement
 /// </summary>
 [TestFixture, Parallelizable, Category("Unit")]
 public class PostgresFunctionEmbeddingProducerTests {
     static PostgresFunctionEmbeddingProducer Producer(string connectionString = "Host=unused") => new(connectionString, NullLogger<PostgresFunctionEmbeddingProducer>.Instance);
 
     [Test, Parallelizable]
-    [Description("Each text gets the expression a single request yields for it, in the order of the texts.")]
-    public async Task EmbedManyAsync_SeveralTexts_ReturnsSingleRequestExpressionsInOrder() {
+    [Description("Without extra connections each text gets the expression a single request yields for it, in the order of the texts.")]
+    public async Task EmbedManyAsync_NoConnection_ReturnsSingleRequestExpressionsInOrder() {
         string[] texts = ["alpha", "beta", "gamma"];
 
         ISqlToken[] expressions = await Producer().EmbedManyAsync(texts, EmbeddingPurpose.Query, CancellationToken.None);
@@ -33,6 +33,38 @@ public class PostgresFunctionEmbeddingProducerTests {
                 Assert.That(actual.CommandText, Is.EqualTo(expected.CommandText), texts[i]);
                 Assert.That(actual.ConstantParameters, Is.EqualTo(expected.ConstantParameters), texts[i]);
             }
+        });
+    }
+
+    [Test, Parallelizable]
+    [Description("A database which does not answer new connections costs a search a short wait and leaves its phrasings to the search statement.")]
+    public async Task EmbedManyAsync_ConnectionsNotAnswered_ReturnsSingleRequestExpressionsAfterShortWait() {
+        using TcpListener silent = new(IPAddress.Loopback, 0);
+        silent.Start();
+        int port = ((IPEndPoint) silent.LocalEndpoint).Port;
+        Stopwatch watch = Stopwatch.StartNew();
+
+        ISqlToken[] expressions = await Producer($"Host=127.0.0.1;Port={port};Username=u;Password=p;Database=d").EmbedManyAsync(["a", "b"], EmbeddingPurpose.Query, CancellationToken.None);
+
+        Assert.Multiple(() => {
+            Assert.That(silent.Pending(), Is.True, "a connection was asked for");
+            Assert.That(expressions.Select(expression => ExpressionPreparer.Prepare(expression).CommandText), Has.Exactly(2).Contains("embedding ( @"));
+            Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(8)));
+        });
+    }
+
+    [Test, Parallelizable]
+    [Description("A single text stays part of the statement and no connection is asked for.")]
+    public async Task EmbedManyAsync_SingleText_AsksForNoConnection() {
+        using TcpListener silent = new(IPAddress.Loopback, 0);
+        silent.Start();
+        int port = ((IPEndPoint) silent.LocalEndpoint).Port;
+
+        ISqlToken[] expressions = await Producer($"Host=127.0.0.1;Port={port};Username=u;Password=p;Database=d").EmbedManyAsync(["a"], EmbeddingPurpose.Query, CancellationToken.None);
+
+        Assert.Multiple(() => {
+            Assert.That(ExpressionPreparer.Prepare(expressions.Single()).CommandText, Does.Contain("embedding ( @"));
+            Assert.That(silent.Pending(), Is.False);
         });
     }
 
