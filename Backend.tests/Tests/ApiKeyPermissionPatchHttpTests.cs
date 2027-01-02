@@ -41,6 +41,30 @@ public sealed class ApiKeyPermissionPatchHttpTests {
     }
 
     [Test, Parallelizable]
+    public async Task UpdateApiKey_RefusedPermissionsBeforeAnotherOperation_Returns400AndKeepsKey([Values] bool postgres) {
+        using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
+        ApiKeyDetails key = await fixture.Feed.AddKeyAsync(await fixture.Feed.AddUserAsync(), ["read"]);
+
+        (HttpStatusCode status, string body) = await Patch(fixture, key, Replace("/permissions", new[] { "raed" }), Replace("/enabled", false));
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.BadRequest), body);
+        ApiKey stored = await Stored(fixture, key);
+        Assert.That(stored.Permissions, Is.EqualTo("[\"read\"]"));
+        Assert.That(stored.Enabled, Is.True);
+    }
+
+    [Test, Parallelizable]
+    public async Task UpdateApiKey_StoredUnknownWordSentAgain_Returns400([Values] bool postgres) {
+        using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
+        ApiKeyDetails key = await fixture.Feed.AddKeyAsync(await fixture.Feed.AddUserAsync(), ["read"]);
+        await fixture.Database.Update<ApiKey>().Set(row => row.Permissions == "[\"raed\"]").Where(row => row.Id == key.Id).ExecuteAsync();
+
+        (HttpStatusCode status, string body) = await Patch(fixture, key, Replace("/permissions", new[] { "raed" }));
+
+        Assert.That(status, Is.EqualTo(HttpStatusCode.BadRequest), body);
+    }
+
+    [Test, Parallelizable]
     public async Task UpdateApiKey_PermissionsCleared_Returns400AndKeepsKey([Values] bool postgres, [Values("/permissions", "/PERMISSIONS")] string path) {
         using EnrollmentFixture fixture = await EnrollmentFixture.CreateAsync(postgres);
         ApiKeyDetails key = await fixture.Feed.AddKeyAsync(await fixture.Feed.AddUserAsync(), ["read"]);
