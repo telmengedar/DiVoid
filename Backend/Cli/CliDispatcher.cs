@@ -4,12 +4,14 @@ using System.Text;
 using System.Threading.Tasks;
 using Backend.Extensions.Startup;
 using Backend.Models.Auth;
+using Backend.Models.Imports;
 using Backend.Models.Users;
 using Backend.Modules;
 using Backend.Services.Auth;
 using Backend.Services.ChangeStreams;
 using Backend.Services.Embeddings;
 using Backend.Services.Guides;
+using Backend.Services.Imports;
 using Backend.Services.Layout;
 using Backend.Services.Nodes;
 using Backend.Services.Onboarding;
@@ -29,6 +31,8 @@ public static class CliDispatcher {
     const string MissingPepper = "missing_pepper: DIVOID_KEY_PEPPER is unset or shorter than 32 bytes";
     const string EnsureKeyUsage = "Usage: ensure-key --name <name> --permissions <p,p,...> --key-file <path> [--email <email>] [--generate-if-missing]";
     const string EnrollUsage = "Usage: enroll (--name <new name> | --user-id <id of existing user>) [--permissions <p,p,...>]";
+
+    const string PrepareImportUsage = "Usage: prepare-import --first-new-id <number> --default-owner <user id> [--owner <old id>:<new id>]...";
 
     /// <summary>
     /// runs the CLI verb indicated by <paramref name="args"/>
@@ -51,8 +55,10 @@ public static class CliDispatcher {
                 return EnrollAsync(args[1..]);
             case "import-guides":
                 return ImportGuidesAsync(args[1..], modules);
+            case "prepare-import":
+                return PrepareImportAsync(args[1..]);
             default:
-                Console.Error.WriteLine($"Unknown verb '{verb}'. Supported verbs: create-admin, ensure-key, enroll, backfill-embeddings, layout-nodes, import-guides");
+                Console.Error.WriteLine($"Unknown verb '{verb}'. Supported verbs: create-admin, ensure-key, enroll, backfill-embeddings, layout-nodes, import-guides, prepare-import");
                 return Task.FromResult(1);
         }
     }
@@ -116,6 +122,91 @@ public static class CliDispatcher {
                 services.AddTransient<GuideImportService>();
             },
             provider => provider.GetRequiredService<GuideImportService>().RunAsync(args[0]));
+    }
+
+    static Task<int> PrepareImportAsync(string[] args) {
+        long? firstNewId = null;
+        long? defaultOwner = null;
+        List<OwnerMapping> owners = [];
+
+        for (int i = 0; i < args.Length; i++) {
+            switch (args[i]) {
+                case "--first-new-id" when i + 1 < args.Length && long.TryParse(args[i + 1], out long first):
+                    firstNewId = first;
+                    i++;
+                    break;
+                case "--default-owner" when i + 1 < args.Length && long.TryParse(args[i + 1], out long owner):
+                    defaultOwner = owner;
+                    i++;
+                    break;
+                case "--owner" when i + 1 < args.Length && TryParseOwner(args[i + 1], out OwnerMapping mapping):
+                    owners.Add(mapping);
+                    i++;
+                    break;
+                default:
+                    Console.Error.WriteLine($"error: usage: unsupported or incomplete argument at position {i + 1}. {PrepareImportUsage}");
+                    return Task.FromResult(2);
+            }
+        }
+
+        if (firstNewId == null || defaultOwner == null) {
+            Console.Error.WriteLine($"error: usage: --first-new-id and --default-owner are required. {PrepareImportUsage}");
+            return Task.FromResult(2);
+        }
+
+        ImportTargetMark mark = new() { FirstNewId = firstNewId.Value, DefaultOwner = defaultOwner.Value, Owners = [.. owners] };
+        return RunImportVerbAsync("prepare-import",
+            (services, _) => services.AddTransient<ImportTargetService>(),
+            provider => provider.GetRequiredService<ImportTargetService>().RequireEmpty(),
+            async provider => {
+                await provider.GetRequiredService<ImportTargetService>().Prepare(mark);
+                return 0;
+            });
+    }
+
+    static bool TryParseOwner(string value, out OwnerMapping mapping) {
+        string[] parts = value.Split(':');
+        mapping = parts.Length == 2 && long.TryParse(parts[0], out long oldId) && long.TryParse(parts[1], out long newId)
+            ? new OwnerMapping { OldId = oldId, NewId = newId }
+            : null;
+        return mapping != null;
+    }
+
+    /// <summary>
+    /// runs an import verb, whose check sees the database before the schema step and whose output never holds database values
+    /// </summary>
+    /// <param name="verb">name of the verb for the log</param>
+    /// <param name="register">adds the verb-specific registrations</param>
+    /// <param name="check">refuses the database before anything is written to it</param>
+    /// <param name="job">the verb's work; its result is the exit code</param>
+    /// <returns>exit code of the verb, 2 if refused, 1 if it failed</returns>
+    static Task<int> RunImportVerbAsync(string verb, Action<IServiceCollection, IConfiguration> register, Func<IServiceProvider, Task> check, Func<IServiceProvider, Task<int>> job) {
+        async Task<int> Guarded(IServiceProvider provider, Func<Task<int>> work) {
+            ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("CliDispatcher");
+
+            try {
+                return await work();
+            } catch (ArgumentException ex) {
+                return Refuse(logger, verb, ex.Message);
+            } catch (Exception ex) {
+                string error = ImportError.Describe(ex);
+                Console.Error.WriteLine($"error: {error}");
+                logger.LogError("event=cli.{Verb} exitCode=1 error={Error}", verb, error);
+                return 1;
+            }
+        }
+
+        return RunWithContainerAsync(register,
+            provider => Guarded(provider, async () => {
+                int code = await job(provider);
+                provider.GetRequiredService<ILoggerFactory>().CreateLogger("CliDispatcher").LogInformation("event=cli.{Verb} exitCode={ExitCode}", verb, code);
+                return code;
+            }),
+            provider => Guarded(provider, async () => {
+                await check(provider);
+                return 0;
+            }),
+            ImportError.Describe);
     }
 
     static Task<int> LayoutNodesAsync() {
@@ -363,8 +454,10 @@ public static class CliDispatcher {
     /// </summary>
     /// <param name="register">adds the verb-specific registrations</param>
     /// <param name="job">the verb's work; its result is the exit code</param>
+    /// <param name="beforeSchema">runs before the schema step; any result but 0 ends the verb with that exit code</param>
+    /// <param name="describeSchemaError">text printed for a failed schema step instead of the message of the error</param>
     /// <returns>exit code of the verb, 1 if the schema could not be initialised</returns>
-    static async Task<int> RunWithContainerAsync(Action<IServiceCollection, IConfiguration> register, Func<IServiceProvider, Task<int>> job) {
+    static async Task<int> RunWithContainerAsync(Action<IServiceCollection, IConfiguration> register, Func<IServiceProvider, Task<int>> job, Func<IServiceProvider, Task<int>> beforeSchema = null, Func<Exception, string> describeSchemaError = null) {
         IServiceCollection services = new ServiceCollection();
         services.AddSingleton<ChangeHub>();
         services.AddTransient<INodeChangeObserver, NodeHookNotifier>();
@@ -383,11 +476,17 @@ public static class CliDispatcher {
 
         await using ServiceProvider provider = services.BuildServiceProvider();
 
+        if (beforeSchema != null) {
+            int refused = await beforeSchema(provider);
+            if (refused != 0)
+                return refused;
+        }
+
         Init.DatabaseModelService schemaSvc = new(provider.GetRequiredService<Pooshit.Ocelot.Entities.IEntityManager>(), provider.GetRequiredService<ILogger<Init.DatabaseModelService>>(), [], configuration);
         try {
             await schemaSvc.StartAsync(default);
         } catch (Exception ex) {
-            Console.Error.WriteLine($"error: failed to initialise database schema: {ex.Message}");
+            Console.Error.WriteLine($"error: failed to initialise database schema: {describeSchemaError?.Invoke(ex) ?? ex.Message}");
             return 1;
         }
 
