@@ -240,7 +240,7 @@ public sealed class ScriptRequestWithdrawalTests {
     public async Task CreateAsync_AfterAWithdrawal_TakesTheFreedPlace() {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync();
         long id = (await fixture.RequestAsync()).Id;
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 14; i++)
             await fixture.RequestAsync();
         (HttpStatusCode full, string refused) = await fixture.PromoteAsync();
         Assert.That(full, Is.EqualTo(HttpStatusCode.Conflict), refused);
