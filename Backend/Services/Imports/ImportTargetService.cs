@@ -31,6 +31,21 @@ public class ImportTargetService(IEntityManager database, UnitOfWorkRunner units
     }
 
     /// <summary>
+    /// mark of the prepared database; works before the schema exists and writes nothing
+    /// </summary>
+    /// <returns>the stored mark</returns>
+    /// <exception cref="ArgumentException">the database was never prepared</exception>
+    public async Task<ImportTargetMark> RequirePrepared() {
+        SchemaService schema = new(database.DBClient);
+        Metadata stored = await schema.ExistsSchema<Metadata>(null)
+            ? await database.Load<Metadata>().Where(m => m.Name == MetadataKeys.ImportTarget).ExecuteEntityAsync()
+            : null;
+        return stored == null
+            ? throw new ArgumentException("not_prepared: the database was not prepared for an import with prepare-import")
+            : Json.Read<ImportTargetMark>(stored.Value);
+    }
+
+    /// <summary>
     /// marks the empty database as an import target, replacing an earlier mark
     /// </summary>
     /// <param name="mark">first id of new nodes and owners of imported nodes</param>
