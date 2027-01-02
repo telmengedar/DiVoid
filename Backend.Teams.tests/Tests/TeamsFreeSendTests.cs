@@ -96,7 +96,7 @@ public class TeamsFreeSendTests {
     public async Task DispatchAsync_KeyLookupFails_ReturnsServiceUnavailable() {
         using TeamsRoutingDatabase database = await TeamsRoutingDatabase.CreateAsync(false);
         using TeamsRoutingFixture fixture = await Fixture(database);
-        ApiKeyDetails key = await fixture.Host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new() { UserId = database.RecipientId, Permissions = ["write"] });
+        ApiKeyDetails key = await fixture.Host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new() { UserId = database.RecipientId, Permissions = ["write"] }, null);
         database.Entities.DBClient.NonQuery("DROP TABLE apikey");
 
         await Error(await Post(fixture, Request(), token: key.PlaintextKey), HttpStatusCode.ServiceUnavailable, "authorization_unavailable");
@@ -421,7 +421,7 @@ public class TeamsFreeSendTests {
         await Seed(fixture);
         ApiKeyDetails key = await fixture.Host.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters {
             UserId = database.BridgeId, Permissions = ["read", "write"]
-        });
+        }, null);
         TeamsSendRequest request = Request();
         await Sent(await Post(fixture, request, token: key.PlaintextKey));
         await Sent(await Receipt(fixture, request.SendId, database.BridgeId));

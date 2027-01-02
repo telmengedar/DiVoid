@@ -58,10 +58,10 @@ public sealed class TeamsApprovalFixture : IDisposable {
                 IApiKeyService keys = bootstrap.Host.Services.GetRequiredService<IApiKeyService>();
                 long registrar = await result.Database.AddUserAsync(true, ["read", "write"]);
                 long verifier = await result.Database.AddUserAsync(true, ["read"]);
-                result.Registrar = await keys.CreateApiKey(new() { UserId = registrar, Permissions = ["write"] });
-                result.Verifier = await keys.CreateApiKey(new() { UserId = verifier, Permissions = ["read"] });
-                result.Handler = await keys.CreateApiKey(new() { UserId = result.Database.RecipientId, Permissions = ["read", "write"] });
-                result.WrongKey = await keys.CreateApiKey(new() { UserId = registrar, Permissions = ["read", "write"] });
+                result.Registrar = await keys.CreateApiKey(new() { UserId = registrar, Permissions = ["write"] }, null);
+                result.Verifier = await keys.CreateApiKey(new() { UserId = verifier, Permissions = ["read"] }, null);
+                result.Handler = await keys.CreateApiKey(new() { UserId = result.Database.RecipientId, Permissions = ["read", "write"] }, null);
+                result.WrongKey = await keys.CreateApiKey(new() { UserId = registrar, Permissions = ["read", "write"] }, null);
             }
             await result.Database.SetSendersAsync(result.Handler.UserId!.Value);
             result.Configuration = new() {
