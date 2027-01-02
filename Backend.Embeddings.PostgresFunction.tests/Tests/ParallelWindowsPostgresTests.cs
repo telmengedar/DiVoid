@@ -203,13 +203,13 @@ public class ParallelWindowsPostgresTests {
         await UntilWaiting(database, PostgresFunctionEmbeddingProducer.MaxCallsPerRequest);
 
         source.Cancel();
-        blocker.Close();
 
-        Assert.CatchAsync<OperationCanceledException>(() => upload);
+        Assert.CatchAsync<OperationCanceledException>(() => upload.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Multiple(() => {
             Assert.That(database.Scalar<long>(Requests), Is.EqualTo(PostgresFunctionEmbeddingProducer.MaxCallsPerRequest));
             Assert.That(Stored(database, id), Is.EqualTo(before));
         });
+        blocker.Close();
         await Upload(service, id, Text(112000));
         Assert.That(Stored(database, id), Is.Not.EqualTo(before));
     }
@@ -414,23 +414,41 @@ public class ParallelWindowsPostgresTests {
     }
 
     [Test, Parallelizable]
-    [Description("A search cancelled while phrasings are embedded asks for no further phrasing, closes the extra connections and frees them for the next search.")]
+    [Description("A cancelled search ends its running calls, closes their connections and frees them for the next search while the model still does not answer.")]
     public async Task EmbedManyAsync_CancelledWhileEmbedding_ClosesExtraConnections() {
         using EmbeddingPostgresDatabase database = await CreateDatabase(counting: true);
         string application = "search-" + Guid.NewGuid().ToString("N");
         PostgresFunctionEmbeddingProducer producer = Producer(new NpgsqlConnectionStringBuilder(database.ConnectionString) { ApplicationName = application }.ConnectionString);
         using CancellationTokenSource source = new();
         using NpgsqlConnection blocker = Block(database);
-        Task<ISqlToken[]> search = producer.EmbedManyAsync(Phrasings(10), EmbeddingPurpose.Query, source.Token);
+        Task search = Service(database, producer).ListPaged(new NodeFilter { Queries = Phrasings(10) }, callerId: 0, isAdmin: true, source.Token);
         await UntilWaiting(database, PostgresFunctionEmbeddingProducer.MaxCallsPerRequest);
 
         source.Cancel();
-        blocker.Close();
 
-        Assert.CatchAsync<OperationCanceledException>(() => search);
-        Assert.That(database.Scalar<long>(Requests), Is.EqualTo(PostgresFunctionEmbeddingProducer.MaxCallsPerRequest));
+        Assert.CatchAsync<OperationCanceledException>(() => search.WaitAsync(TimeSpan.FromSeconds(10)));
         await UntilClosed(database, application);
-        Assert.That(ComputedByStatement(await producer.EmbedManyAsync(Phrasings(8), EmbeddingPurpose.Query, CancellationToken.None)), Is.False);
+        Assert.That(database.Scalar<long>(Waiting), Is.Zero);
+        Assert.That(database.Scalar<long>(Requests), Is.EqualTo(PostgresFunctionEmbeddingProducer.MaxCallsPerRequest));
+        Task<ISqlToken[]> next = producer.EmbedManyAsync(Phrasings(8), EmbeddingPurpose.Query, CancellationToken.None);
+        await UntilWaiting(database, PostgresFunctionEmbeddingProducer.MaxCallsPerRequest);
+        blocker.Close();
+        Assert.That(ComputedByStatement(await next), Is.False);
+    }
+
+    [Test, Parallelizable]
+    [Description("A refused phrasing fails the search and ends the other running calls without waiting for the model.")]
+    public async Task EmbedManyAsync_RefusedWhileOthersRun_EndsRunningCalls() {
+        using EmbeddingPostgresDatabase database = await CreateDatabase(counting: true);
+        string application = "refused-" + Guid.NewGuid().ToString("N");
+        PostgresFunctionEmbeddingProducer producer = Producer(new NpgsqlConnectionStringBuilder(database.ConnectionString) { ApplicationName = application }.ConnectionString);
+        using NpgsqlConnection blocker = Block(database);
+
+        Exception failure = Assert.CatchAsync(() => producer.EmbedManyAsync([.. Phrasings(7), "REFUSE"], EmbeddingPurpose.Query, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10)))!;
+
+        Assert.That(failure.ToString(), Does.Contain(Refused));
+        await UntilClosed(database, application);
+        Assert.That(database.Scalar<long>(Waiting), Is.Zero);
     }
 
     [Test, Parallelizable]

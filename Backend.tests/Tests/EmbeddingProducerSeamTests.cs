@@ -233,6 +233,32 @@ public class EmbeddingProducerSeamTests
     }
 
     [Test, Parallelizable]
+    [Description("The several-texts request of a search is cancelled by the token of the caller.")]
+    public void ListPaged_MultiQuery_PassesCallerTokenToEmbedMany()
+    {
+        RecordingEmbeddingProducer producer = new();
+        NodeService service = ServiceThrowingOnRead(producer);
+        using CancellationTokenSource source = new();
+
+        Assert.ThrowsAsync<QueryExecuted>(() => service.ListPaged(new NodeFilter { Queries = ["alpha", "beta"] }, callerId: 0, isAdmin: true, source.Token));
+
+        Assert.That(producer.ManyToken, Is.EqualTo(source.Token));
+    }
+
+    [Test, Parallelizable]
+    [Description("The several-texts request of a path-mode search is cancelled by the token of the caller.")]
+    public void ListPagedByPath_MultiQuery_PassesCallerTokenToEmbedMany()
+    {
+        RecordingEmbeddingProducer producer = new();
+        NodeService service = ServiceThrowingOnRead(producer);
+        using CancellationTokenSource source = new();
+
+        Assert.ThrowsAsync<QueryExecuted>(() => service.ListPagedByPath(new NodePathFilter { Path = "[type:task]", Queries = ["alpha", "beta"] }, callerId: 0, isAdmin: true, source.Token));
+
+        Assert.That(producer.ManyToken, Is.EqualTo(source.Token));
+    }
+
+    [Test, Parallelizable]
     [Description("DiVoid #17524 unit 1: a single-query search embeds the query through the producer as a query vector")]
     public void ListPaged_SingleQuery_EmbedsQueryAsQuery()
     {

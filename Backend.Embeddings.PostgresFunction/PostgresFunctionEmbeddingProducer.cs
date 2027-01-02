@@ -4,6 +4,7 @@ using Npgsql;
 using Pooshit.Ocelot.Clients;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Entities.Operations;
+using Pooshit.Ocelot.Entities.Operations.Prepared;
 using Pooshit.Ocelot.Info;
 using Pooshit.Ocelot.Tokens;
 using Pooshit.Ocelot.Tokens.Values;
@@ -86,16 +87,16 @@ public class PostgresFunctionEmbeddingProducer(string connectionString, ILogger<
             if (opened.Length < 2)
                 return [];
 
-            ConcurrentQueue<IEntityManager> idle = new(opened.Select(connection => new EntityManager(ClientFactory.Create(connection, new PostgreInfo()))));
+            ConcurrentQueue<IDBClient> idle = new(opened.Select(connection => ClientFactory.Create(connection, new PostgreInfo())));
             string[] vectors = new string[texts.Count];
             ParallelOptions options = new() { MaxDegreeOfParallelism = opened.Length, CancellationToken = cancellationToken };
-            await Parallel.ForEachAsync(Enumerable.Range(0, texts.Count), options, async (index, _) => {
-                idle.TryDequeue(out IEntityManager database);
+            await Parallel.ForEachAsync(Enumerable.Range(0, texts.Count), options, async (index, token) => {
+                idle.TryDequeue(out IDBClient client);
                 try {
-                    vectors[index] = await ComputeVector(database, texts[index], purpose);
+                    vectors[index] = await ComputeVector(client, texts[index], purpose, token);
                 }
                 finally {
-                    idle.Enqueue(database);
+                    idle.Enqueue(client);
                 }
             });
             return vectors.Select(Constant).ToArray();
@@ -118,10 +119,11 @@ public class PostgresFunctionEmbeddingProducer(string connectionString, ILogger<
         }
     }
 
-    Task<string> ComputeVector(IEntityManager database, string text, EmbeddingPurpose purpose) {
+    async Task<string> ComputeVector(IDBClient client, string text, EmbeddingPurpose purpose, CancellationToken cancellationToken) {
         ISqlToken vector = Embed(text, purpose);
-        return database.Load(DB.As(DB.Value<object>(v => DB.Cast(vector, CastType.Text)), "vector"))
-                       .ExecuteScalarAsync<string>();
+        PreparedLoadOperation query = new EntityManager(client).Load(DB.As(DB.Value<object>(v => DB.Cast(vector, CastType.Text)), "vector"))
+                                                               .Prepare();
+        return (string) await client.ScalarAsync(null, query.CommandText, query.ConstantParameters, cancellationToken);
     }
 
     static ISqlToken Constant(string vector) {
