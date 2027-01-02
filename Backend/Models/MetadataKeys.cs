@@ -19,4 +19,9 @@ public static class MetadataKeys {
     /// owner: guide import. json array of <see cref="Guides.GuideRecord"/>, one per imported guide
     /// </summary>
     public const string ImportedGuides = "guides.imported";
+
+    /// <summary>
+    /// owner: import target. json of <see cref="Imports.ImportTargetMark"/>; present on a database which accepts imports
+    /// </summary>
+    public const string ImportTarget = "import.target";
 }
