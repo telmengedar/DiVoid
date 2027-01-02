@@ -128,11 +128,13 @@ public interface INodeService
     /// <param name="ct">cancellation token</param>
     /// <returns>the updated node</returns>
     /// <exception cref="Pooshit.AspNetCore.Services.Errors.Exceptions.NotFoundException{Node}">
-    /// thrown when the node does not exist, is not writable by the caller, or has no content (→ 404).
+    /// thrown when the node does not exist, is not writable by the caller, is not readable while an edit
+    /// states expected text, or has no content (→ 404).
     /// </exception>
     /// <exception cref="ArgumentException">
     /// thrown when the content is not text, is not valid UTF-8, its stored content type cannot be
-    /// served, or the edits are empty, out of bounds, or overlapping (→ 400).
+    /// served, the edits are empty, out of bounds, or overlapping, or stored text differs from
+    /// expected text (→ 400).
     /// </exception>
     Task<NodeDetails> PatchContent(long nodeId, ContentEdit[] edits, long callerId, bool isAdmin, CancellationToken ct);
 

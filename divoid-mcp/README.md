@@ -81,7 +81,7 @@ A folder without `manifest.json` is an aborted run and invalid. Lines end with `
 | `divoid_patch_link` | Edit an existing link's `link_type` and/or `context` in place; missing edge is a hard 404 |
 | `divoid_set_status` | Set a node's status to any string — no allow-list or lifecycle check |
 | `divoid_set_content` | Post content to a node's body — UTF-8 safe, no bash heredoc mangling; `path` must resolve inside the server's configured workspace root(s) |
-| `divoid_edit_content` | Apply one or more partial edits to a node's text content in a single atomic request, addressed by 1-based line/char ranges |
+| `divoid_edit_content` | Apply one or more partial edits to a node's text content in a single atomic request, addressed by 1-based line/char ranges; an optional `expected` per edit states the addressed text and refuses the batch when it differs (0.41.0). `expected` needs a backend that knows the field (DiVoid #13911): an older one refuses the edit, and one built before 2026-12-26 ignores the field and writes unguarded, so deploy the backend first |
 | `divoid_delete_node` | Permanently delete a node by id; destructive and irreversible |
 | `divoid_create_task` | Atomic create: makes the node, sets its content, links it to the project's Tasks group; accepts optional `access` param |
 | `divoid_create_documentation` | Atomic create: makes the node, sets its content, links it to the project's Docs group; accepts optional `access` param |

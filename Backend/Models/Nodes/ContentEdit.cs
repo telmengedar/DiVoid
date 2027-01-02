@@ -31,4 +31,9 @@ public class ContentEdit
     /// replacement text spliced in place of the addressed range. null or empty deletes the range.
     /// </summary>
     public string Value { get; set; }
+
+    /// <summary>
+    /// text the caller believes stands at the addressed range, or in the unit at <see cref="Start"/> for a pure insertion; null checks nothing.
+    /// </summary>
+    public string Expected { get; set; }
 }

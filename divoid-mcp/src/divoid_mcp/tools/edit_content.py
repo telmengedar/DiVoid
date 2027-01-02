@@ -7,7 +7,7 @@ against the content as it was read (original-frame addressing) and either commit
 full batch or rejects it entirely (all-or-nothing).
 
 Wire format: PATCH /api/nodes/{id}/content, body = JSON array of
-  {"unit": "line"|"char", "start": int, "length": int, "value": string}
+  {"unit": "line"|"char", "start": int, "length": int, "value": string, "expected": string?}
 The backend is 0-based and half-open [start, start+length). Each edit here translates
 from human-readable 1-based inclusive ranges to that wire shape internally.
 
@@ -77,16 +77,25 @@ the content as it was at call time and applied atomically — if any edit fails,
 are applied. Each edit dict accepts only the keys listed for its op below; unknown \
 keys raise an error.
 
+State the text you address. Every verb except append takes an optional "expected": the \
+text you believe stands at the addressed lines or characters. Give it whenever you replace or \
+delete existing text. If the stored text differs, nothing of the whole batch is written. Copy \
+it from divoid_get_content with with_line_numbers=True, without the line number and the tab; \
+for lines, line endings do not matter, for characters it must be exact. For \
+insert_before_line it is the line now at that number (empty at the end of the content). On a \
+refusal read the node again and decide anew; do not just repeat the call with other text.
+
 Supported verbs (each edit dict must have an "op" key):
 
   replace_lines     Replace lines start_line through end_line (1-based inclusive) with \
 value, treated as whole lines: a non-empty value is terminated with \\n if it lacks one, \
 or \\r\\n if value's own line breaks are all \\r\\n (supply \\r\\n inside value to keep a \
-CRLF document consistent). Example: {"op": "replace_lines", "start_line": 3, "end_line": 5, \
-"value": "new"}
+CRLF document consistent). Example: {"op": "replace_lines", "start_line": 3, "end_line": 4, \
+"value": "new", "expected": "old line 3\\nold line 4"}
 
   replace_chars     Replace Unicode code points start through end (1-based inclusive) \
-with value. Example: {"op": "replace_chars", "start": 10, "end": 20, "value": "new text"}
+with value. Example: {"op": "replace_chars", "start": 10, "end": 12, "value": "new", \
+"expected": "old"}
 
   insert_before_line  Insert value immediately before line N (1-based), treated as a \
 whole line: a non-empty value is terminated with \\n if it lacks one, or \\r\\n if value's \
@@ -94,23 +103,24 @@ own line breaks are all \\r\\n (supply \\r\\n inside value to keep a CRLF docume
 consistent). Example: {"op": "insert_before_line", "line": 3, "value": "inserted line"}
 
   delete_lines      Delete lines start_line through end_line (1-based inclusive). \
-Example: {"op": "delete_lines", "start_line": 3, "end_line": 5}
+Example: {"op": "delete_lines", "start_line": 3, "end_line": 3, "expected": "old line 3"}
 
   append            Append value after the last character of the content. Fetches the \
 node content once to determine current length; all appends in a batch share that one \
 pre-read. Example: {"op": "append", "value": "\\n## New Section\\n"}
 
 Returns the updated NodeDetails on success. 400 from the server means bad addressing \
-(overlap, out-of-bounds, non-text content, or empty batch); 404 means missing node, \
-no write access to it, or a node with no content to edit (use divoid_set_content to \
+(overlap, out-of-bounds, non-text content, empty batch, or stored text differing from \
+"expected"); 404 means missing node, \
+no write access to it (with "expected": no read or no write access), or a node with no content to edit (use divoid_set_content to \
 write the first body).\
 """
 
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
-    "replace_lines": frozenset(["op", "start_line", "end_line", "value"]),
-    "replace_chars": frozenset(["op", "start", "end", "value"]),
-    "insert_before_line": frozenset(["op", "line", "value"]),
-    "delete_lines": frozenset(["op", "start_line", "end_line"]),
+    "replace_lines": frozenset(["op", "start_line", "end_line", "value", "expected"]),
+    "replace_chars": frozenset(["op", "start", "end", "value", "expected"]),
+    "insert_before_line": frozenset(["op", "line", "value", "expected"]),
+    "delete_lines": frozenset(["op", "start_line", "end_line", "expected"]),
     "append": frozenset(["op", "value"]),
 }
 
@@ -126,7 +136,7 @@ def _check_invariants(edits: list[dict[str, Any]]) -> None:
 
     Raises InvariantViolation with a stable code on the first violation found.
     Only structural constraints are checked here (positivity, ordering, known op,
-    known keys, presence/type of the constructive "value" field). Content values
+    known keys, presence/type of "value", type of a given "expected"). Content values
     themselves are never inspected — the backend is the authority on those.
     """
     if not edits:
@@ -238,6 +248,13 @@ def _check_invariants(edits: list[dict[str, Any]]) -> None:
                     f"edits[{i}] ({op}): value must be a string, got {type(edit['value']).__name__}.",
                 )
 
+        if "expected" in edit and not isinstance(edit["expected"], str):
+            raise InvariantViolation(
+                "invalid_field_type",
+                f"edits[{i}] ({op}): expected must be a string, "
+                f"got {type(edit['expected']).__name__}.",
+            )
+
 
 def _terminate_line_value(value: str) -> str:
     """Line-oriented wire value: non-empty and not already newline-terminated gets one \\n,
@@ -340,6 +357,9 @@ async def _execute(
                 "value": edit["value"],
             })
 
+        if "expected" in edit:
+            backend_edits[-1]["expected"] = edit["expected"]
+
     logger.info("divoid_edit_content id=%d sending %d backend edit(s)", id, len(backend_edits))
 
     try:
@@ -386,6 +406,11 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                    selecting the verb, plus verb-specific fields. All line numbers
                    and character positions are 1-based and inclusive.
 
+                   Every verb except append accepts an optional expected (str): the
+                   text the caller believes stands at the addressed range (for
+                   insert_before_line, the line now at that number). It is sent
+                   unchanged; if the stored text differs, the backend writes nothing.
+
                    replace_lines: replace a line range with whole lines of new text.
                      Required fields: start_line (int >= 1), end_line (int >= start_line),
                                       value (str, the replacement text).
@@ -393,13 +418,13 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                      if value's own line breaks are all \\r\\n (supply \\r\\n inside value
                      to keep a CRLF document consistent); an empty value deletes the range
                      instead of blanking it.
-                     Example: {"op": "replace_lines", "start_line": 3, "end_line": 5,
-                               "value": "replacement"}
+                     Example: {"op": "replace_lines", "start_line": 3, "end_line": 3,
+                               "value": "replacement", "expected": "old line"}
 
                    replace_chars: replace a Unicode code-point range with new text.
                      Required fields: start (int >= 1), end (int >= start), value (str).
-                     Example: {"op": "replace_chars", "start": 10, "end": 20,
-                               "value": "new text"}
+                     Example: {"op": "replace_chars", "start": 10, "end": 12,
+                               "value": "new", "expected": "old"}
 
                    insert_before_line: insert a whole line before a given line (no deletion).
                      Required fields: line (int >= 1), value (str).
@@ -411,7 +436,8 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
 
                    delete_lines: delete a range of lines entirely.
                      Required fields: start_line (int >= 1), end_line (int >= start_line).
-                     Example: {"op": "delete_lines", "start_line": 3, "end_line": 5}
+                     Example: {"op": "delete_lines", "start_line": 3, "end_line": 3,
+                               "expected": "old line"}
 
                    append: append text after the very last character of the content.
                      Required fields: value (str).
@@ -427,6 +453,7 @@ def register(mcp_server: fastmcp.FastMCP) -> None:
                    - end must be >= start for range verbs
                    - value (str) is required for replace_lines, replace_chars,
                      insert_before_line, append (not delete_lines)
+                   - expected, when the key is present, must be a str
         """
         try:
             _check_invariants(edits)

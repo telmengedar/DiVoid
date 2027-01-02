@@ -15,8 +15,10 @@ using Backend.tests.Fixtures;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using NUnit.Framework;
+using Pooshit.AspNetCore.Services.Errors;
 using Pooshit.AspNetCore.Services.Patches;
 using Pooshit.Http;
+using Pooshit.Http.Paths;
 using Pooshit.Json;
 using Pooshit.Ocelot.Entities;
 
@@ -377,6 +379,101 @@ public class NodeAccessHttpTests
         HttpResponseMessage resp = await PatchNodeRawAsync(strangerClient, node.Id!.Value, ops);
         Assert.That((int)resp.StatusCode, Is.EqualTo(200),
             "stranger must be able to patch a node with Access=Write");
+    }
+
+    static Task<HttpResponseMessage> PatchContentRawAsync(HttpClient client, long id, params string?[] expected)
+    {
+        ContentEdit[] edits = expected.Select((text, i) => new ContentEdit {
+            Unit = ContentEditUnit.Char, Start = i * 2, Length = 1, Value = "J", Expected = text!
+        }).ToArray();
+        return PatchContentBodyAsync(client, id, Json.WriteString(edits, JsonOptions.RestApi));
+    }
+
+    static async Task<HttpResponseMessage> PatchContentBodyAsync(HttpClient client, long id, string json)
+    {
+        using StringContent body = new(json, Encoding.UTF8, "application/json");
+        return await client.PatchAsync(Rest.Path("api", "nodes", id.ToString(), "content"), body);
+    }
+
+    static async Task UploadContentAsync(HttpClient client, long id, string text)
+    {
+        using StringContent content = new(text, Encoding.UTF8, "text/plain");
+        HttpResponseMessage response = await client.PostAsync(Rest.Path("api", "nodes", id.ToString(), "content"), content);
+        response.EnsureSuccessStatusCode();
+    }
+
+    [Test]
+    [Description("A caller who may write but not read cannot test guesses about the content through expected text.")]
+    public async Task PatchContent_ExpectedOnWriteOnlyNode_Returns404()
+    {
+        long ownerId = await CreateUserAsync();
+        long strangerId = await CreateUserAsync();
+        HttpClient ownerClient = AuthClient(ownerId);
+        HttpClient strangerClient = AuthClient(strangerId);
+        NodeDetails writeOnly = await PostNodeAsync(ownerClient,
+            new NodeDetails { Type = "task", Name = "ExpectedWriteOnly", Access = NodeAccess.Write });
+        NodeDetails readWrite = await PostNodeAsync(ownerClient,
+            new NodeDetails { Type = "task", Name = "ExpectedReadWrite", Access = NodeAccess.Read | NodeAccess.Write });
+        await UploadContentAsync(ownerClient, writeOnly.Id!.Value, "hello");
+        await UploadContentAsync(ownerClient, readWrite.Id!.Value, "hello");
+
+        HttpResponseMessage right = await PatchContentRawAsync(strangerClient, writeOnly.Id!.Value, "h");
+        HttpResponseMessage wrong = await PatchContentRawAsync(strangerClient, writeOnly.Id!.Value, "q");
+        HttpResponseMessage blind = await PatchContentRawAsync(strangerClient, writeOnly.Id!.Value, (string?) null);
+        HttpResponseMessage readable = await PatchContentRawAsync(strangerClient, readWrite.Id!.Value, "h");
+
+        ErrorResponse rightError = Json.Read<ErrorResponse>(await right.Content.ReadAsStringAsync())!;
+        ErrorResponse wrongError = Json.Read<ErrorResponse>(await wrong.Content.ReadAsStringAsync())!;
+
+        Assert.Multiple(() => {
+            Assert.That(right.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(wrong.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(wrongError.Text, Is.EqualTo(rightError.Text));
+            Assert.That(blind.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(readable.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        });
+    }
+
+    [TestCase(null, "J")]
+    [TestCase("J", null)]
+    [TestCase("", null)]
+    [TestCase(null, "")]
+    [Description("One edit stating expected text, also an empty one, makes the whole batch require read access.")]
+    public async Task PatchContent_ExpectedInAnyEditOnWriteOnlyNode_Returns404(string? first, string? second)
+    {
+        long ownerId = await CreateUserAsync();
+        long strangerId = await CreateUserAsync();
+        HttpClient ownerClient = AuthClient(ownerId);
+        HttpClient strangerClient = AuthClient(strangerId);
+        NodeDetails writeOnly = await PostNodeAsync(ownerClient,
+            new NodeDetails { Type = "task", Name = "ExpectedBatch", Access = NodeAccess.Write });
+        await UploadContentAsync(ownerClient, writeOnly.Id!.Value, "hello");
+        HttpResponseMessage blind = await PatchContentRawAsync(strangerClient, writeOnly.Id!.Value, null, null);
+
+        HttpResponseMessage resp = await PatchContentRawAsync(strangerClient, writeOnly.Id!.Value, first, second);
+
+        string stored = await ownerClient.GetStringAsync(Rest.Path("api", "nodes", writeOnly.Id!.Value.ToString(), "content"));
+        Assert.Multiple(() => {
+            Assert.That(blind.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(resp.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(stored, Is.EqualTo("JeJlo"));
+        });
+    }
+
+    [Test]
+    public async Task PatchContent_NullEditByNonWriter_Returns404()
+    {
+        long ownerId = await CreateUserAsync();
+        long strangerId = await CreateUserAsync();
+        HttpClient ownerClient = AuthClient(ownerId);
+        HttpClient strangerClient = AuthClient(strangerId);
+        NodeDetails node = await PostNodeAsync(ownerClient,
+            new NodeDetails { Type = "task", Name = "NullEditStranger", Access = NodeAccess.None });
+        await UploadContentAsync(ownerClient, node.Id!.Value, "hello");
+
+        HttpResponseMessage resp = await PatchContentBodyAsync(strangerClient, node.Id!.Value, "[null]");
+
+        Assert.That(resp.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
 
     [Test]

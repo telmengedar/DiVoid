@@ -144,6 +144,31 @@ public class NodeMutationPostgresTests {
         Assert.That(await database.Entities.Load<Message>(DB.Count()).ExecuteScalarAsync<long>(), Is.EqualTo(3));
     }
 
+    /// <summary>Concurrent edits which expect the same line.</summary>
+    /// <returns>The asynchronous check.</returns>
+    [Test, Parallelizable]
+    [Description("Parallel edits expecting the same text write once; the others are refused.")]
+    public async Task PatchContent_ConcurrentSameExpected_OneWins() {
+        using EmbeddingPostgresDatabase database = await CreateDatabase();
+        using JwtAuthFixture host = new(database.Entities);
+        INodeService service = host.Services.GetRequiredService<INodeService>();
+        long userId = await database.Entities.Insert<User>().Columns(u => u.Name, u => u.Enabled, u => u.CreatedAt)
+            .Values("editor", true, DateTime.UtcNow).ReturnID().ExecuteAsync();
+        long nodeId = (await service.CreateNode(new NodeDetails { Name = "guarded body" }, userId)).Id!.Value;
+        using MemoryStream initial = new("seed\nrest"u8.ToArray());
+        await service.UploadContent(nodeId, "text/plain", initial, userId, false);
+
+        Task[] edits = new[] { "a\n", "b\n", "c\n" }.Select(value => Task.Run(() => service.PatchContent(nodeId,
+            [new ContentEdit { Unit = ContentEditUnit.Line, Start = 0, Length = 1, Value = value, Expected = "seed" }], userId, false, default))).ToArray<Task>();
+        await Task.WhenAll(edits).ContinueWith(_ => { });
+
+        Assert.That(edits.Count(edit => edit.IsCompletedSuccessfully), Is.EqualTo(1));
+        Assert.That(edits.Where(edit => edit.IsFaulted).Select(edit => edit.Exception!.InnerException),
+            Has.Exactly(2).InstanceOf<ArgumentException>());
+        string body = Encoding.UTF8.GetString(database.Scalar<byte[]>("SELECT content FROM node WHERE id = @id", ("id", nodeId)));
+        Assert.That(body, Is.AnyOf("a\nrest", "b\nrest", "c\nrest"));
+    }
+
     /// <summary>Notification rollback before transaction replay.</summary>
     /// <returns>The asynchronous check.</returns>
     [Test, Parallelizable]

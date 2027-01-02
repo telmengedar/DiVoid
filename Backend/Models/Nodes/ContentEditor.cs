@@ -29,7 +29,7 @@ internal static class ContentEditor
     /// <returns>the edited content re-encoded as UTF-8 (no BOM)</returns>
     /// <exception cref="ArgumentException">
     /// thrown for every caller-input fault — no edits, non-text content, invalid UTF-8, a range
-    /// outside the content, or overlapping ranges.  mapped to HTTP 400 by
+    /// outside the content, overlapping ranges, or stored text differing from an edit's expected text.  mapped to HTTP 400 by
     /// <see cref="Backend.Errors.ArgumentExceptionHandler"/>.  the operation is all-or-nothing:
     /// on any fault no partial result is produced.
     /// </exception>
@@ -48,7 +48,10 @@ internal static class ContentEditor
 
         (int Start, int End, string Value)[] resolved = new (int, int, string)[edits.Length];
         for (int i = 0; i < edits.Length; i++)
+        {
             resolved[i] = Resolve(edits[i], codePointOffsets, lineOffsets);
+            VerifyExpected(edits[i], i, text, edits[i].Unit == ContentEditUnit.Line ? lineOffsets : codePointOffsets);
+        }
 
         int[] order = Enumerable.Range(0, resolved.Length)
                                 .OrderBy(i => resolved[i].Start)
@@ -113,6 +116,35 @@ internal static class ContentEditor
 
         return (offsets[edit.Start], offsets[(int)end], edit.Value);
     }
+
+    /// <summary>
+    /// refuses an edit whose expected text differs from the stored text it addresses.
+    /// </summary>
+    static void VerifyExpected(ContentEdit edit, int index, string text, int[] offsets)
+    {
+        if (edit.Expected == null)
+            return;
+
+        int end = edit.Length > 0 ? edit.Start + edit.Length : Math.Min(edit.Start + 1, offsets.Length - 1);
+        string stored = text[offsets[edit.Start]..offsets[end]];
+        bool matches = edit.Unit == ContentEditUnit.Line ? LinesMatch(stored, edit.Expected) : stored == edit.Expected;
+        if (!matches)
+            throw new ArgumentException(
+                $"edits[{index}]: the stored text at its range differs from 'expected'. Nothing was written. Read the content again before addressing it anew.");
+    }
+
+    /// <summary>
+    /// compares whole lines, treating CRLF as LF and forgiving at most one final line terminator.
+    /// </summary>
+    static bool LinesMatch(string stored, string expected)
+    {
+        string actual = NormalizeLineEndings(stored);
+        return actual == NormalizeLineEndings(expected)
+               || actual == NormalizeLineEndings(expected + "\n")
+               || !stored.EndsWith('\n') && actual + "\n" == NormalizeLineEndings(expected);
+    }
+
+    static string NormalizeLineEndings(string text) => text.Replace("\r\n", "\n");
 
     /// <summary>
     /// maps code-point index to UTF-16 offset.  the array has one entry per code point plus a

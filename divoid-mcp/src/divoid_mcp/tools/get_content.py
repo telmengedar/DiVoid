@@ -32,7 +32,8 @@ content_type=null — that is itself a signal: per DiVoid structural conventions
 (#493 §4), content-required types should never be empty. Set with_line_numbers=True \
 to get a 1-based numbered rendering instead ("N\\tline text" per row) so \
 divoid_edit_content's line ops (replace_lines, delete_lines, insert_before_line) can \
-be addressed against ground truth instead of a hand-derived line count; the response \
+be addressed against ground truth instead of a hand-derived line count, and the text of \
+the rows can be given as their "expected"; the response \
 then also carries line_count. Each displayed row has its own trailing newline \
 stripped; divoid_edit_content terminates a non-empty replace_lines/insert_before_line \
 value automatically, so it need not carry its own trailing "\\n". No effect when the \
