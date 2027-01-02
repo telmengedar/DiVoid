@@ -36,6 +36,16 @@ public class ImportReport {
     public ImportSubjects DeletedHere { get; set; } = new();
 
     /// <summary>
+    /// links for which this package has another value than a newer release brought; the newer value stays
+    /// </summary>
+    public List<ImportPair> OlderLinks { get; set; } = [];
+
+    /// <summary>
+    /// links across the border whose outer end is not there
+    /// </summary>
+    public List<ImportPair> DroppedLinks { get; set; } = [];
+
+    /// <summary>
     /// roots which were left empty
     /// </summary>
     public List<EmptiedRoot> EmptiedRoots { get; set; } = [];
@@ -64,5 +74,6 @@ public class ImportReport {
     /// whether something was kept or is missing and has to be looked at
     /// </summary>
     /// <returns>true if the import is not simply complete</returns>
-    public bool NeedsAttention() => Conflicts.Nodes.Count > 0 || DeletedHere.Nodes.Count > 0;
+    public bool NeedsAttention() =>
+        Conflicts.Nodes.Count > 0 || Conflicts.Links.Count > 0 || DeletedHere.Nodes.Count > 0 || DeletedHere.Links.Count > 0;
 }

@@ -1,7 +1,7 @@
 namespace Backend.Models.Imports;
 
 /// <summary>
-/// nodes a finding of an import applies to
+/// nodes and links a finding of an import applies to
 /// </summary>
 public class ImportSubjects {
 
@@ -9,4 +9,9 @@ public class ImportSubjects {
     /// numbers of the nodes
     /// </summary>
     public List<long> Nodes { get; set; } = [];
+
+    /// <summary>
+    /// ends of the links
+    /// </summary>
+    public List<ImportPair> Links { get; set; } = [];
 }

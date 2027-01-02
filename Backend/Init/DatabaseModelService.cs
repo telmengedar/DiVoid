@@ -57,6 +57,7 @@ public class DatabaseModelService : IHostedService {
         await schemaService.CreateOrUpdateSchema<Message>(transaction);
         await schemaService.CreateOrUpdateSchema<Metadata>(transaction);
         await schemaService.CreateOrUpdateSchema<ImportedNode>(transaction);
+        await schemaService.CreateOrUpdateSchema<ImportedLink>(transaction);
         foreach (IServerModule module in modules)
             await module.CreateSchemaAsync(schemaService, transaction, configuration);
 

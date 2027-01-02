@@ -29,5 +29,8 @@ public enum ImportAction {
     ChangedHere,
 
     /// <summary>both changed</summary>
-    Conflict
+    Conflict,
+
+    /// <summary>kept because a newer release brought another value</summary>
+    Older
 }

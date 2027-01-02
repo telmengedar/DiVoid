@@ -22,7 +22,8 @@ public static class ImportRun {
     /// <returns>report of the import</returns>
     public static Task<ImportReport> Of(IEntityManager database, ReleasedPackage package, string release, params INodeChangeObserver[] observers) {
         UnitOfWorkRunner units = new(database, new ChangeHub(), observers);
-        ImportService service = new(database, new ImportTargetService(database, units), new PackageReader(), new ImportMemory(database, units), new NodeImporter(database, units));
+        NodeImporter nodes = new(database, units);
+        ImportService service = new(database, new ImportTargetService(database, units), new PackageReader(), new ImportMemory(database, units), nodes, new LinkImporter(database, units, nodes));
         return service.Run(package.Folder, release, false);
     }
 }

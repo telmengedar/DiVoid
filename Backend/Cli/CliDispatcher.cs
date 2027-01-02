@@ -202,6 +202,7 @@ public static class CliDispatcher {
                 services.AddTransient<PackageReader>();
                 services.AddTransient<ImportMemory>();
                 services.AddTransient<NodeImporter>();
+                services.AddTransient<LinkImporter>();
                 services.AddTransient<ImportService>();
             },
             provider => provider.GetRequiredService<ImportTargetService>().RequirePrepared(),

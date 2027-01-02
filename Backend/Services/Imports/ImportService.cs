@@ -1,19 +1,23 @@
 using Backend.Models.Imports;
 using Backend.Models.Nodes;
 using Pooshit.Ocelot.Entities;
+using Pooshit.Ocelot.Expressions;
+using Pooshit.Ocelot.Fields;
 using Pooshit.Ocelot.Info;
+using Pooshit.Ocelot.Tokens;
 
 namespace Backend.Services.Imports;
 
 /// <summary>
 /// brings a released package into this instance
 /// </summary>
-public class ImportService(IEntityManager database, ImportTargetService target, PackageReader reader, ImportMemory memory, NodeImporter nodeImporter) {
+public class ImportService(IEntityManager database, ImportTargetService target, PackageReader reader, ImportMemory memory, NodeImporter nodeImporter, LinkImporter linkImporter) {
     readonly IEntityManager database = database;
     readonly ImportTargetService target = target;
     readonly PackageReader reader = reader;
     readonly ImportMemory memory = memory;
     readonly NodeImporter nodeImporter = nodeImporter;
+    readonly LinkImporter linkImporter = linkImporter;
 
     /// <summary>
     /// checks a package completely and then writes it
@@ -44,7 +48,8 @@ public class ImportService(IEntityManager database, ImportTargetService target, 
         if (!check)
             await memory.NoteRelease(package);
 
-        await ImportNodes(package, mark, actions, check, report);
+        await ImportNodes(package, mark, known, actions, check, report);
+        await ImportLinks(package, known, actions, check, report);
         return report;
     }
 
@@ -54,7 +59,7 @@ public class ImportService(IEntityManager database, ImportTargetService target, 
         PackageProblems problems = new();
 
         foreach (PackageNode listed in package.Nodes) {
-            string fingerprint = NodeFingerprint.Of(Resolve(package, listed, mark, released), listed.Type);
+            string fingerprint = NodeFingerprint.Of(Resolve(package, listed, mark, released, known), listed.Type);
             (Node here, string type) = await nodeImporter.Load(listed.Id);
             ImportedNode record = known.GetValueOrDefault(listed.Id);
 
@@ -72,7 +77,7 @@ public class ImportService(IEntityManager database, ImportTargetService target, 
         return actions;
     }
 
-    async Task ImportNodes(ImportPackage package, ImportTargetMark mark, Dictionary<long, ImportAction> actions, bool check, ImportReport report) {
+    async Task ImportNodes(ImportPackage package, ImportTargetMark mark, Dictionary<long, ImportedNode> known, Dictionary<long, ImportAction> actions, bool check, ImportReport report) {
         HashSet<long> released = package.Nodes.Select(n => n.Id).ToHashSet();
         Dictionary<(long Old, long New, bool Defaulted), int> owners = [];
 
@@ -80,7 +85,7 @@ public class ImportService(IEntityManager database, ImportTargetService target, 
             Node node;
             ImportAction action = actions[listed.Id];
             try {
-                node = Resolve(package, listed, mark, released);
+                node = Resolve(package, listed, mark, released, known);
                 if (!check && action is ImportAction.Create or ImportAction.Update or ImportAction.Refresh)
                     action = await nodeImporter.Write(package.Part, node, listed.Type);
             } catch (Exception ex) {
@@ -106,6 +111,48 @@ public class ImportService(IEntityManager database, ImportTargetService target, 
                               .ToList();
     }
 
+    async Task ImportLinks(ImportPackage package, Dictionary<long, ImportedNode> known, Dictionary<long, ImportAction> actions, bool check, ImportReport report) {
+        HashSet<long> present = await Present(package.Links.Concat(package.BorderLinks).SelectMany(l => new[] { l.SourceId, l.TargetId }).Distinct().ToArray());
+        if (check)
+            present.UnionWith(actions.Where(a => a.Value == ImportAction.Create).Select(a => a.Key));
+
+        List<PackageLink> candidates = [.. package.Links];
+        foreach (PackageLink link in package.BorderLinks) {
+            long outer = actions.ContainsKey(link.SourceId) ? link.TargetId : link.SourceId;
+            if (known.ContainsKey(outer) && present.Contains(outer) && !package.LeftOut.Contains(outer))
+                candidates.Add(link);
+            else report.DroppedLinks.Add(Pair(link));
+        }
+
+        foreach (PackageLink link in candidates) {
+            ImportAction action = ImportAction.DeletedHere;
+            if (present.Contains(link.SourceId) && present.Contains(link.TargetId)) {
+                (action, bool due) = await linkImporter.Compare(link, package.ReleasedAt);
+                if (!check && due) {
+                    try {
+                        action = await linkImporter.Write(link, package.ReleasedAt);
+                    } catch (Exception ex) {
+                        ex.Data[ImportError.Subject] = $"link {link.SourceId}-{link.TargetId}";
+                        throw;
+                    }
+                }
+            }
+
+            if (action == ImportAction.Older)
+                report.OlderLinks.Add(Pair(link));
+            else Count(report.Links, action, Pair(link), report.ChangedHere.Links, report.Conflicts.Links, report.DeletedHere.Links);
+        }
+    }
+
+    async Task<HashSet<long>> Present(long[] ids) {
+        HashSet<long> present = [];
+        await foreach (Node node in database.Load<Node>(n => n.Id).Where(n => n.Id.In(ids)).ExecuteEntitiesAsync())
+            present.Add(node.Id);
+        return present;
+    }
+
+    static ImportPair Pair(PackageLink link) => new() { SourceId = link.SourceId, TargetId = link.TargetId };
+
     static void Count<T>(ImportCounts counts, ImportAction action, T subject, List<T> changedHere, List<T> conflicts, List<T> deletedHere) {
         switch (action) {
             case ImportAction.Create:
@@ -130,7 +177,7 @@ public class ImportService(IEntityManager database, ImportTargetService target, 
         }
     }
 
-    static Node Resolve(ImportPackage package, PackageNode listed, ImportTargetMark mark, HashSet<long> released) => new() {
+    static Node Resolve(ImportPackage package, PackageNode listed, ImportTargetMark mark, HashSet<long> released, Dictionary<long, ImportedNode> known) => new() {
         Id = listed.Id,
         Name = listed.Name,
         ContentType = listed.ContentType,
@@ -144,7 +191,7 @@ public class ImportService(IEntityManager database, ImportTargetService target, 
         Y = listed.Y,
         OwnerId = Array.Find(mark.Owners, o => o.OldId == listed.OwnerId)?.NewId ?? mark.DefaultOwner,
         Access = listed.Access,
-        RootNodeId = listed.RootNodeId is { } root && released.Contains(root) ? root : null,
+        RootNodeId = listed.RootNodeId is { } root && (released.Contains(root) || known.ContainsKey(root) && !package.LeftOut.Contains(root)) ? root : null,
         Created = listed.Created,
         LastUpdate = listed.LastUpdate
     };
