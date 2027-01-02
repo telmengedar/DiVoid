@@ -525,6 +525,8 @@ public class ApiKeyService : IApiKeyService {
             if (patches.Any(patch => string.Equals(patch.Path, "/userId", StringComparison.OrdinalIgnoreCase))
                 && await database.Load<User>(DB.Count()).Where(u => u.Id == after.UserId).ExecuteScalarAsync<long>(work.Transaction) == 0)
                 throw new NotFoundException<User>(after.UserId);
+            if (after.Permissions != "[]" && patches.Any(patch => string.Equals(patch.Path, "/permissions", StringComparison.OrdinalIgnoreCase)))
+                ValidatePermissions(BuildDetails(after).Permissions);
             if (before.UserId != after.UserId || before.Enabled != after.Enabled || before.Permissions != after.Permissions || before.ExpiresAt != after.ExpiresAt)
                 work.RecordAuthority(keyId: keyId);
         }, serializable: false);
