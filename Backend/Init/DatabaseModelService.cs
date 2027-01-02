@@ -2,6 +2,7 @@ using Backend.Models;
 using Backend.Modules;
 using Backend.Models.Organizations;
 using Backend.Models.Auth;
+using Backend.Models.Imports;
 using Backend.Models.Messages;
 using Backend.Models.Nodes;
 using Backend.Models.Users;
@@ -55,6 +56,7 @@ public class DatabaseModelService : IHostedService {
         await schemaService.CreateOrUpdateSchema<NodeType>(transaction);
         await schemaService.CreateOrUpdateSchema<Message>(transaction);
         await schemaService.CreateOrUpdateSchema<Metadata>(transaction);
+        await schemaService.CreateOrUpdateSchema<ImportedNode>(transaction);
         foreach (IServerModule module in modules)
             await module.CreateSchemaAsync(schemaService, transaction, configuration);
 

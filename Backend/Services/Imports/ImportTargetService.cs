@@ -71,6 +71,17 @@ public class ImportTargetService(IEntityManager database, UnitOfWorkRunner units
         }, serializable: true);
     }
 
+    /// <summary>
+    /// refuses a mark which no longer fits the database
+    /// </summary>
+    /// <param name="mark">mark of the database</param>
+    /// <exception cref="ArgumentException">a user is gone or the node counter fell below the first new id</exception>
+    public async Task RequireUsable(ImportTargetMark mark) {
+        await RequireUsers(mark, null);
+        if (await NodeCounter.Read(database) < mark.FirstNewId)
+            throw new ArgumentException("counter_below: the next new node would get a number below the first new id");
+    }
+
     async Task RequireUsers(ImportTargetMark mark, Transaction transaction) {
         List<long> missing = [];
         foreach (long userId in mark.Owners.Select(o => o.NewId).Append(mark.DefaultOwner).Distinct().Order()) {

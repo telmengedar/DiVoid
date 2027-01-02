@@ -83,6 +83,6 @@ public class DatabaseModelServiceTests
         using (SqliteDataReader reader = command.ExecuteReader())
             while (reader.Read())
                 tables.Add(reader.GetString(0));
-        Assert.That(tables, Is.EqualTo(new[] { "apikey", "divoid_user", "message", "metadata", "node", "nodehook", "nodelink", "nodetype", "organization" }));
+        Assert.That(tables, Is.EqualTo(new[] { "apikey", "divoid_user", "importednode", "message", "metadata", "node", "nodehook", "nodelink", "nodetype", "organization" }));
     }
 }
