@@ -85,10 +85,10 @@ describe('file drop on the canvas', () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it('says that the node exists without content when the upload is refused, and keeps the node', async () => {
+  it.each([400, 403, 413])('says that the node exists without content after a %i, and keeps the node', async (status) => {
     server.use(
       http.post(`${BASE_URL}/nodes/7/content`, () =>
-        HttpResponse.json({ code: 'badparameter', text: 'File too large.' }, { status: 413 }),
+        HttpResponse.json({ code: 'badparameter', text: 'File too large.' }, { status }),
       ),
     );
 
