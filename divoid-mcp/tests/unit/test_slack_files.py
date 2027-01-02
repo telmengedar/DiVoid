@@ -129,19 +129,21 @@ async def test_file_reply_stages_under_the_message_and_replies(server, source):
 
 
 @respx.mock
-async def test_file_reply_on_busy_database_leaves_the_outcome_unknown(server, source):
+async def test_file_reply_on_busy_database_reports_repeatable(server, source):
     staged = stage_route(f"messages/7/replies/{_ID}/file")
     replied = respx.post(f"{_API}/messages/7/replies").mock(
-        return_value=httpx.Response(503, json={"code": "database_busy"}))
+        return_value=httpx.Response(503, json={"code": "database_busy", "text": "backend text"}))
 
     result = await call(server, "divoid_reply_message",
                         {"message_id": 7, "reply_id": _ID, "format": "file", "file_path": source})
 
-    assert staged.called and replied.called
+    assert staged.called and replied.call_count == 1
+    assert result["http_status"] == 503
     text = result["content"][0]["text"]
-    assert text.startswith("divoid_outcome_unknown: ")
-    assert "Inspect reply status; do not resend automatically." in text
-    assert "can be repeated" not in text
+    assert text.startswith("divoid_database_busy: ")
+    assert "can be repeated unchanged" in text
+    assert "backend text" not in text
+    assert "unknown" not in text
 
 
 @respx.mock

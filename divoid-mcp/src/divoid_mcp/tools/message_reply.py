@@ -87,7 +87,7 @@ async def _execute(
         code, message = map_unreachable(exc, config.api_key, context, _IF_UNKNOWN)
         return {"isError": True, "content": make_error_content(code, message)}
     if not response.ok:
-        repeatable = format != "file" and database_busy(response.body)
+        repeatable = database_busy(response.body)
         shown = disclosable_error_body(response.status, response.body) \
             if formatted and not repeatable else response.body
         code, message = map_http_error(response.status, shown, config.api_key, context,
