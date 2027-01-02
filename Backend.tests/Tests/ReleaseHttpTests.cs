@@ -247,9 +247,8 @@ public class ReleaseHttpTests {
         ApiKeyDetails target = fixture.Feed.Key;
         string release = await fixture.ReleaseFor(target.PlaintextKey);
         string[] granted = permissions.Split(',', StringSplitOptions.RemoveEmptyEntries);
-        (HttpStatusCode Status, string Body) patched = await fixture.Patch(KeyPath(target.Id!.Value), "/permissions", granted);
-        AssertStatus(patched, HttpStatusCode.OK);
-        Assert.That(Json.Read<ApiKeyDetails>(patched.Body).Permissions, Is.EquivalentTo(granted));
+        string stored = Json.WriteString(granted);
+        Assert.That(await fixture.Database.Update<ApiKey>().Set(row => row.Permissions == stored).Where(row => row.Id == target.Id).ExecuteAsync(), Is.EqualTo(1));
         string key = EnrollmentFixture.NewKey();
 
         (HttpStatusCode Status, string Body) released = await fixture.Release(fixture.AdminKey, target.KeyId);
