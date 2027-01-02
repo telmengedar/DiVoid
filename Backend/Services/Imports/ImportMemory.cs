@@ -26,6 +26,17 @@ public class ImportMemory(IEntityManager database, UnitOfWorkRunner units) {
     }
 
     /// <summary>
+    /// every link an import wrote
+    /// </summary>
+    /// <returns>the records</returns>
+    public async Task<List<ImportedLink>> Links() {
+        List<ImportedLink> links = [];
+        await foreach (ImportedLink link in database.Load<ImportedLink>().ExecuteEntitiesAsync())
+            links.Add(link);
+        return links;
+    }
+
+    /// <summary>
     /// the last release of every part
     /// </summary>
     /// <param name="transaction">transaction to read in</param>

@@ -1,5 +1,6 @@
 using Backend.Models.Imports;
 using Backend.Models.Nodes;
+using Backend.Services.Embeddings;
 using Pooshit.Ocelot.Entities;
 using Pooshit.Ocelot.Expressions;
 using Pooshit.Ocelot.Fields;
@@ -36,12 +37,14 @@ public class ImportService(IEntityManager database, ImportTargetService target, 
         ImportedPart[] parts = await memory.Parts();
         ImportMemory.RequireNotOlder(parts, package);
 
-        Dictionary<long, ImportAction> actions = await CompareNodes(package, mark, known);
+        (Dictionary<long, ImportAction> actions, List<long> withoutVector) = await CompareNodes(package, mark, known);
 
         ImportReport report = new() {
             Part = package.Part,
             Nodes = new() { InPackage = package.Nodes.Length },
             Links = new() { InPackage = package.Links.Length },
+            MissingJudged = !package.Partial,
+            WithoutVector = withoutVector,
             NewPart = new() { First = parts.All(p => p.Part != package.Part), KnownParts = parts.Select(p => p.Part).Order().ToArray() }
         };
 
@@ -50,16 +53,20 @@ public class ImportService(IEntityManager database, ImportTargetService target, 
 
         await ImportNodes(package, mark, known, actions, check, report);
         await ImportLinks(package, known, actions, check, report);
+        await FindGone(package, known, report);
         return report;
     }
 
-    async Task<Dictionary<long, ImportAction>> CompareNodes(ImportPackage package, ImportTargetMark mark, Dictionary<long, ImportedNode> known) {
+    async Task<(Dictionary<long, ImportAction> Actions, List<long> WithoutVector)> CompareNodes(ImportPackage package, ImportTargetMark mark, Dictionary<long, ImportedNode> known) {
         HashSet<long> released = package.Nodes.Select(n => n.Id).ToHashSet();
         Dictionary<long, ImportAction> actions = [];
+        HashSet<long> unvectored = await Unvectored(released.ToArray());
+        List<long> withoutVector = [];
         PackageProblems problems = new();
 
         foreach (PackageNode listed in package.Nodes) {
-            string fingerprint = NodeFingerprint.Of(Resolve(package, listed, mark, released, known), listed.Type);
+            Node node = Resolve(package, listed, mark, released, known);
+            string fingerprint = NodeFingerprint.Of(node, listed.Type);
             (Node here, string type) = await nodeImporter.Load(listed.Id);
             ImportedNode record = known.GetValueOrDefault(listed.Id);
 
@@ -70,12 +77,58 @@ public class ImportService(IEntityManager database, ImportTargetService target, 
             else if (record != null && record.Part != package.Part && record.Fingerprint != fingerprint)
                 problems.Add("other_part", listed.Id);
 
-            actions[listed.Id] = ImportDecision.Of(record?.Fingerprint, here == null ? null : NodeFingerprint.Of(here, type), fingerprint);
+            ImportAction action = ImportDecision.Of(record?.Fingerprint, here == null ? null : NodeFingerprint.Of(here, type), fingerprint);
+            actions[listed.Id] = action;
+
+            bool needsVector = action switch {
+                ImportAction.Create => Embeddable(node),
+                ImportAction.Update => Embeddable(node) && (unvectored.Contains(listed.Id) || NodeImporter.StalesVector(here, node)),
+                ImportAction.DeletedHere => false,
+                _ => unvectored.Contains(listed.Id) && Embeddable(here)
+            };
+            if (needsVector)
+                withoutVector.Add(listed.Id);
         }
 
         problems.Refuse();
-        return actions;
+        return (actions, withoutVector);
     }
+
+    static bool Embeddable(Node node) =>
+        !node.SkipEmbedding && (!string.IsNullOrEmpty(node.Name) || node.Content != null && TextContentTypePredicate.IsText(node.ContentType));
+
+    async Task<HashSet<long>> Unvectored(long[] ids) {
+        HashSet<long> unvectored = [];
+        await foreach (Node node in database.Load<Node>(n => n.Id).Where(n => n.Id.In(ids) && n.Embedding == null).ExecuteEntitiesAsync())
+            unvectored.Add(node.Id);
+        return unvectored;
+    }
+
+    async Task FindGone(ImportPackage package, Dictionary<long, ImportedNode> known, ImportReport report) {
+        HashSet<long> released = package.Nodes.Select(n => n.Id).ToHashSet();
+        HashSet<long> present = await Present(known.Keys.ToArray());
+        report.Withdrawn = package.LeftOut.Where(present.Contains).Order().ToList();
+        if (package.Partial)
+            return;
+
+        report.MissingInSource.Nodes = known.Values.Where(n => n.Part == package.Part && !released.Contains(n.NodeId) && !package.LeftOut.Contains(n.NodeId))
+                                            .Select(n => n.NodeId)
+                                            .Order()
+                                            .ToList();
+
+        HashSet<(long, long)> listed = package.Links.Concat(package.BorderLinks).Select(l => Unordered(l.SourceId, l.TargetId)).ToHashSet();
+        bool There(long end) => released.Contains(end)
+                                || present.Contains(end) && known[end].Part != package.Part && !package.LeftOut.Contains(end);
+        report.MissingInSource.Links = (await memory.Links())
+                                       .Where(l => (released.Contains(l.SourceId) || released.Contains(l.TargetId)) && There(l.SourceId) && There(l.TargetId))
+                                       .Where(l => l.ReleasedAt < package.ReleasedAt.Ticks && !listed.Contains(Unordered(l.SourceId, l.TargetId)))
+                                       .Select(l => new ImportPair { SourceId = l.SourceId, TargetId = l.TargetId })
+                                       .OrderBy(l => l.SourceId)
+                                       .ThenBy(l => l.TargetId)
+                                       .ToList();
+    }
+
+    static (long, long) Unordered(long first, long second) => (Math.Min(first, second), Math.Max(first, second));
 
     async Task ImportNodes(ImportPackage package, ImportTargetMark mark, Dictionary<long, ImportedNode> known, Dictionary<long, ImportAction> actions, bool check, ImportReport report) {
         HashSet<long> released = package.Nodes.Select(n => n.Id).ToHashSet();

@@ -36,6 +36,26 @@ public class ImportReport {
     public ImportSubjects DeletedHere { get; set; } = new();
 
     /// <summary>
+    /// brought earlier and now neither released nor left out, or links gone although both ends are there
+    /// </summary>
+    public ImportSubjects MissingInSource { get; set; } = new();
+
+    /// <summary>
+    /// whether the package was a full export, so that <see cref="MissingInSource"/> could be judged
+    /// </summary>
+    public bool MissingJudged { get; set; }
+
+    /// <summary>
+    /// nodes in this instance which the release now leaves out
+    /// </summary>
+    public List<long> Withdrawn { get; set; } = [];
+
+    /// <summary>
+    /// nodes of the package which still need a search vector
+    /// </summary>
+    public List<long> WithoutVector { get; set; } = [];
+
+    /// <summary>
     /// links for which this package has another value than a newer release brought; the newer value stays
     /// </summary>
     public List<ImportPair> OlderLinks { get; set; } = [];
@@ -75,5 +95,6 @@ public class ImportReport {
     /// </summary>
     /// <returns>true if the import is not simply complete</returns>
     public bool NeedsAttention() =>
-        Conflicts.Nodes.Count > 0 || Conflicts.Links.Count > 0 || DeletedHere.Nodes.Count > 0 || DeletedHere.Links.Count > 0;
+        Conflicts.Nodes.Count > 0 || Conflicts.Links.Count > 0 || DeletedHere.Nodes.Count > 0 || DeletedHere.Links.Count > 0
+        || MissingInSource.Nodes.Count > 0 || MissingInSource.Links.Count > 0 || Withdrawn.Count > 0;
 }

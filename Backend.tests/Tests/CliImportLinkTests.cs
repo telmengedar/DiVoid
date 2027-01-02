@@ -184,8 +184,9 @@ public class CliImportLinkTests {
         using ReleasedPackage second = SecondPart();
         second.LeftOut.Add(11);
 
-        CliResult result = await Import(instance, second);
+        CliResult result = await Import(instance, second, 3);
 
+        Assert.That(PrintedReport.At(result, "withdrawn"), Is.EqualTo(new[] { 11L }));
         Assert.That(Pairs(result, "droppedLinks"), Is.EqualTo(new[] { (11L, 21L) }));
         Assert.That(await Links(instance), Is.Empty);
         Assert.That((await instance.Entities.Load<Node>(n => n.RootNodeId).Where(n => n.Id == 22).ExecuteEntityAsync()).RootNodeId, Is.Null);
