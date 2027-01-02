@@ -155,7 +155,7 @@ public class UserMeHttpTests
         ApiKeyDetails key = await svc.CreateApiKey(new ApiKeyParameters {
             UserId      = userId,
             Permissions = ["read"]
-        });
+        }, null);
 
         HttpResponseMessage response = await GetMeWithTokenAsync(key.PlaintextKey!);
 

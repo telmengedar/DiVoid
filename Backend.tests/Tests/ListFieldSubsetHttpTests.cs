@@ -50,7 +50,7 @@ public class ListFieldSubsetHttpTests {
     public async Task ListApiKeys_FieldSubset_ReturnsExactlyThoseFields(string[] fields, string[] keys) {
         using WebApplicationFactory<Program> factory = TestSetup.CreateTestFactory();
         long userId = (await factory.Services.GetRequiredService<IUserService>().CreateUser(new UserParameters { Name = "owner" })).Id!.Value;
-        await factory.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] });
+        await factory.Services.GetRequiredService<IApiKeyService>().CreateApiKey(new ApiKeyParameters { UserId = userId, Permissions = ["read"] }, null);
 
         await AssertSubset(factory, "apikeys", fields, keys);
     }

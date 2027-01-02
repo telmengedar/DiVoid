@@ -15,8 +15,9 @@ public interface IApiKeyService {
     /// creates a new <see cref="ApiKey"/>
     /// </summary>
     /// <param name="apiKey">data for api key to generate</param>
+    /// <param name="callerId">id of the user creating the key, null if there is none</param>
     /// <returns>created api key details, including the plaintext key (returned once only)</returns>
-    Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey);
+    Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey, long? callerId);
 
     /// <summary>
     /// generates a new full api key in the format &lt;keyId&gt;.&lt;secret&gt;
@@ -101,9 +102,10 @@ public interface IApiKeyService {
     /// updates properties of an existing <see cref="ApiKey"/>
     /// </summary>
     /// <param name="keyId">id of key to update</param>
+    /// <param name="callerId">id of the user updating the key, null if there is none</param>
     /// <param name="patches">patches to apply</param>
     /// <returns>updated api key details</returns>
-    Task<ApiKeyDetails> UpdateApiKey(long keyId, params PatchOperation[] patches);
+    Task<ApiKeyDetails> UpdateApiKey(long keyId, long? callerId, params PatchOperation[] patches);
 
     /// <summary>
     /// deletes an existing api key

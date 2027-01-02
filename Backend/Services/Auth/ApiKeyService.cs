@@ -100,7 +100,7 @@ public class ApiKeyService : IApiKeyService {
     public string GenerateFullKey() => $"{keyGenerator.GenerateKey(2)}.{keyGenerator.GenerateKey(4)}";
 
     /// <inheritdoc />
-    public async Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey) {
+    public async Task<ApiKeyDetails> CreateApiKey(ApiKeyParameters apiKey, long? callerId) {
         ValidatePermissions(apiKey.Permissions);
         DateTime? expiresAt = apiKey.ExpiresAt is { Kind: DateTimeKind.Unspecified } unzoned
             ? DateTime.SpecifyKind(unzoned, DateTimeKind.Utc)
@@ -111,7 +111,7 @@ public class ApiKeyService : IApiKeyService {
             throw new ArgumentException("userId is required, a key without a user can never authenticate.");
         if (await database.Load<User>(DB.Count()).Where(u => u.Id == userId).ExecuteScalarAsync<long>() == 0)
             throw new NotFoundException<User>(userId);
-        return await InsertKey(userId, apiKey.Permissions, GenerateFullKey(), null, expiresAt: expiresAt);
+        return await InsertKey(userId, apiKey.Permissions, GenerateFullKey(), null, expiresAt: expiresAt, createdBy: callerId);
     }
 
     /// <inheritdoc />
@@ -417,7 +417,7 @@ public class ApiKeyService : IApiKeyService {
 
     static string KeyIdOf(string fullKey) => fullKey[..fullKey.IndexOf('.')];
 
-    async Task<ApiKeyDetails> InsertKey(long userId, string[] permissions, string fullKey, Transaction transaction, DateTime? enrollmentExpiresAt = null, DateTime? expiresAt = null) {
+    async Task<ApiKeyDetails> InsertKey(long userId, string[] permissions, string fullKey, Transaction transaction, DateTime? enrollmentExpiresAt = null, DateTime? expiresAt = null, long? createdBy = null) {
         string keyId = KeyIdOf(fullKey);
         DateTime now = DateTime.UtcNow;
         bool enabled = enrollmentExpiresAt == null;
@@ -429,8 +429,8 @@ public class ApiKeyService : IApiKeyService {
                                 .ExecuteAsync(transaction);
 
         if (enabled)
-            logger.LogInformation("event=apikey.created keyId={KeyId} userId={UserId} permissions={Permissions} expiresAt={ExpiresAt:O}",
-                keyId, userId, string.Join(",", permissions), expiresAt);
+            logger.LogInformation("event=apikey.created keyId={KeyId} userId={UserId} createdBy={CreatedBy} permissions={Permissions} expiresAt={ExpiresAt:O}",
+                keyId, userId, createdBy, string.Join(",", permissions), expiresAt);
 
         return new() {
             Id = id,
@@ -512,9 +512,9 @@ public class ApiKeyService : IApiKeyService {
     }
 
     /// <inheritdoc />
-    public async Task<ApiKeyDetails> UpdateApiKey(long keyId, params PatchOperation[] patches) {
-        await units.RunAsync(async work => {
-            ApiKey before = await database.Load<ApiKey>(key => key.UserId, key => key.Enabled, key => key.Permissions, key => key.ExpiresAt)
+    public async Task<ApiKeyDetails> UpdateApiKey(long keyId, long? callerId, params PatchOperation[] patches) {
+        (ApiKey previous, ApiKey current) = await units.RunAsync(async work => {
+            ApiKey before = await database.Load<ApiKey>(key => key.KeyId, key => key.UserId, key => key.Enabled, key => key.Permissions, key => key.ExpiresAt)
                 .Where(key => key.Id == keyId).ExecuteEntityAsync(work.Transaction);
             if (await database.Update<ApiKey>().Patch(patches).Where(key => key.Id == keyId).ExecuteAsync(work.Transaction) == 0)
                 throw new NotFoundException<ApiKey>(keyId);
@@ -527,7 +527,11 @@ public class ApiKeyService : IApiKeyService {
                 throw new NotFoundException<User>(after.UserId);
             if (before.UserId != after.UserId || before.Enabled != after.Enabled || before.Permissions != after.Permissions || before.ExpiresAt != after.ExpiresAt)
                 work.RecordAuthority(keyId: keyId);
+            return (before, after);
         }, serializable: false);
+
+        logger.LogInformation("event=apikey.updated apiKeyId={ApiKeyId} keyId={KeyId} userId={UserId} previousUserId={PreviousUserId} updatedBy={UpdatedBy} properties={Properties}",
+            keyId, previous.KeyId, current.UserId, previous.UserId, callerId, string.Join(",", patches.Select(patch => patch.Path)));
         return await GetApiKeyById(keyId);
     }
 

@@ -703,10 +703,10 @@ public class EnrollmentHttpTests {
             .RedeemEnrollment(new RedemptionParameters { Token = enrollment.Token, Key = EnrollmentFixture.NewKey() });
         await gate.UpdateStarted.WaitAsync(TimeSpan.FromSeconds(10));
         switch (change) {
-            case "admin": await keys.UpdateApiKey(enrollment.ApiKeyId, Replace("/permissions", new object[] { "admin" })); break;
+            case "admin": await keys.UpdateApiKey(enrollment.ApiKeyId, null, Replace("/permissions", new object[] { "admin" })); break;
             case "withdraw": await keys.DeleteApiKey(enrollment.ApiKeyId); break;
-            case "user": await keys.UpdateApiKey(enrollment.ApiKeyId, Replace("/userId", admin.UserId!.Value)); break;
-            case "expire": await keys.UpdateApiKey(enrollment.ApiKeyId, Replace("/expiresAt", DateTime.UtcNow.AddMinutes(-1))); break;
+            case "user": await keys.UpdateApiKey(enrollment.ApiKeyId, null, Replace("/userId", admin.UserId!.Value)); break;
+            case "expire": await keys.UpdateApiKey(enrollment.ApiKeyId, null, Replace("/expiresAt", DateTime.UtcNow.AddMinutes(-1))); break;
         }
         gate.Release();
 
