@@ -103,12 +103,13 @@ class FakeDivoid:
             rows = [n for n in rows if n["id"] in ids]
         if "rootNodeId" in params:
             rows = [n for n in rows if n["rootNodeId"] == int(params["rootNodeId"])]
-        if "path" in params:
+        if params.get("path", "").strip():
             rows = [n for n in rows if n["id"] in self.paths.get(params["path"], [])]
-        for key, field in (("excludeStatus", "status"), ("excludeName", "name")):
+        for key in ("status", "name"):
             patterns = params.get_list(key)
             assert len(patterns) != 1, "a single value would be split at its commas"
-            rows = [n for n in rows if not any(_like(p, n[field]) for p in patterns)]
+            if patterns:
+                rows = [n for n in rows if any(_like(p, n[key]) for p in patterns)]
         start = int(params.get("continue", "0"))
         page = rows[start : start + min(int(params["count"]), self.page_cap)]
         with_links = "linkDetails" in params.get_list("fields")
@@ -279,7 +280,7 @@ def test_main_completeRun_writesRecordsAndManifest(tmp_path):
     fake = FakeDivoid()
     fake.add(1, substance="short", severity=3, refinement="ready", organizationId=8)
     fake.add(2, b"x", rootNodeId=1, access="None", status="open", type=None)
-    fake.add(3, rootNodeId=70, ownerId=6)
+    fake.add(3, rootNodeId=70, ownerId=6, access="Read")
 
     assert _run(
         fake, "--id", "1", "--id", "2", "--id", "3", "--target", str(tmp_path / "out")
@@ -491,6 +492,107 @@ def test_main_neverSettling_failsNamingTheNodeAndWritesNoManifest(tmp_path, caps
     assert not (tmp_path / "out" / "manifest.json").exists()
 
 
+def test_main_linksChangingOnEveryReading_failsNamingTheEnds(tmp_path, capsys):
+    fake = _two_nodes()
+    labels: list[str] = []
+
+    def hook(request: httpx.Request) -> None:
+        if "rootNodeId" in request.url.params and "continue" not in request.url.params:
+            labels.append(f"label {len(labels)}")
+            fake.links.clear()
+            fake.link(1, 2, context=labels[-1])
+
+    fake.hook = hook
+
+    code = _run(fake, "--root", "9", "--target", str(tmp_path / "out"))
+
+    assert code == 1
+    assert len(labels) == 5
+    assert "still changed after 3 further rounds: 1, 2\n" in capsys.readouterr().err
+    assert not (tmp_path / "out" / "manifest.json").exists()
+
+
+def test_main_contentRefusedForNodeWithoutContent_endsTheRun(tmp_path, capsys):
+    fake = _two_nodes()
+    fake.hook = lambda r: httpx.Response(403) if r.url.path == "/api/nodes/9/content" else None
+
+    code = _run(fake, "--root", "9", "--target", str(tmp_path / "out"))
+
+    assert code == 1
+    assert fake.content_requests(9) == 1
+    assert capsys.readouterr().err == "export failed: GET nodes/9/content failed: HTTP 403\n"
+    assert not (tmp_path / "out" / "manifest.json").exists()
+
+
+def test_main_moreIdsThanOneRequestTakes_exportsAllOfThem(tmp_path):
+    fake = FakeDivoid()
+    arguments = []
+    for node_id in range(1, 451):
+        fake.add(node_id)
+        arguments += ["--id", str(node_id)]
+
+    assert _run(fake, *arguments, "--target", str(tmp_path / "out")) == 0
+
+    assert _ids(tmp_path / "out") == list(range(1, 451))
+    assert max(len(r.url.params.get_list("id")) for r in fake.requests) == 200
+
+
+def test_main_exclusions_doNotRelyOnExcludeParametersOfTheService(tmp_path):
+    fake = _two_nodes()
+    fake.nodes[1]["status"] = "done"
+
+    assert _run(
+        fake, "--root", "9", "--exclude-status", "done", "--exclude-name", "% 2",
+        "--target", str(tmp_path / "out"),
+    ) == 0
+
+    assert _ids(tmp_path / "out") == [9]
+    sent = {key for request in fake.requests for key in request.url.params}
+    assert {"status", "name"} <= sent
+    assert not any(key.startswith("exclude") for key in sent)
+
+
+def test_main_exclusionMatchingNothing_warnsByOptionAndNumber(tmp_path, capsys):
+    fake = _two_nodes()
+    fake.nodes[1]["status"] = "done"
+
+    assert _run(
+        fake, "--root", "9", "--exclude-status", "done", "--exclude-status", "Done",
+        "--exclude-name", "absent", "--exclude-type", "Note", "--exclude-id", "77",
+        "--target", str(tmp_path / "out"),
+    ) == 0
+
+    assert capsys.readouterr().err == (
+        "warning: --exclude-status number 2 matched no node\n"
+        "warning: --exclude-name number 1 matched no node\n"
+        "warning: --exclude-type number 1 matched no node\n"
+        "warning: --exclude-id number 1 matched no node\n"
+    )
+    assert _ids(tmp_path / "out") == [2, 9]
+
+
+@pytest.mark.parametrize("blank", ["", " ", "\t\n"])
+@pytest.mark.parametrize(
+    "option", ["--path", "--exclude-status", "--exclude-type", "--exclude-name", "--target"]
+)
+def test_main_blankValue_isAWrongCallAndSendsNothing(tmp_path, monkeypatch, option, blank):
+    monkeypatch.chdir(tmp_path)
+    fake = _two_nodes()
+    output = [] if option == "--target" else ["--target", "out"]
+
+    assert _run(fake, "--root", "9", option, blank, *output) == 2
+    assert fake.requests == []
+    assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize("blank", ["", " "])
+def test_main_blankPathAsOnlySelection_isAWrongCall(blank):
+    fake = _two_nodes()
+
+    assert _run(fake, "--path", blank, "--count-only") == 2
+    assert fake.requests == []
+
+
 def test_main_abortedRun_leavesNoManifestAndASecondRunIsRefused(tmp_path, capsys):
     fake = _two_nodes()
     fake.hook = lambda r: httpx.Response(403) if r.url.path == "/api/nodes/2/content" else None
@@ -575,7 +677,7 @@ def test_main_everyRequest_isAGetWithTheKey(tmp_path):
     assert {r.headers["authorization"] for r in fake.requests} == {f"Bearer {KEY}"}
 
 
-@pytest.mark.parametrize("failure", ["server", "timeout"])
+@pytest.mark.parametrize("failure", ["server", "timeout", "connect", "protocol"])
 def test_main_passingFailure_isRepeated(tmp_path, credentials, failure):
     fake = _two_nodes()
     failures: list[int] = []
@@ -584,9 +686,14 @@ def test_main_passingFailure_isRepeated(tmp_path, credentials, failure):
         if request.url.path != "/api/nodes/1/content" or len(failures) == 3:
             return None
         failures.append(1)
-        if failure == "timeout":
-            raise httpx.ReadTimeout("slow", request=request)
-        return httpx.Response(502)
+        if failure == "server":
+            return httpx.Response(502)
+        error = {
+            "timeout": httpx.ReadTimeout,
+            "connect": httpx.ConnectError,
+            "protocol": httpx.RemoteProtocolError,
+        }[failure]
+        raise error("failed", request=request)
 
     fake.hook = hook
 
@@ -601,7 +708,9 @@ def test_main_passingFailure_isRepeated(tmp_path, credentials, failure):
 )
 def test_main_lastingFailure_endsTheRun(tmp_path, capsys, status, attempts):
     fake = _two_nodes()
-    fake.hook = lambda r: httpx.Response(status, json={"text": NAME_MARK})
+    fake.hook = lambda r: httpx.Response(
+        status, headers={"Location": f"{ADDRESS}/elsewhere"}, json={"text": NAME_MARK}
+    )
 
     assert _run(fake, "--root", "9", "--target", str(tmp_path / "out")) == 1
 
@@ -699,7 +808,7 @@ def test_main_countOnly_printsNumbersAndWritesNothing(tmp_path, capsys, monkeypa
         ["--root", "one", "--count-only"],
         ["--root", "1", "--count-only", "--target", "x"],
         ["--root", "1", "--count-only", "--changed-since", "yesterday"],
-        ["--root", "1", "--count-only", "--exclude-name", ""],
+        ["--root", "1", "--count-only", "--changed-since", "0001-01-01T00:00+14:00"],
         ["--roo", "1", "--count-only"],
     ],
 )

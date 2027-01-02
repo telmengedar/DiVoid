@@ -69,7 +69,7 @@ def _parser() -> argparse.ArgumentParser:
         help="the node and all nodes which have it as root",
     )
     select.add_argument(
-        "--path", action="append", default=[], metavar="PATTERN",
+        "--path", type=_text, action="append", default=[], metavar="PATTERN",
         help="a path query as the node list takes it; its last step counts",
     )
     select.add_argument(
@@ -94,7 +94,9 @@ def _parser() -> argparse.ArgumentParser:
         help="only nodes changed at or after this ISO 8601 time, UTC unless it says otherwise",
     )
     output = parser.add_mutually_exclusive_group(required=True)
-    output.add_argument("--target", type=Path, metavar="FOLDER", help="a new or empty folder")
+    output.add_argument(
+        "--target", type=_folder, metavar="FOLDER", help="a new or empty folder"
+    )
     output.add_argument(
         "--count-only", action="store_true", help="print numbers and write nothing"
     )
@@ -111,15 +113,19 @@ def _options(arguments: list[str]) -> argparse.Namespace:
 
 
 def _text(value: str) -> str:
-    if not value:
-        raise argparse.ArgumentTypeError("must not be empty")
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty or blank")
     return value
+
+
+def _folder(value: str) -> Path:
+    return Path(_text(value))
 
 
 def _time(value: str) -> str:
     try:
         return parse_time(value).astimezone(timezone.utc).isoformat()
-    except ValueError:
+    except (ValueError, OverflowError):
         raise argparse.ArgumentTypeError("not an ISO 8601 time") from None
 
 
@@ -170,7 +176,7 @@ def _export(options: argparse.Namespace) -> None:
 
 def _settled_nodes(
     source: ExportSource, options: argparse.Namespace, package: ExportPackage
-) -> tuple[dict[int, dict[str, Any]], list[int]]:
+) -> tuple[dict[int, dict[str, Any]], list[str]]:
     """Reads nodes and contents until a further reading of the nodes shows no difference."""
     nodes, _ = read_nodes(source, options)
     package.create()
@@ -212,6 +218,6 @@ def _count(source: ExportSource, options: argparse.Namespace) -> None:
     print(_LIMITS[0])
 
 
-def _report_unmatched(unmatched: list[int]) -> None:
-    for number in unmatched:
-        print(f"warning: --path number {number} matched no node", file=sys.stderr)
+def _report_unmatched(unmatched: list[str]) -> None:
+    for option in unmatched:
+        print(f"warning: {option} matched no node", file=sys.stderr)

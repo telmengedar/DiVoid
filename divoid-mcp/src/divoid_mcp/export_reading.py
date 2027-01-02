@@ -41,26 +41,18 @@ def parse_time(value: str) -> datetime:
 
 def read_nodes(
     source: ExportSource, selection: argparse.Namespace
-) -> tuple[dict[int, dict[str, Any]], list[int]]:
-    """Returns the selected nodes by id, and the numbers of the paths (1 for the first)
-    which matched none. Each node carries NODE_FIELDS and `links`, the set of its edges as
-    (sourceId, targetId, linkType, context)."""
+) -> tuple[dict[int, dict[str, Any]], list[str]]:
+    """Returns the selected nodes by id, and the paths and exclusions which matched none, as
+    option and number (1 for the first). Each node carries NODE_FIELDS and `links`, the set
+    of its edges as (sourceId, targetId, linkType, context)."""
     _require_requested(source, [*selection.root, *selection.id])
 
-    exclusions = {
-        key: _unsplit(values)
-        for key, values in (
-            ("excludeStatus", selection.exclude_status),
-            ("excludeName", selection.exclude_name),
-        )
-        if values
-    }
     found: dict[int, dict[str, Any]] = {}
-    unmatched: list[int] = []
+    unmatched: list[str] = []
 
     def collect(query: dict[str, Any]) -> int:
         count = 0
-        for row in _rows(source, {**query, **exclusions}, (*NODE_FIELDS, "linkDetails")):
+        for row in _rows(source, query, (*NODE_FIELDS, "linkDetails")):
             found[row["id"]] = _node(row)
             count += 1
         return count
@@ -69,11 +61,42 @@ def read_nodes(
         collect({"rootNodeId": root})
     for number, path in enumerate(selection.path, start=1):
         if not collect({"path": path}):
-            unmatched.append(number)
+            unmatched.append(f"--path number {number}")
     for chunk in _chunks([*selection.root, *selection.id]):
         collect({"id": chunk})
 
-    return {i: node for i, node in found.items() if _kept(node, selection)}, unmatched
+    excluded: set[int] = set()
+    for option, values, matching in (
+        ("--exclude-status", selection.exclude_status,
+         lambda value: _matching(source, "status", value, list(found))),
+        ("--exclude-name", selection.exclude_name,
+         lambda value: _matching(source, "name", value, list(found))),
+        ("--exclude-type", selection.exclude_type,
+         lambda value: {i for i, node in found.items() if node["type"] == value}),
+        ("--exclude-id", selection.exclude_id, lambda value: {value} & found.keys()),
+    ):
+        for number, value in enumerate(values, start=1):
+            matched = matching(value)
+            if not matched:
+                unmatched.append(f"{option} number {number}")
+            excluded |= matched
+
+    kept = {
+        i: node
+        for i, node in found.items()
+        if i not in excluded and _changed(node, selection.changed_since)
+    }
+    return kept, unmatched
+
+
+def _matching(source: ExportSource, key: str, value: str, ids: list[int]) -> set[int]:
+    """Returns those of the ids whose `status` or `name` the service matches with the value.
+    The value is sent twice, so that the service does not split it at its commas."""
+    return {
+        row["id"]
+        for chunk in _chunks(ids)
+        for row in _rows(source, {"id": chunk, key: [value, value]}, ("id",))
+    }
 
 
 def _require_requested(source: ExportSource, requested: list[int]) -> None:
@@ -92,11 +115,6 @@ def _chunks(ids: list[int]) -> Iterator[list[int]]:
     unique = sorted(set(ids))
     for start in range(0, len(unique), _IDS_PER_REQUEST):
         yield unique[start : start + _IDS_PER_REQUEST]
-
-
-def _unsplit(values: list[str]) -> list[str]:
-    """Returns the values so that the service does not split a single one at its commas."""
-    return values * 2 if len(values) == 1 else values
 
 
 def _rows(
@@ -123,8 +141,5 @@ def _node(row: dict[str, Any]) -> dict[str, Any]:
     return node
 
 
-def _kept(node: dict[str, Any], selection: argparse.Namespace) -> bool:
-    if node["id"] in selection.exclude_id or node["type"] in selection.exclude_type:
-        return False
-    since = selection.changed_since
+def _changed(node: dict[str, Any], since: str | None) -> bool:
     return since is None or parse_time(node["lastUpdate"]) >= parse_time(since)

@@ -46,7 +46,7 @@ divoid-mcp export --path '[id:1000]/[type:task,status:open]' --id 1001 --count-o
 Writes a part of a DiVoid into a folder, with the rights of the configured key. It sends only `GET` requests.
 
 - **Selection:** the union of `--root` (the node and all nodes which have it as root), `--path` (a path query, its last step counts) and `--id`. At least one is required; each may be repeated. A `--root` or `--id` which does not exist or cannot be read ends the run; a path without a match is a warning.
-- **Leaving out**, applied to that union: `--exclude-status` and `--exclude-name` (`%` and `_` are wildcards, as in the node list), `--exclude-type`, `--exclude-id`. Nodes without a status are not left out by status.
+- **Leaving out**, applied to that union: `--exclude-status` and `--exclude-name` (`%` and `_` are wildcards, as in the node list), `--exclude-type`, `--exclude-id`. Nodes without a status are not left out by status. A value which matches no selected node is a warning. An empty or blank value of any option is a wrong call.
 - **`--changed-since <time>`:** only nodes changed at or after this ISO 8601 time (UTC unless it says otherwise).
 - **`--target <folder>`** must be new or empty and must not go through a link; **`--count-only`** prints numbers and writes nothing.
 - **Exit code:** 0 complete, 2 wrong call, 1 everything else.
