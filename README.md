@@ -38,6 +38,64 @@ dotnet Backend.Host.dll import-guides guides
 
 The argument is any directory holding a `manifest.json` in the form of `guides/manifest.json`. The guide marked `onboarding` becomes the onboarding page if none is chosen yet.
 
+## Moving a part of an instance into a new one
+
+Two commands of the service binary, run on the host against the database of the new instance, bring nodes, contents and links of a released package in with their own numbers and dates. The API cannot do that. Run them from the directory of the published service, with the same settings as the service.
+
+Order on a new instance: create the users, prepare the database, then everything else.
+
+```sh
+dotnet Backend.Host.dll prepare-import --first-new-id 1000000 --default-owner 1 --owner 7:2
+dotnet Backend.Host.dll import-package <folder> --release <sha-256 of release.json> --check
+dotnet Backend.Host.dll import-package <folder> --release <sha-256 of release.json>
+```
+
+### `prepare-import`
+
+Marks a database which holds no node and no link as an import target. It refuses any other database before the schema is touched.
+
+- `--first-new-id` is the number of the first node created in this instance. Imported nodes are below it.
+- `--default-owner` is the user who owns imported nodes whose owner has no mapping.
+- `--owner <old id>:<new id>`, any number of times, maps an owner of the source to a user of this instance.
+
+It can be repeated as long as the database has no nodes; the last call wins.
+
+### `import-package`
+
+Runs only on a prepared database. It checks the whole package first and refuses all of it on the first failed rule, then writes nodes and links, and reads every written node and link back. It can be repeated: what was changed in this instance is never overwritten, and nothing is deleted. With `--check` it writes no node, link or memory and prints the report the real run would print.
+
+Links to a node of another part are created once both ends are in the instance. Where two parts list a link with different values, the newest release decides in whatever order they are imported; an older release names such a link in `olderLinks` and changes nothing. After the last part, run the newest release of every part once more.
+
+The report is one JSON object on standard output and holds only ids, numbers and part names. `withoutVector` lists the nodes for `backfill-embeddings --ids` (PostgreSQL only).
+
+| Exit code | Meaning |
+|---|---|
+| 0 | complete, nothing to look at |
+| 1 | failed on the way, may be partly written: run it again |
+| 2 | wrong call or refused; no node, link or memory written |
+| 3 | complete, but the report names `conflicts`, `deletedHere`, `missingInSource` or `withdrawn` |
+
+### The released package
+
+The package is a folder as `divoid-mcp export` writes it (format version 1), filtered into a new folder, plus `release.json`. It holds exactly `manifest.json`, `nodes.jsonl`, `links.jsonl`, `border.jsonl`, `release.json` and `content/`. The filter recomputes contents, counts and checksums and keeps `created` and `lastUpdate` as they were.
+
+`release.json` is one UTF-8 JSON object with all of these fields:
+
+| Field | Meaning |
+|---|---|
+| `releaseVersion` | `1` |
+| `part` | short name of the part which moves, the same on every later release of it |
+| `releasedAt` | UTC time without offset, for example `2030-05-01T08:00:00` |
+| `sourceManifestSha256` | SHA-256 of the `manifest.json` of the unfiltered export |
+| `manifestSha256` | SHA-256 of the `manifest.json` in this folder |
+| `nodesIn` | number of nodes in the unfiltered export |
+| `leftOut` | sorted ids of the nodes of the export which were not released |
+| `checks` | at least one object of `name`, `expected` and `actual`; every pair has to be equal |
+
+Give the SHA-256 of `release.json` to whoever imports. The mark prevents mistakes such as importing an unfiltered export; it is no signature.
+
+When nothing more is to be moved, delete the row `import.target` of the metadata table. Nothing can be imported afterwards.
+
 ## Setup
 
 ### API keys that end by themselves
