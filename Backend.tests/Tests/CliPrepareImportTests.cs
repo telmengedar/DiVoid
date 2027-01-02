@@ -2,6 +2,9 @@ using System.Security.Cryptography;
 using Backend.Models;
 using Backend.Models.Imports;
 using Backend.Models.Nodes;
+using Backend.Services.ChangeStreams;
+using Backend.Services.Imports;
+using Backend.Services.Transactions;
 using Backend.tests.Fixtures;
 using Pooshit.Json;
 using Pooshit.Ocelot.Schemas;
@@ -49,6 +52,19 @@ public class CliPrepareImportTests {
             Assert.That(result.ExitCode, Is.EqualTo(2), result.StdErr);
             Assert.That(await instance.Fact(MetadataKeys.ImportTarget), Is.Null);
         });
+    }
+
+    [Test, Parallelizable]
+    public async Task Prepare_NodeWrittenAfterTheFirstCheck_Refuses() {
+        using ImportInstance instance = new();
+        long user = await instance.AddUser("importer");
+        ImportTargetService target = new(instance.Entities, new UnitOfWorkRunner(instance.Entities, new ChangeHub(), []));
+        await target.RequireEmpty();
+        await instance.CreateNode("between");
+
+        Assert.That(() => target.Prepare(new() { FirstNewId = 5000, DefaultOwner = user, Owners = [] }),
+            Throws.ArgumentException.With.Message.StartsWith("not_empty:"));
+        Assert.That(await instance.Fact(MetadataKeys.ImportTarget), Is.Null);
     }
 
     [TestCase(ImportBackend.Sqlite)]

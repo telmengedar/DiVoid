@@ -33,6 +33,7 @@ public static class CliDispatcher {
     const string EnrollUsage = "Usage: enroll (--name <new name> | --user-id <id of existing user>) [--permissions <p,p,...>]";
 
     const string PrepareImportUsage = "Usage: prepare-import --first-new-id <number> --default-owner <user id> [--owner <old id>:<new id>]...";
+    const string ImportPackageUsage = "Usage: import-package <folder> --release <checksum of release.json> --check";
 
     /// <summary>
     /// runs the CLI verb indicated by <paramref name="args"/>
@@ -57,8 +58,10 @@ public static class CliDispatcher {
                 return ImportGuidesAsync(args[1..], modules);
             case "prepare-import":
                 return PrepareImportAsync(args[1..]);
+            case "import-package":
+                return ImportPackageAsync(args[1..]);
             default:
-                Console.Error.WriteLine($"Unknown verb '{verb}'. Supported verbs: create-admin, ensure-key, enroll, backfill-embeddings, layout-nodes, import-guides, prepare-import");
+                Console.Error.WriteLine($"Unknown verb '{verb}'. Supported verbs: create-admin, ensure-key, enroll, backfill-embeddings, layout-nodes, import-guides, prepare-import, import-package");
                 return Task.FromResult(1);
         }
     }
@@ -160,6 +163,49 @@ public static class CliDispatcher {
             provider => provider.GetRequiredService<ImportTargetService>().RequireEmpty(),
             async provider => {
                 await provider.GetRequiredService<ImportTargetService>().Prepare(mark);
+                return 0;
+            });
+    }
+
+    static Task<int> ImportPackageAsync(string[] args) {
+        string folder = null;
+        string release = null;
+        bool check = false;
+
+        for (int i = 0; i < args.Length; i++) {
+            switch (args[i]) {
+                case "--release" when i + 1 < args.Length:
+                    release = args[++i];
+                    break;
+                case "--check":
+                    check = true;
+                    break;
+                default:
+                    if (folder != null || args[i].StartsWith("--")) {
+                        Console.Error.WriteLine($"error: usage: unsupported or incomplete argument at position {i + 1}. {ImportPackageUsage}");
+                        return Task.FromResult(2);
+                    }
+
+                    folder = args[i];
+                    break;
+            }
+        }
+
+        if (folder == null || release == null || !check) {
+            Console.Error.WriteLine($"error: usage: the folder, --release and --check are required. {ImportPackageUsage}");
+            return Task.FromResult(2);
+        }
+
+        return RunImportVerbAsync("import-package",
+            (services, _) => {
+                services.AddTransient<ImportTargetService>();
+                services.AddTransient<PackageReader>();
+                services.AddTransient<ImportService>();
+            },
+            provider => provider.GetRequiredService<ImportTargetService>().RequirePrepared(),
+            async provider => {
+                ImportReport report = await provider.GetRequiredService<ImportService>().Check(folder, release);
+                Console.WriteLine(Json.WriteString(report, JsonOptions.RestApi));
                 return 0;
             });
     }
