@@ -92,10 +92,10 @@ public sealed class ScriptRequestHttpTests {
     }
 
     [Test, Parallelizable, Category("Unit")]
-    public async Task CreateAsync_TenDueButStillStoredAsWaiting_IsAccepted() {
+    public async Task CreateAsync_FiftyDueButStillStoredAsWaiting_IsAccepted() {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(expiryWorker: false);
-        for (int i = 0; i < 10; i++)
-            await fixture.MakeDueAsync((await fixture.RequestAsync(requesterId: i < 5 ? fixture.AgentId : 1000)).Id);
+        for (int i = 0; i < 50; i++)
+            await fixture.MakeDueAsync((await fixture.RequestAsync(requesterId: i < 15 ? fixture.AgentId : 1000 + i / 15)).Id);
 
         (HttpStatusCode status, string body) = await fixture.SendAsync(HttpMethod.Post, ScriptRequestFixture.Url(), fixture.AgentKey,
             ScriptRequestFixture.Promote());
@@ -105,9 +105,9 @@ public sealed class ScriptRequestHttpTests {
 
     [Test, Parallelizable, Category("Unit")]
     [Description("Needs PostgreSQL: SQLite serialises the transactions by itself.")]
-    public async Task CreateAsync_SimultaneousAtNineWaiting_AcceptsOne() {
+    public async Task CreateAsync_SimultaneousAtFortyNineWaiting_AcceptsOne() {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(true);
-        await fixture.FillAsync(9);
+        await fixture.FillAsync(49);
 
         (HttpStatusCode Status, string Body)[] answers = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() =>
             fixture.SendAsync(HttpMethod.Post, ScriptRequestFixture.Url(), fixture.AgentKey, ScriptRequestFixture.Promote()))));
@@ -118,24 +118,25 @@ public sealed class ScriptRequestHttpTests {
 
     [TestCase(false), Parallelizable, Category("Unit")]
     [TestCase(true)]
-    public async Task CreateAsync_FiveWaitingOfTheRequester_RefusesOnlyThatRequester(bool postgres) {
+    public async Task CreateAsync_FifteenWaitingOfTheRequester_RefusesOnlyThatRequester(bool postgres) {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres);
-        for (int i = 0; i < 5; i++)
+        await fixture.FillAsync(30);
+        for (int i = 0; i < 15; i++)
             await fixture.RequestAsync();
 
-        (HttpStatusCode sixth, string body) = await fixture.SendAsync(HttpMethod.Post, ScriptRequestFixture.Url(), fixture.AgentKey,
+        (HttpStatusCode sixteenth, string body) = await fixture.SendAsync(HttpMethod.Post, ScriptRequestFixture.Url(), fixture.AgentKey,
             ScriptRequestFixture.Promote());
-        ScriptRequestDetails other = await fixture.RequestAsync(requesterId: 1000);
+        ScriptRequestDetails other = await fixture.RequestAsync(requesterId: 2000);
 
-        Assert.That(sixth, Is.EqualTo(HttpStatusCode.Conflict), body);
+        Assert.That(sixteenth, Is.EqualTo(HttpStatusCode.Conflict), body);
         Assert.That(body, Does.Contain("script_requests_waiting_requester"));
         Assert.That(other.State, Is.EqualTo(ScriptRequestState.Waiting));
     }
 
     [Test, Parallelizable, Category("Unit")]
-    public async Task CreateAsync_FiveDueOfTheRequester_IsAccepted() {
+    public async Task CreateAsync_FifteenDueOfTheRequester_IsAccepted() {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(expiryWorker: false);
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 15; i++)
             await fixture.MakeDueAsync((await fixture.RequestAsync()).Id);
 
         ScriptRequestDetails next = await fixture.RequestAsync();
@@ -145,9 +146,9 @@ public sealed class ScriptRequestHttpTests {
 
     [Test, Parallelizable]
     [Description("Needs PostgreSQL: SQLite serialises the transactions by itself.")]
-    public async Task CreateAsync_SimultaneousAtFourOfTheRequester_AcceptsOne() {
+    public async Task CreateAsync_SimultaneousAtFourteenOfTheRequester_AcceptsOne() {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(true);
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 14; i++)
             await fixture.RequestAsync();
 
         (HttpStatusCode Status, string Body)[] answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
@@ -211,14 +212,14 @@ public sealed class ScriptRequestHttpTests {
 
     [TestCase(false), Parallelizable, Category("Unit")]
     [TestCase(true)]
-    public async Task CreateAsync_TenWaiting_ConflictsUntilOneEnds(bool postgres) {
+    public async Task CreateAsync_FiftyWaiting_ConflictsUntilOneEnds(bool postgres) {
         using ScriptRequestFixture fixture = await ScriptRequestFixture.CreateAsync(postgres);
-        await fixture.FillAsync(10);
+        await fixture.FillAsync(50);
 
         (HttpStatusCode full, string body) = await fixture.SendAsync(HttpMethod.Post, ScriptRequestFixture.Url(), fixture.AgentKey,
             ScriptRequestFixture.Promote());
         Assert.That(full, Is.EqualTo(HttpStatusCode.Conflict), body);
-        Assert.That(body, Does.Contain("script_requests_waiting"));
+        Assert.That(body, Does.Contain("\"script_requests_waiting\""));
         fixture.Clock.Advance(TimeSpan.FromHours(24));
         (HttpStatusCode after, string accepted) = await fixture.SendAsync(HttpMethod.Post, ScriptRequestFixture.Url(), fixture.AgentKey,
             ScriptRequestFixture.Promote());

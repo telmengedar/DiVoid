@@ -28,8 +28,8 @@ public sealed class ScriptRequestService(IEntityManager database, ScriptCatalog 
     UnitOfWorkRunner units, TimeProvider clock, ISettingStore settings, ScriptRepositoriesSetting repositoriesSetting,
     ILogger<ScriptRequestService> logger, IScriptRunHost runs, IGitHubApp gitHub, ScriptAccessList accesses,
     QueryLimits queryLimits) : IScriptRequestService {
-    const int MaximumWaiting = 10;
-    const int MaximumWaitingPerRequester = 5;
+    const int MaximumWaiting = 50;
+    const int MaximumWaitingPerRequester = 15;
     const int MaximumSubjectLength = 200;
     const int MaximumFreeReasonLength = 1000;
     const string CallsKind = "http";
